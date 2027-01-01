@@ -7,12 +7,13 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from k4opt.evaluation import CandidateRejected, Scalar
+from k4opt.errors import CandidateRejected
 from k4opt.execution import Activity, EvaluationSession, Rejected, RunOutcome, RunRequest
 from k4opt.frozen import Json
 from k4opt.problem import Statistics
 from k4opt.problem.candidate import parse_candidate, validate_candidate, with_defaults
 from k4opt.problem.plan import Judging
+from k4opt.problem.results import Scalar
 from tests.support.problems import statistics
 
 
@@ -43,7 +44,6 @@ def evaluate_alone(
     assignments: Sequence[str],
     output: Path,
     *,
-    implementations: Mapping[str, Any],
     events: int | Mapping[str, int] | None = None,
     reuse: Sequence[Path] = (),
     warn: Callable[[str], None] | None = None,
@@ -53,7 +53,7 @@ def evaluate_alone(
     the rest, evaluated into ``output`` on ``events`` of each sample. ``warn`` is told the warnings
     of the session, and ``changes`` are options of
     :meth:`EvaluationSession.open <k4opt.execution.EvaluationSession>`."""
-    with EvaluationSession.open(problem, implementations, **changes) as session:
+    with EvaluationSession.open(problem, **changes) as session:
         session.reuse(reuse)
         values = parse_candidate(session.spec, assignments)
         complete = with_defaults(session.spec, values, session.defaults, session.unsettled)

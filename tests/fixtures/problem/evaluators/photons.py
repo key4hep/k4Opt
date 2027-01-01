@@ -1,10 +1,11 @@
-from k4opt.evaluation import Evaluator, Events
+from k4opt.measurement import Collection, Events, Measurement, Metric, Setting
 
 
-class Photons(Evaluator):
-    events = Events("simulation", hits="SimCalorimeterHit")
-    threshold: float
-    metrics = {"ecal_barrel.angular_residual": "mrad", "ecal_barrel.fired_cells": "1"}
+class Photons(Measurement):
+    hits = Collection("SimCalorimeterHit")
+    events = Events("simulation", hits)
+    threshold: float = Setting()
+    fired_cells = Metric("1")
 
-    def evaluate(self):
+    def measure(self):
         raise NotImplementedError

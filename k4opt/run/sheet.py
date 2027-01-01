@@ -36,7 +36,7 @@ from typing import Any
 
 from k4opt.credentials import credentials_named
 from k4opt.errors import K4OptError
-from k4opt.evaluation.hosted import RESULT
+from k4opt.execution import RESULT
 from k4opt.run.private import KEYED, home_of, is_public, keyed_in, last_part, private_paths, secret
 from k4opt.software import SoftwareError
 from k4opt.software.identity import Build

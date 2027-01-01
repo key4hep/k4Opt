@@ -11,14 +11,8 @@ from typing import Any
 import pytest
 
 from k4opt import edm4hep
-from k4opt.evaluation import (
-    EvaluationFailed,
-    ReaderUnavailable,
-    available_collections,
-    collection_types,
-    count_events,
-    read_events,
-)
+from k4opt.edm4hep import count_events, read_events
+from k4opt.errors import EvaluationFailed, ReaderUnavailable
 from k4opt.event_files import type_name
 from tests.support import simulation
 from tests.support.simulation import (
@@ -194,7 +188,9 @@ def test_a_podio_type_name_may_be_a_string_view() -> None:
 def test_without_podio_reading_fails_with_a_hint(monkeypatch: pytest.MonkeyPatch) -> None:
     # of a kind of its own, which k4opt takes for the environment's failure: an evaluator that
     # catches EvaluationFailed still catches it
-    monkeypatch.setitem(__import__("sys").modules, "podio", None)
+    modules = __import__("sys").modules
+    monkeypatch.setitem(modules, "podio", None)
+    monkeypatch.setitem(modules, "podio.reading", None)  # imported already by an engine test
     with pytest.raises(ReaderUnavailable, match="podio is not available") as raised:
         count_events(PATH)
     assert isinstance(raised.value, EvaluationFailed)
@@ -226,28 +222,3 @@ class Unreadable(Event):
         if name == "Broken":
             raise CppException("no dictionary for the collection type")
         return super().get(name)
-
-
-def test_the_collections_of_a_file_are_listed_without_reading_them(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    simulation.install_events(monkeypatch, [Unreadable(Broken=Hits([1]), **{COLLECTION: Hits([])})])
-    assert available_collections(PATH) == ("Broken", COLLECTION)
-    simulation.install_events(monkeypatch, [])
-    assert available_collections(PATH) == ()
-
-
-def test_only_the_collections_asked_for_are_read_for_their_type(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    photon = Particle(momentum=(1.0, 0.0, 0.0))
-    event = Unreadable(
-        Broken=Hits([1]), **{COLLECTION: Hits([1]), "MCParticles": Particles([photon])}
-    )
-    simulation.install_events(monkeypatch, [event])
-    wanted = [COLLECTION, "MCParticles", "Missing"]
-    assert collection_types(PATH, wanted) == {COLLECTION: HIT_TYPE, "MCParticles": PARTICLE_TYPE}
-    with pytest.raises(EvaluationFailed, match="no dictionary"):
-        collection_types(PATH, ["Broken"])
-    simulation.install_events(monkeypatch, [])
-    assert collection_types(PATH, wanted) == {}

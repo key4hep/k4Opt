@@ -11,27 +11,16 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.evaluation import (
-    EvaluationContractError,
-    Evaluator,
-    Events,
-    Setting,
-)
+from k4opt.errors import EvaluationContractError
 from k4opt.execution import RunError
 from k4opt.execution.errors import UnfencedLossError
 from k4opt.geometry import GeometrySource
 from k4opt.problem import load_problem
-from k4opt.problem.statistics import stage_seed
 from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
-from tests.support.evaluators import (
-    cell_count,
-    fresh,
-)
-from tests.support.problems import EVENTS, GAMMA, SEED, add_targets
+from tests.support.problems import add_targets
 from tests.unit.execution.session.conftest import (
     RADIUS,
-    Spy,
     run_candidate,
 )
 
@@ -40,22 +29,13 @@ def test_a_setting_a_parameter_cannot_set_names_that_parameter(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
-    add_targets(doc["parameters"][RADIUS], evaluators={"test.cell_count": "threshold"})
+    add_targets(doc["parameters"][RADIUS], evaluators={"test.cell_count": "random"})
+    del doc["evaluators"]["test.cell_count"]["settings"]["random"]
     problem_file.write_text(yaml.safe_dump(doc))
-
-    class Thresholded(cell_count()):  # type: ignore[misc]
-        threshold: float = Setting(unit="GeV")
-
     with pytest.raises(EvaluationContractError) as info:
-        run_candidate(
-            problem_file,
-            [f"{RADIUS}=450"],
-            tmp_path / "a",
-            evaluators={"test.cell_count": Thresholded},
-        )
+        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
     assert str(info.value) == (
-        f"parameters.{RADIUS}.targets.evaluators.test.cell_count: 'threshold' needs a unit of "
-        "energy (eV, keV, MeV, GeV, TeV), but the parameter's values are numbers in mm"
+        f"parameters.{RADIUS}.targets.evaluators.test.cell_count: random takes a int"
     )
     assert not (tmp_path / "a").exists()
 
@@ -94,70 +74,56 @@ def test_a_missing_generation_file_is_a_clean_error_before_any_side_effect(
 # --- stage files that the caller supplies ---------------------------------------------------
 
 
-def test_the_preflight_request_has_the_conditions_the_evaluation_gets(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"given": 3}, "settings.given must be a str"),
+        ({"given": None}, "settings.given must be a str"),
+    ],
+)
+def test_the_settings_of_an_evaluation_are_checked_before_materialization(
+    tmp_path: Path,
+    problem_file: Path,
+    fake: simulation.FakeDdsim,
+    settings: dict[str, Any],
+    message: str,
 ) -> None:
-    spy = fresh(Spy)
-    run_candidate(
-        problem_file,
-        [f"{RADIUS}=450.0"],
-        tmp_path / "runs" / "a",
-        evaluators={"test.cell_count": spy},
-    )
-    (evaluated,) = spy.evaluated
-    # The validated request is reused after materialization; check() runs exactly once.
-    assert len(spy.checked) == 1
-    for checked in spy.checked:
-        # those of the simulation it reads: the study's events, its seed of the study's
-        assert (checked.events, checked.seed) == (EVENTS, stage_seed(SEED, GAMMA, "simulation"))
-        for field in ("settings", "events", "seed"):
-            assert getattr(checked, field) == getattr(evaluated, field)
-
-
-@pytest.mark.parametrize("invalid", ["settings", "collections"])
-def test_a_plain_evaluator_is_validated_before_materialization(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, invalid: str
-) -> None:
-    class Plain(Evaluator):
-        name = "test.cell_count"
-        events = Events("simulation", hits="SimCalorimeterHit")
-        metrics = cell_count().metrics
-        threshold: float = Setting(1, unit="GeV")
-
-        def evaluate(self) -> Any:
-            pytest.fail("invalid requests must be rejected before execution")
-
     doc = yaml.safe_load(problem_file.read_text())
-    if invalid == "settings":
-        doc["evaluators"]["test.cell_count"]["settings"] = {
-            "threshold": {"value": 1, "unit": "bananas"}
-        }
-    else:
-        doc["evaluators"]["test.cell_count"]["collections"] = {}
+    doc["evaluators"]["test.cell_count"]["settings"] |= settings
     problem_file.write_text(yaml.safe_dump(doc))
-    with pytest.raises(EvaluationContractError, match=invalid):
-        run_candidate(
-            problem_file,
-            [f"{RADIUS}=450"],
-            tmp_path / "a",
-            evaluators={"test.cell_count": Plain},
-        )
+    with pytest.raises(EvaluationContractError, match=message):
+        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
     assert not (tmp_path / "a").exists() and fake.calls == []
 
 
-def test_summary_preserves_the_definition_loaded_before_execution(
+def test_an_evaluation_gets_exactly_its_settings(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
+    doc = yaml.safe_load(problem_file.read_text())
+    del doc["evaluators"]["test.cell_count"]["settings"]["random"]
+    doc["evaluators"]["test.cell_count"]["settings"]["threshold"] = 1
+    problem_file.write_text(yaml.safe_dump(doc))
+    with pytest.raises(EvaluationContractError, match="its settings are points, given, random"):
+        run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+
+
+def test_summary_preserves_the_definition_loaded_before_execution(
+    tmp_path: Path,
+    problem_file: Path,
+    fake: simulation.FakeDdsim,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from k4opt.execution import _work
+
     definition = load_problem(problem_file).to_dict()
+    measure = _work.measure
 
-    class Editing(Spy):
-        def evaluate(self) -> Any:
-            problem_file.write_text("replaced while evaluating")
-            return super().evaluate()
+    def editing(*args: Any) -> Any:
+        problem_file.write_text("replaced while evaluating")
+        return measure(*args)
 
-    outcome = run_candidate(
-        problem_file, [f"{RADIUS}=450"], tmp_path / "a", evaluators={"test.cell_count": Editing}
-    )
+    monkeypatch.setattr(_work, "measure", editing)
+    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
     assert outcome.summary["problem"]["definition"] == definition
     assert json.loads(outcome.summary_path.read_text())["problem"]["definition"] == definition
 
@@ -186,7 +152,7 @@ def test_the_candidate_time_counts_the_checks_and_every_task_the_geometry_too(
     fake: simulation.FakeDdsim,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from k4opt.execution import _drive, _session, _work
+    from k4opt.execution import _drive, _preflight, _session, _work
 
     class Clock:
         now = 0.0
@@ -206,17 +172,12 @@ def test_the_candidate_time_counts_the_checks_and_every_task_the_geometry_too(
         clock.now += 100.0
         return materialize(self, *args, **kwargs)
 
-    class Checking(Spy):
-        def check(self) -> None:
-            clock.now += 0.5
+    def check(cls: Any, settings: Any) -> None:
+        clock.now += 0.5
 
     monkeypatch.setattr(GeometrySource, "materialize", slow_materialize)
-    outcome = run_candidate(
-        problem_file,
-        [f"{RADIUS}=450"],
-        tmp_path / "a",
-        evaluators={"test.cell_count": fresh(Checking)},
-    )
+    monkeypatch.setattr(_preflight, "check", check)
+    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
     assert outcome.summary["elapsed_seconds"] == 100.5
     assert outcome.summary["geometry"]["elapsed_seconds"] == 100.0  # type: ignore[index]
 

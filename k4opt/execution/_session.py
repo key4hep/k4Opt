@@ -31,10 +31,6 @@ from types import TracebackType
 from typing import Any
 
 from k4opt.errors import K4OptError, is_dir, is_io_failure, realpath
-from k4opt.evaluation import (
-    CandidateKey,
-    Scalar,
-)
 from k4opt.event_files import EventFile, EventFilesError, find
 from k4opt.execution import _where
 from k4opt.execution._attempts import Authority, Owner, forget_accepted
@@ -46,7 +42,6 @@ from k4opt.execution._baseline import (
     recorded_footprint,
 )
 from k4opt.execution._binding import (
-    Implementations,
     _bind_problem,
     _Binding,
     _context,
@@ -79,7 +74,6 @@ from k4opt.geometry import GeometryIOError, Override
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.geometry.materialize import check_output_location, check_outside_source
 from k4opt.hashing import readable_identity, stat_of
-from k4opt.k4run import job_files
 from k4opt.problem.candidate import (
     configure,
     geometry_overrides,
@@ -96,6 +90,7 @@ from k4opt.problem.plan import (
     Task,
     TaskId,
 )
+from k4opt.problem.results import CandidateKey, Scalar
 from k4opt.problem.stages import executors, stage_output
 from k4opt.problem.statistics import Statistics, from_files
 from k4opt.program import OBSERVATIONS, Observation, unobservable
@@ -116,24 +111,16 @@ from k4opt.xrootd import Place, is_url
 
 def _named(binding: _Binding) -> dict[str, Place]:
     """Every file the stages of the session read, by where it is named
-    (:func:`~k4opt.execution._stages.input_files`), and that the
-    evaluators read beyond them (``evaluators.<binding>.settings.<name>``, each file of a directory
-    as ``.../<name>/<file>``), as the directories the problem names hold them now."""
+    (:func:`~k4opt.execution._stages.input_files`), as the directories the problem names hold
+    them now."""
     named: dict[str, Place] = {}
     for sample, context in binding.contexts.items():
         named |= input_files(context, *binding.targets[sample])
-    for evaluator, data in binding.data.items():  # what evaluators read beyond the stages
-        for name, path in data.items():
-            label = f"evaluators.{evaluator}.settings.{name}"
-            if is_dir(path):  # a filesystem that cannot say raises: nothing came or went
-                named |= {f"{label}/{inner}": file for inner, file in job_files(path).items()}
-            else:
-                named[label] = path
     return named
 
 
 def _try_reconstructions(problem: ResolvedProblem, binding: _Binding, runs: DryRuns) -> None:
-    """Raise :class:`~k4opt.evaluation.EvaluationContractError` if the job of a reconstruction
+    """Raise :class:`~k4opt.errors.EvaluationContractError` if the job of a reconstruction
     that runs does not take its arguments
     (:func:`~k4opt.execution._reconstruction.try_reconstruction`): before anything is simulated,
     so that a misspelt argument costs a second, not a simulation."""
@@ -449,16 +436,14 @@ class EvaluationSession:
     the caller's thread, or as many at once as it has worker processes (:meth:`open`).
 
     :meth:`open` loads the problem file once, so later edits to it do not reach the session,
-    binds the evaluator implementations to it and checks what does not depend on a candidate.
-    It also records the identity (size and SHA-256) of every file the stages read: a stage given
-    as a ``file``, a file a ddsim option names, and what the geometry's external references
-    read. Every candidate gets a new instance of each evaluator,
-    so no state of one reaches another candidate; it must declare what the first instance,
-    created when the session opened, declared (its class, stage, settings,
-    collections, metrics, artifacts and roles).
+    binds each entry of its ``evaluators`` to the measurement class it names, without creating
+    it, and checks what does not depend on a candidate. It also records the identity (size and
+    SHA-256) of every file the stages read: a stage given as a ``file``, a file a ddsim option
+    names, and what the geometry's external references read. Every evaluation of every candidate
+    creates a new instance of its class where it runs, so no state of one reaches another.
     Each candidate is then checked afresh by :meth:`evaluate_each`: its values against the
-    parameter domains, the ``check()`` of each new instance with a request made for this
-    candidate, and that none of those files, the environment or k4opt's code changed, which it
+    parameter domains, the ``check()`` of each measurement with this candidate's settings, and
+    that none of those files, the environment or k4opt's code changed, which it
     checks again before it writes the record. A candidate
     whose values change a ``ref`` can name an external file of its own; what it reads is
     recorded, and must not change while the candidate runs nor between the candidates that name
@@ -534,7 +519,6 @@ class EvaluationSession:
     def open(
         cls,
         problem_path: str | os.PathLike[str],
-        implementations: Implementations | None = None,
         *,
         root: str | os.PathLike[str] | None = None,
         judgings: Sequence[Judging] = (),
@@ -544,31 +528,28 @@ class EvaluationSession:
     ) -> EvaluationSession:
         """Load the problem file ``problem_path`` to evaluate its candidates.
 
-        Each binding of the problem's ``evaluators`` is measured by the class its entry names
-        (``implementation:``), or by the one ``implementations`` gives for it (evaluator classes
-        by binding, as :func:`~k4opt.evaluation.load_evaluator` returns them); each is bound
-        without creating it, and every evaluation of every candidate creates one new instance
-        where it runs. ``judgings`` are what the candidates are evaluated for (a study's levels: the
-        first is the default of a request); without them each is a standalone evaluation, every
-        evaluation required. A reconstruction that no parameter reaches is dry-run when the session
-        opens; one a parameter reaches, with each candidate's values instead. ``event_files`` are
-        the files each sample read from ``files`` takes its events of
-        (:func:`k4opt.event_files.find`), by sample: enough for every candidate; they are refused if
-        they were simulated with another detector. A stage or an
-        evaluation that runs longer than the problem's ``timeout`` for it is stopped and fails, its
-        candidate with it, and its logs are kept. ``workers`` says where the tasks (geometries,
-        simulations, evaluations) run: ``"inline"``, in this process, one after another, with the
-        implementations as given (classes defined in a script or a notebook included); or a number
-        of worker processes, each running one task at a time, of one candidate and of several
-        (:meth:`evaluate_each`), so that a crash or an OOM kill of an evaluator fails its task, not
-        the session. Workers load the implementations again by their references, so they must be
-        loaded by :func:`~k4opt.evaluation.load_evaluator` (a :class:`~k4opt.execution.RunError`
-        otherwise, never a fallback to ``"inline"``); one worker is started and checked now. A
+        Each binding of the problem's ``evaluators`` is measured by the measurement class its entry
+        names (``implementation:``); each is bound without creating it, and every evaluation of
+        every candidate creates one new instance where it runs. ``judgings`` are what the candidates
+        are evaluated for (a study's levels: the first is the default of a request); without them
+        each is a standalone evaluation, every evaluation required. A reconstruction that no
+        parameter reaches is dry-run when the session opens; one a parameter reaches, with each
+        candidate's values instead. ``event_files`` are the files each sample read from ``files``
+        takes its events of (:func:`k4opt.event_files.find`), by sample: enough for every candidate;
+        they are refused if they were simulated with another detector. A stage or an evaluation that
+        runs longer than the problem's ``timeout`` for it is stopped and fails, its candidate with
+        it, and its logs are kept. ``workers`` says where the tasks (geometries, simulations,
+        evaluations) run: ``"inline"``, in this process, one after another; or a number of worker
+        processes, each running one task at a time, of one candidate and of several
+        (:meth:`evaluate_each`), so that a crash or an OOM kill of a measurement fails its task, not
+        the session. Workers load the classes again by their references (a
+        :class:`~k4opt.execution.RunError` for one they could not recognize, never a fallback to
+        ``"inline"``); one worker is started and checked now. A
         :class:`~k4opt.execution.batch.Batch` runs each task that writes files as a job of a batch
         system, in the environment its recipe makes, checked here first; jobs are submitted only
         while the session is :meth:`owned`. ``"auto"`` is as many workers as the processors this
         process may use (its affinity, at most its cgroup's quota). A simulation on several threads
-        (``numberOfThreads``) holds as many workers while it runs. Each evaluator class's ``check``
+        (``numberOfThreads``) holds as many workers while it runs. The ``check`` of each measurement
         is still called in this process, without a time limit, before anything of its candidate is
         created. Inline, nothing stops the Python of a task, so a problem that limits its
         evaluations (its ``timeout``) needs workers to evaluate candidates, though not to check them
@@ -581,8 +562,8 @@ class EvaluationSession:
         forbidden), the session observes them at the next level that works, and says so in
         :attr:`warnings`. Observation never changes what a stage makes, nor which stages of the
         session share an output. Raises a :class:`~k4opt.errors.K4OptError` for an invalid problem,
-        evaluator, stage or input (an :class:`~k4opt.evaluation.EvaluationContractError` for an
-        evaluator class that declares anything but plain data, too), and
+        measurement, stage or input (an :class:`~k4opt.errors.EvaluationContractError` for a class
+        that is no measurement or an entry that does not fit it), and
         :class:`~k4opt.execution.ProvenanceError` if k4opt's own files changed since this process
         first identified them (:func:`k4opt.revision.code_unchanged`).
         """
@@ -591,7 +572,7 @@ class EvaluationSession:
         observed, unobserved = _observation(observe)
         problem = resolve_problem(path, root)
         spec = problem.spec
-        classes = implementations_of(spec, problem.root, implementations)
+        classes = implementations_of(spec, problem.root)
         binding = _bind_problem(
             spec,
             classes,
@@ -911,7 +892,7 @@ class EvaluationSession:
         or a file the stages or the geometry read, the environment or k4opt's code that changed
         since the session opened a :class:`~k4opt.errors.K4OptError`. Execution problems are
         ``failed`` or ``invalid`` results in the outcome; a result that breaks the evaluation
-        contract raises an :class:`~k4opt.evaluation.EvaluationContractError` after the stages
+        contract raises an :class:`~k4opt.errors.EvaluationContractError` after the stages
         ran, and no summary is written. Nor is one written if what was checked changed while the
         candidate ran: that raises a :class:`~k4opt.execution.RunError`, since the record could
         not say which files or code the candidate was evaluated with.

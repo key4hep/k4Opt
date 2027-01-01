@@ -43,7 +43,7 @@ from enum import StrEnum
 from graphlib import TopologicalSorter
 from typing import Literal, NamedTuple
 
-from k4opt.evaluation import EvaluationContractError
+from k4opt.errors import EvaluationContractError
 from k4opt.problem.models import (
     Criteria,
     EvaluatorSpec,

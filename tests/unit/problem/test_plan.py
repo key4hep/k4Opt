@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from k4opt.evaluation import EvaluationContractError
+from k4opt.errors import EvaluationContractError
 from k4opt.problem import (
     EvaluatorSpec,
     Reference,

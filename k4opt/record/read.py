@@ -24,15 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, cast
 
-from k4opt.evaluation import (
-    OUTPUT_NAME,
-    Artifact,
-    Declaration,
-    EvaluationContractError,
-    Measurement,
-    Scalar,
-    Status,
-)
+from k4opt.errors import EvaluationContractError
 from k4opt.frozen import same_json, thaw
 from k4opt.geometry import parse_reference
 from k4opt.problem.candidate import Configuration, configure, validate_candidate
@@ -59,6 +51,7 @@ from k4opt.problem.plan import (
     judged_plan,
     stage_task,
 )
+from k4opt.problem.results import OUTPUT_NAME, Artifact, Declaration, Measurement, Scalar, Status
 from k4opt.problem.stages import counts_events, executors, stage_output
 from k4opt.problem.statistics import Statistics, check_statistics
 from k4opt.record.errors import RecordError

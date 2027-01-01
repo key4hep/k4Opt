@@ -105,7 +105,7 @@ class UnfencedLossError(InfrastructureLossError):
 
 def as_loss(error: Exception, where: str) -> Exception:
     """What ``error``, raised by k4opt's own work around a candidate (never by the problem's
-    code: an evaluator's ``evaluate()``, its ``check``), is: the loss it stands for, or itself.
+    code: a measurement's ``measure()``, its ``check()``), is: the loss it stands for, or itself.
 
     The one rule every boundary of the execution applies, so that no failure of the machine is
     ever taken for a verdict on the candidate: a loss stays one; the filesystem or the machine

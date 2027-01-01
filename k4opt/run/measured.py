@@ -9,8 +9,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from k4opt.evaluation.hosted import RESULT
-from k4opt.execution import Rejected
+from k4opt.execution import RESULT, Rejected
 from k4opt.frozen import thaw
 from k4opt.plan import Checked
 from k4opt.plan.search import SEARCH, Use

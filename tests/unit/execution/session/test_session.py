@@ -16,15 +16,7 @@ import pytest
 import yaml
 
 from k4opt import __version__, program
-from k4opt.errors import ConfigError, K4OptError
-from k4opt.evaluation import (
-    EvaluationContractError,
-    EvaluationFailed,
-    EvaluationInvalid,
-    Evaluator,
-    EvaluatorLoadError,
-    load_evaluator,
-)
+from k4opt.errors import ConfigError, EvaluationContractError, K4OptError
 from k4opt.execution import EvaluationSession, Rejected, RunError, RunOutcome
 from k4opt.geometry import GeometrySource, Override
 from k4opt.problem import (
@@ -40,24 +32,15 @@ from k4opt.software import Software
 from tests.support import simulation
 from tests.support.alone import evaluate_in
 from tests.support.common import accepted, tree_digest
-from tests.support.evaluators import (
-    CELL_COUNT,
-    Log,
-    cell_count,
-    fresh,
-)
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
+from tests.support.measurements import FILE, entry, measured
 from tests.support.problems import statistics
-from tests.support.simulation import COLLECTION
 from tests.support.software import VIEW, lcg_view, republish
 from tests.unit.execution.session.conftest import (
     BY_CELLS,
     RADIUS,
-    UNEXPECTED,
-    Spy,
     requiring,
     run_candidate,
-    spied,
 )
 
 # an evaluator setting, which takes any number; the geometry takes those a double holds
@@ -111,9 +94,7 @@ def test_geometry_is_discovered_once_per_run(
 def test_summary_is_written_and_truthful(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    with EvaluationSession.open(
-        problem_file, {"test.cell_count": cell_count()}, judgings=[BY_CELLS]
-    ) as session:
+    with EvaluationSession.open(problem_file, judgings=[BY_CELLS]) as session:
         outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert isinstance(outcome, RunOutcome)
     on_disk = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
@@ -126,19 +107,18 @@ def test_summary_is_written_and_truthful(
     # the implementation once, and its binding's work
     (implementation,) = on_disk["implementations"].values()
     assert list(on_disk["implementations"]) == ["test.cell_count"]
-    assert implementation["stage"] == "simulation"
-    # its sample, with the stages and the evaluations of the sample; none of the candidate
+    assert implementation["stage"] is None  # it reads what its inputs name
+    assert implementation["roles"]["events"]["stage"] == "simulation"
+    # its sample, with the stages of the sample, and the evaluations of the candidate
     assert list(on_disk["samples"]) == ["gamma"]
     assert list(on_disk["samples"]["gamma"]) == ["stages", "evaluations"]
-    assert on_disk["evaluations"] == {}
-    (evaluator,) = on_disk["samples"]["gamma"]["evaluations"].values()
-    assert list(on_disk["samples"]["gamma"]["evaluations"]) == ["test.cell_count"]
-    assert implementation["class"] == "CellCount"
+    assert on_disk["samples"]["gamma"]["evaluations"] == {}
+    (evaluator,) = on_disk["evaluations"].values()
+    assert list(on_disk["evaluations"]) == ["test.cell_count"]
     assert implementation["class"] == "CellCount"
     assert (evaluator["status"], evaluator["message"]) == ("valid", None)
-    (measurement,) = evaluator["measurements"]
-    assert measurement["metric"] == "ecal_barrel.mean_hit_cells"
-    assert measurement["value"] == 3.0  # distinct cells per event: 3, 2, 4
+    assert evaluator["measurements"] == []  # what it measured is its result
+    assert measured(outcome, "test.cell_count") == {"cells": 3.0}  # distinct cells: 3, 2, 4
     # what it is judged by
     assert on_disk["criteria"] == {"required": ["test.cell_count"]}
     assert on_disk["diagnosed"] is True
@@ -172,23 +152,19 @@ def test_summary_is_written_and_truthful(
     assert (simulated["status"], simulated["message"]) == ("done", None)
     assert (simulated["reads"], simulated["blocked_by"]) == (["geometry", "gamma/generation"], [])
     assert on_disk["samples"]["gamma"]["stages"]["generation"]["reads"] == []
-    assert evaluator["settings"] == {"declared": {}, "used": {}}
-    assert evaluator["collections"] == {"hits": COLLECTION}
-    (warning,) = on_disk["warnings"]
-    assert warning.startswith(UNEXPECTED) and warning.endswith("The simulation's output decides.")
-    # the code of the evaluator, which its name and version only label
+    assert evaluator["settings"]["declared"] == evaluator["settings"]["used"]
+    assert evaluator["collections"] == {} and on_disk["warnings"] == []
+    # the code of the measurement, which its name only labels
     source = Path(implementation["source"]["path"])
-    assert source.name == "cell_count.py"
+    assert source.name == "measured.py"
     assert implementation["source"]["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
     assert implementation["source"]["executed"] is True  # loaded as FILE.py:Class
-    assert evaluator["artifacts"] == {}  # none of its own
-    assert evaluator["reads"] == ["geometry", "gamma/generation", "gamma/simulation"]
+    assert list(evaluator["artifacts"]) == ["result"]
+    assert evaluator["reads"] == ["geometry", "gamma/simulation"]
     assert evaluator["blocked_by"] == []
-    measured = accepted(tmp_path / "a", "samples/gamma/evaluators/test.cell_count")
-    assert (
-        evaluator["workdir"] == f"samples/gamma/evaluators/test.cell_count/attempts/{measured.name}"
-    )
-    assert evaluator["attempt"] == measured.name and measured.is_dir()
+    own = accepted(tmp_path / "a", "evaluators/test.cell_count")
+    assert evaluator["workdir"] == f"evaluators/test.cell_count/attempts/{own.name}"
+    assert evaluator["attempt"] == own.name and own.is_dir()
     # each attempt claimed before it ran, and its outcome beside it, the one accepted
     for directory in (
         "geometry",
@@ -247,8 +223,8 @@ def test_summary_is_written_and_truthful(
     checked = CheckedRecord.from_summary(load_problem(problem_file), on_disk)
     assert checked.status == outcome.candidate.status
     assert "revision" in implementation["source"]  # of the checkout that tracks it, if one does
-    # what it declares: every measurement of a metric it declares carries the declared unit
-    assert implementation["metrics"] == [{"metric": "ecal_barrel.mean_hit_cells", "unit": "1"}]
+    # what it declares: its result, of no metric of its own
+    assert (implementation["metrics"], implementation["artifacts"]) == ([], ["result"])
 
 
 def test_a_standalone_evaluation_requires_every_evaluation_and_judges_nothing(
@@ -261,11 +237,11 @@ def test_a_standalone_evaluation_requires_every_evaluation_and_judges_nothing(
         "geometry",
         "gamma/generation",
         "gamma/simulation",
-        "gamma/test.cell_count",
+        "test.cell_count",
     ]
     assert on_disk["status"] == "valid"
-    (evaluator,) = on_disk["samples"]["gamma"]["evaluations"].values()
-    assert evaluator["measurements"][0]["metric"] == "ecal_barrel.mean_hit_cells"  # measured
+    (evaluator,) = on_disk["evaluations"].values()
+    assert list(evaluator["artifacts"]) == ["result"]  # measured
     CheckedRecord.from_summary(load_problem(problem_file), on_disk)
 
 
@@ -324,13 +300,15 @@ def test_a_conflicting_ddsim_option_is_rejected_before_any_side_effect(
     assert "discover" not in guard
 
 
-def test_another_evaluator_is_rejected_before_any_side_effect(
+def test_an_evaluator_without_its_class_is_rejected_before_any_side_effect(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
-    doc["evaluators"]["calo.single_particle_shower"] = doc["evaluators"].pop("test.cell_count")
+    del doc["evaluators"]["test.cell_count"]["implementation"]
     problem_file.write_text(yaml.safe_dump(doc))
-    with pytest.raises(EvaluationContractError, match="calo\\.single_particle_shower"):
+    with pytest.raises(
+        EvaluationContractError, match=r"'test\.cell_count': its entry names no imp"
+    ):
         run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
     assert not (tmp_path / "a").exists()
     assert "materialize" not in guard
@@ -534,8 +512,8 @@ def test_a_failed_simulation_is_summarized_with_its_logs(
     assert summary["status"] == "failed"
     # the stage that failed, then what it kept from running
     assert summary["message"].startswith("gamma/simulation failed: ddsim exited with status 2")
-    assert summary["message"].endswith("G4Exception: bad volume; blocked: gamma/test.cell_count")
-    (evaluator,) = summary["samples"]["gamma"]["evaluations"].values()
+    assert summary["message"].endswith("G4Exception: bad volume; blocked: test.cell_count")
+    (evaluator,) = summary["evaluations"].values()
     blocked = ("blocked", "not run: gamma/simulation failed")
     assert (evaluator["status"], evaluator["message"]) == blocked
     assert evaluator["blocked_by"] == ["gamma/simulation"]
@@ -591,28 +569,64 @@ def test_text_values_are_read_by_the_parameter_kind(
 # --- one session, many candidates ----------------------------------------------------------
 
 
-def candidates(requests: list[Any]) -> list[object]:
-    """The radius each request was made for."""
-    return [request.settings[RADIUS] for request in requests]
+def vetoed(problem_file: Path, rejects: float) -> Path:
+    """``problem_file`` with ``test.veto``, which logs its check and measurement (``MEASURED_LOG``)
+    of its setting ``x``, which the parameter ``choice`` gives it, and rejects ``rejects``."""
+    doc = yaml.safe_load(problem_file.read_text())
+    doc["evaluators"]["test.veto"] = entry("Checked")
+    del doc["evaluators"]["test.veto"]["settings"]["given"]
+    doc["parameters"][CHOICE] = {
+        "type": "categorical",
+        "choices": [given(450.0, rejects), given(500.0, rejects)],
+        "targets": {"evaluators": {"test.veto": "given"}},
+    }
+    problem_file.write_text(yaml.safe_dump(doc))
+    return problem_file
+
+
+CHOICE = "choice"
+
+
+def given(x: float, rejects: float) -> str:
+    return json.dumps({"x": x, "rejects": rejects})
+
+
+def logged(path: Path) -> list[tuple[str, float]]:
+    """What the measurements logged: each check and measurement, with its ``x``."""
+    lines = [line.split() for line in path.read_text().splitlines()] if path.exists() else []
+    return [(what, float(x)) for what, _, x in lines]
 
 
 def test_a_session_checks_and_measures_each_candidate_with_a_request_of_its_own(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
+    tmp_path: Path,
+    problem_file: Path,
+    fake: simulation.FakeDdsim,
+    guard: list[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    spy = fresh(Spy)
-    session = EvaluationSession.open(spied(problem_file), {"test.cell_count": spy})
-    first = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    second = evaluate_in(session, {RADIUS: 500.0}, tmp_path / "b", statistics(session.spec))
-    assert candidates(spy.checked) == [450.0, 500.0]  # never the request of another
-    assert candidates(spy.evaluated) == [450.0, 500.0]
-    assert guard == ["discover", "materialize", "materialize"]  # the geometry discovered once
-    assert len(fake.calls) == 2 and sorted(p.name for p in tmp_path.iterdir()) == [
-        "a",
-        "b",
-        "problem.yaml",
+    monkeypatch.setenv("MEASURED_LOG", str(tmp_path / "log"))
+    session = EvaluationSession.open(vetoed(problem_file, -1.0))
+    first, second = (
+        evaluate_in(
+            session, {RADIUS: x, CHOICE: given(x, -1.0)}, tmp_path / run, statistics(session.spec)
+        )
+        for x, run in ((450.0, "a"), (500.0, "b"))
+    )
+    # checked before anything runs, then measured by an instance made where it runs, which checks
+    # its settings again: never those of another candidate
+    assert logged(tmp_path / "log") == [
+        ("check", 450.0),
+        ("check", 450.0),
+        ("measure", 450.0),
+        ("check", 500.0),
+        ("check", 500.0),
+        ("measure", 500.0),
     ]
-    assert first.summary["candidate"] == {RADIUS: 450.0}
-    assert second.summary["candidate"] == {RADIUS: 500.0}
+    assert guard == ["discover", "materialize", "materialize"]  # the geometry discovered once
+    assert len(fake.calls) == 2
+    assert {"a", "b"} <= {p.name for p in tmp_path.iterdir()}
+    assert first.summary["candidate"][RADIUS] == 450.0
+    assert second.summary["candidate"][RADIUS] == 500.0
     assert first.geometry_fingerprint != second.geometry_fingerprint
     assert first.summary["id"] != second.summary["id"]
 
@@ -620,18 +634,21 @@ def test_a_session_checks_and_measures_each_candidate_with_a_request_of_its_own(
 def test_a_check_that_rejects_one_candidate_rejects_only_that_one(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
-    class Picky(Spy):
-        def check(self) -> None:
-            if self.radius == 500.0:
-                self.reject("this evaluator cannot measure a radius of 500 mm")
-
-    session = EvaluationSession.open(spied(problem_file), {"test.cell_count": Picky})
-    rejected = evaluate_in(session, {RADIUS: 500.0}, tmp_path / "a", statistics(session.spec))
-    assert rejected == Rejected(
-        "gamma/test.cell_count", "this evaluator cannot measure a radius of 500 mm"
+    session = EvaluationSession.open(vetoed(problem_file, 500.0))
+    rejected = evaluate_in(
+        session,
+        {RADIUS: 500.0, CHOICE: given(500.0, 500.0)},
+        tmp_path / "a",
+        statistics(session.spec),
     )
+    assert rejected == Rejected("test.veto", "cannot measure 500")
     assert not (tmp_path / "a").exists() and fake.calls == [] and "materialize" not in guard
-    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
+    outcome = evaluate_in(
+        session,
+        {RADIUS: 450.0, CHOICE: given(450.0, 500.0)},
+        tmp_path / "b",
+        statistics(session.spec),
+    )
     assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "valid"
 
 
@@ -639,153 +656,58 @@ def test_a_check_that_rejects_one_candidate_rejects_only_that_one(
 def test_only_a_required_evaluation_s_check_rejects_its_candidate(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, required: bool
 ) -> None:
-    class Veto(Spy):
-        name = "test.veto"
-
-        def check(self) -> None:
-            self.reject("the readout cannot be built")
-
-    doc = yaml.safe_load(problem_file.read_text())
-    veto = {"stage": "simulation", "collections": {"hits": COLLECTION}}
-    doc["evaluators"]["test.veto"] = veto
-    problem_file.write_text(yaml.safe_dump(doc))
     session = EvaluationSession.open(
-        problem_file,
-        {"test.cell_count": cell_count(), "test.veto": Veto},
-        judgings=[requiring("test.veto") if required else BY_CELLS],
+        vetoed(problem_file, 450.0), judgings=[requiring("test.veto") if required else BY_CELLS]
     )
-    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    candidate = {RADIUS: 450.0, CHOICE: given(450.0, 450.0)}
+    outcome = evaluate_in(session, candidate, tmp_path / "a", statistics(session.spec))
     if required:  # the candidate's status depends on it: its veto rejects the candidate
-        assert outcome == Rejected("gamma/test.veto", "the readout cannot be built")
+        assert outcome == Rejected("test.veto", "cannot measure 450")
         assert not (tmp_path / "a").exists() and fake.calls == []
         return
     # a diagnostic decides nothing of the candidate, so it cannot veto it either: it alone is
     # not run, recorded invalid, and the candidate is evaluated as without it
     assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "valid"
     (diagnostic,) = outcome.candidate.diagnostics
-    assert (diagnostic.id.label, diagnostic.status) == ("gamma/test.veto", "invalid")
-    assert diagnostic.message == (
-        "not run: its check() rejected the candidate (the readout cannot be built)"
-    )
+    assert (diagnostic.id.label, diagnostic.status) == ("test.veto", "invalid")
+    assert diagnostic.message == "not run: its check() rejected the candidate (cannot measure 450)"
     summary = json.loads(outcome.summary_path.read_text())
     spec = load_problem(problem_file)
     checked = CheckedRecord.from_summary(spec, summary)
     assert checked.status == "valid" and summary["diagnostics"][0]["status"] == "invalid"
-    # read back strictly: never called, so a record that says it measured, printed or was invalid
-    # for another reason does not hold up
-    evaluations = summary["samples"]["gamma"]["evaluations"]
+    # read back strictly: never called, so a record that says it made files, printed or was
+    # invalid for another reason does not hold up
+    evaluations = summary["evaluations"]
     assert evaluations["test.veto"]["peak_memory_bytes"] is None  # it took nothing
-    measured = evaluations["test.cell_count"]["measurements"]
+    made = evaluations["test.cell_count"]["artifacts"]
     for key, value, refusal in (
-        ("measurements", measured, "never called, yet it holds measurements"),
-        ("log", "samples/gamma/evaluators/test.veto/evaluator.log", "yet it holds log"),
+        ("artifacts", made, "never called, yet it holds artifacts"),
+        ("log", "evaluators/test.veto/evaluator.log", "yet it holds log"),
         ("peak_memory_bytes", {"process": 1, "program": None}, "yet it holds peak_memory_bytes"),
         ("message", "unusable", "only a diagnostic whose check\\(\\) rejected the candidate"),
     ):
         forged = copy.deepcopy(summary)
-        forged["samples"]["gamma"]["evaluations"]["test.veto"][key] = value
+        forged["evaluations"]["test.veto"][key] = value
         with pytest.raises(RecordError, match=refusal):
             CheckedRecord.from_summary(spec, forged)
 
 
-@pytest.mark.parametrize("ending", [EvaluationFailed, EvaluationInvalid, ValueError])
-def test_a_check_that_ends_otherwise_than_rejecting_stops_the_session_s_evaluation(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, ending: type[Exception]
-) -> None:
-    class Broken(Spy):
-        def check(self) -> None:
-            raise ending("cannot tell")
-
-    session = EvaluationSession.open(problem_file, {"test.cell_count": Broken})
-    # a bug, not a candidate's verdict
-    with pytest.raises(EvaluationContractError, match="cannot tell"):
-        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    assert not (tmp_path / "a").exists() and fake.calls == []
-
-
-def test_an_evaluator_without_evaluate_of_its_own_is_refused_before_anything_runs(
+def test_a_class_that_is_no_measurement_is_refused_before_anything_runs(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
-    unfinished = tmp_path / "unfinished.py"
-    unfinished.write_text(
-        "from k4opt.evaluation import Collection, Evaluator\n\n"
-        "class Unfinished(Evaluator):\n"
-        "    name, version, stage = 'test.cell_count', '1', 'simulation'\n"
-        "    collections = {'hits': Collection('SimCalorimeterHit')}\n"
-        "    metrics = {'ecal_barrel.mean_hit_cells': '1'}\n"
-    )
-    with pytest.raises(EvaluatorLoadError, match="it has no evaluate"):
-        load_evaluator(f"{unfinished}:Unfinished")
-
-    class Unfinished(Spy):
-        evaluate = Evaluator.evaluate  # the abstract one, as a subclass that forgets it has
-
-    with pytest.raises(EvaluationContractError, match="does not implement evaluate"):
-        EvaluationSession.open(problem_file, {"test.cell_count": Unfinished})
+    (tmp_path / "other.py").write_text("class Other:\n    def measure(self):\n        pass\n")
+    doc = yaml.safe_load(problem_file.read_text())
+    doc["evaluators"]["test.cell_count"]["implementation"] = "other.py:Other"
+    problem_file.write_text(yaml.safe_dump(doc))
+    with pytest.raises(EvaluationContractError, match="is no measurement: write class Other"):
+        EvaluationSession.open(problem_file)
     assert fake.calls == [] and "materialize" not in guard
-
-
-def test_a_declaration_computed_by_code_is_refused(problem_file: Path) -> None:
-    class Computed(Spy):
-        @property
-        def metrics(self) -> dict[str, Any]:  # type: ignore[override]
-            return {}
-
-    with pytest.raises(EvaluationContractError, match=r"Computed\.metrics is a property"):
-        EvaluationSession.open(problem_file, {"test.cell_count": Computed})
-
-
-# --- an evaluator class, and one new instance of it for every evaluation --------------------
-
-
-def test_every_evaluation_gets_a_new_instance_with_its_settings(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    class Counted(Spy):
-        instances = Log()
-
-        def evaluate(self) -> Any:
-            self.instances.append(self)
-            return super().evaluate()
-
-    session = EvaluationSession.open(spied(problem_file), {"test.cell_count": Counted})
-    evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    evaluate_in(session, {RADIUS: 500.0}, tmp_path / "b", statistics(session.spec))
-    assert [each.radius for each in Counted.instances] == [450.0, 500.0]
-
-
-def test_only_an_evaluator_class_is_accepted(problem_file: Path) -> None:
-    def build() -> Any:  # could set up the instance in ways the class's source does not say
-        return cell_count()()
-
-    for given, kind in ((cell_count()(), "CellCount"), (build, "function")):
-        with pytest.raises(
-            EvaluationContractError, match=f"got a {kind} object, not an evaluator class"
-        ):
-            EvaluationSession.open(problem_file, {"test.cell_count": given})
-
-
-def test_a_declaration_an_evaluator_changes_stops_the_next_candidate(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
-) -> None:
-    class Mutating(Spy):
-        def evaluate(self) -> Any:
-            type(self).metrics = {**self.metrics, "other": "1"}
-            return super().evaluate()
-
-    session = EvaluationSession.open(problem_file, {"test.cell_count": Mutating})
-    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "valid"
-    # the next candidate's preflight finds the class changed, before anything of it is created
-    with pytest.raises(EvaluationContractError, match=r"now declares metrics .*'other'"):
-        evaluate_in(session, {RADIUS: 500.0}, tmp_path / "b", statistics(session.spec))
-    assert not (tmp_path / "b").exists() and len(fake.calls) == 1
 
 
 def test_a_session_keeps_the_problem_it_loaded(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     definition = session.spec.to_dict()
     doc = yaml.safe_load(problem_file.read_text())
     doc["parameters"][RADIUS]["range"] = [100.0, 200.0]  # an edit during a campaign
@@ -811,7 +733,7 @@ def test_the_identity_of_a_session_is_what_it_evaluates_with(
     problem_file: Path, named_files: tuple[Path, Path]
 ) -> None:
     hepmc, table = named_files
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     identity = session.identity()
     raw = problem_file.read_bytes()
     assert identity["problem"] == {
@@ -842,11 +764,8 @@ def test_the_identity_of_a_session_is_what_it_evaluates_with(
     implementations = identity["implementations"]
     assert isinstance(implementations, dict) and list(implementations) == ["test.cell_count"]
     evaluator = implementations["test.cell_count"]
-    assert evaluator["stage"] == "simulation"
-    assert (
-        evaluator["source"]["sha256"]
-        == hashlib.sha256(Path(CELL_COUNT.split(":")[0]).read_bytes()).hexdigest()
-    )
+    assert evaluator["stage"] is None
+    assert evaluator["source"]["sha256"] == hashlib.sha256(FILE.read_bytes()).hexdigest()
     baseline = GeometrySource(MINI_COMPACT).fingerprint([])
     assert identity["geometry"] == {
         "compact": MINI_COMPACT,
@@ -882,7 +801,7 @@ def test_a_file_that_changes_stops_the_session_before_its_next_candidate(
     change: str,
 ) -> None:
     hepmc, _ = named_files
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     if change == "edit":
         hepmc.write_bytes(b"HepMC::Version 3\nE 0\n")  # the same path, other events
@@ -905,7 +824,7 @@ def test_the_code_that_ran_is_identified_before_it_runs(
 
     identities = iter(({"sha256": "opened", "git": None}, {"sha256": "edited", "git": None}))
     monkeypatch.setattr(_baseline, "code_identity", lambda: next(identities))
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     next(identities)  # the checkout is edited while the session runs
     for name in ("a", "b"):
         outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / name, statistics(session.spec))
@@ -925,7 +844,7 @@ def test_a_session_runs_its_candidates_in_the_environment_it_opened_in(
     name: str,
 ) -> None:
     monkeypatch.setenv("KEY4HEP_STACK", str(VIEW))
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     observed = outcome.summary["environment"]["observed"]  # type: ignore[index]
     identity = session.identity()["environment"]
@@ -945,7 +864,7 @@ def test_a_session_runs_its_programs_with_the_variables_it_opened_with(
     name: str,
 ) -> None:
     # every program inherits them, and the records and signatures say what they were
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     monkeypatch.setenv(name, "/somewhere/else")
     with pytest.raises(RunError, match=rf"software changed .* differs in {name}"):
@@ -959,7 +878,7 @@ def test_a_session_goes_on_when_a_variable_known_to_be_irrelevant_changes(
     fake: simulation.FakeDdsim,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     monkeypatch.setenv("OLDPWD", "/somewhere/else")
     monkeypatch.setenv("CPPYY_NO_ROOT_FILTER", "1")  # what importing ROOT in this process sets
@@ -975,7 +894,7 @@ def test_a_slot_republished_while_a_session_runs_stops_it(
 ) -> None:
     view = lcg_view(tmp_path / "cvmfs")
     monkeypatch.setenv("KEY4HEP_STACK", str(view))
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     republish(view)  # the same path, the next week's build
     with pytest.raises(RunError, match=r"the Key4hep build is LCG devkey-head, built Sat Nov 14"):
@@ -991,7 +910,7 @@ def test_a_session_does_not_open_once_k4opt_changed_on_disk(
     code_fingerprint()  # the process identified the code it runs
     monkeypatch.setattr(revision, "source_digest", lambda directory: "edited since")
     with pytest.raises(RunError, match="k4opt's code changed on disk after this process"):
-        EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+        EvaluationSession.open(problem_file)
 
 
 def test_a_session_evaluates_no_candidate_once_k4opt_changed_on_disk(
@@ -999,7 +918,7 @@ def test_a_session_evaluates_no_candidate_once_k4opt_changed_on_disk(
 ) -> None:
     from k4opt import revision
 
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     monkeypatch.setattr(revision, "source_digest", lambda directory: "edited since")
     message = "k4opt's code changed on disk after this process"
@@ -1024,7 +943,7 @@ def dd4hep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_a_record_names_what_the_geometry_reads_outside_its_root(
     tmp_path: Path, problem_file: Path, dd4hep: Path, fake: simulation.FakeDdsim
 ) -> None:
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     read = {"path": str(dd4hep), "sha256": hashlib.sha256(dd4hep.read_bytes()).hexdigest()}
     expected = {DETECTOR_TYPES: read | {"files": {}}}
@@ -1050,7 +969,7 @@ def test_what_changes_while_a_candidate_runs_leaves_it_without_a_record(
     from k4opt import revision
 
     hepmc, _ = named_files
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
 
     def changing(argv: list[str], **kwargs: Any) -> Any:  # while ddsim reads the files
         if change == "generation file":
@@ -1101,7 +1020,7 @@ def test_a_candidate_records_and_checks_the_external_files_its_values_name(
         "choices": choices,
     }
     problem_file.write_text(yaml.safe_dump(data))
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     opened = session.identity()["geometry"]["externals"]  # type: ignore[index]
     assert "${CAD}/b.stl" not in opened
 
@@ -1163,9 +1082,7 @@ def test_a_simulation_that_runs_out_of_time_fails_its_candidate(
 
     monkeypatch.setattr(program, "execute", stuck)
     # inline too: a stage's limit stops the program it runs
-    session = EvaluationSession.open(
-        limit_simulation(problem_file, 90), {"test.cell_count": cell_count()}
-    )
+    session = EvaluationSession.open(limit_simulation(problem_file, 90))
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert isinstance(outcome, RunOutcome)
     assert outcome.candidate.status == "failed"
@@ -1182,7 +1099,7 @@ def test_a_simulation_that_runs_out_of_time_fails_its_candidate(
 def test_a_problem_without_a_timeout_lets_ddsim_run(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert isinstance(outcome, RunOutcome)
     ((_, kwargs),) = fake.calls
@@ -1193,7 +1110,7 @@ def test_a_problem_without_a_timeout_lets_ddsim_run(
 def test_a_run_reference_is_recorded_as_given(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
+    session = EvaluationSession.open(problem_file)
     reference = {"study": "5b0d…", "trial": 7}
     outcome = evaluate_in(
         session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec), run=reference

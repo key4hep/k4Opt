@@ -1,61 +1,41 @@
-"""Internal: the evaluator implementations bound to a problem, once per session.
+"""Internal: the measurement classes bound to a problem, once per session.
 
-:func:`_bind_problem` checks what does not depend on a candidate: it binds the given evaluator
-classes to the problem's ``evaluators`` by what each declares, read without creating it or running
-its code, and checks the stage each reads, their settings and collections, and each sample's
-pipeline stages (:class:`_Binding`). Each candidate is then prepared from that by
-:mod:`k4opt.execution._preflight`. :func:`_context` is what every task of the session needs
-wherever it runs, and :func:`_implementations` what a record says of each implementation.
+:func:`_bind_problem` checks what does not depend on a candidate: it binds the class each entry of
+the problem's ``evaluators`` names to it by what the class declares, without creating it, and
+checks their settings and each sample's pipeline stages (:class:`_Binding`). Each candidate is then
+prepared from that by :mod:`k4opt.execution._preflight`. :func:`_context` is what every task of the
+session needs wherever it runs, and :func:`_implementations` what a record says of each class.
 
-An entry of ``evaluators`` is a binding of an implementation, an evaluator class, identified by its
-binding name: tasks, records, run directories and metric references use it, with the sample for an
-evaluation of one (``gamma/calo.photon``). One implementation may be bound several times, with other
-settings. A combined evaluator is bound to the candidate and reads what the problem names for its
-inputs: other evaluations, or the stage files of samples; it runs only once all of them succeeded
-(``valid``), and every ``valid`` result it reads carries the metrics its inputs declare. An
-implementation is bound to its entries once, by what its class declares; each evaluation of each
-candidate gets a new instance of it, created where the evaluation runs, so no state of an instance
-reaches another sample, binding or candidate.
+An entry of ``evaluators`` is a binding of a class, identified by its binding name: tasks, records,
+run directories and references use it. One class may be bound several times, with other settings.
+An evaluation reads what the problem names for its inputs: other evaluations, or the stage files of
+samples; it runs only once all of them succeeded (``valid``). Each evaluation of each candidate
+creates a new instance of its class where it runs, so no state of an instance reaches another
+binding or candidate.
 """
 
 from __future__ import annotations
 
-import difflib
-import os
-from collections.abc import Collection, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from k4opt.errors import ConfigError
-from k4opt.evaluation import (
-    Declaration,
-    EvaluationContractError,
-    Evaluator,
-    EvaluatorLoadError,
-    Events,
-    check_bound,
-    collection_names,
-    declared_inputs,
-    declared_settings,
-    given_settings,
-    load_evaluator,
-)
+from k4opt.errors import ConfigError, EvaluationContractError
 from k4opt.event_files import EventFile
 from k4opt.execution._conditions import StageContext
-from k4opt.execution._instances import _Bound, _Declared, _declared
-from k4opt.execution._stages import (
-    Resolved,
-    check_stages,
-    expected_collections,
-    no_edm4hep_file,
-    resolve_edits,
-    stage_cpus,
+from k4opt.execution._instances import _Bound
+from k4opt.execution._measure import (
+    SETTINGS,
+    check_setting,
+    declaration_of,
+    load_measurement,
 )
+from k4opt.execution._stages import Resolved, check_stages, resolve_edits, stage_cpus
 from k4opt.execution._tasks import Measuring, SessionContext
 from k4opt.execution.errors import RunError
 from k4opt.frozen import FrozenMap, Json, freeze
 from k4opt.geometry import Catalog, GeometrySource
+from k4opt.measurement import Measurement
 from k4opt.problem.contract import check_bindings, check_entries
 from k4opt.problem.models import (
     EvaluatorSpec,
@@ -78,110 +58,72 @@ from k4opt.problem.plan import (
     stage_task,
 )
 from k4opt.usercode import class_name, source_of
-from k4opt.workspace import check_belongs, check_reference
-
-type Implementations = Mapping[str, type[Evaluator]]
-"""Classes given for bindings that name no ``implementation``, by binding."""
+from k4opt.workspace import check_belongs
 
 
-def implementations_of(
-    spec: ProblemSpec, root: Path, given: Implementations | None = None
-) -> dict[str, type[Evaluator]]:
-    """The class of each binding of the problem, by binding in problem order: the one its entry
-    names (``implementation:``), loaded by :func:`~k4opt.evaluation.load_evaluator` (a ``FILE.py``
-    of the workspace of ``root``, which it must belong to, or an importable module), or the one
-    ``given`` for it. A class given for a binding that names its own, or for none of the
-    problem's, is refused: nothing is substituted for what the problem says measures it. Raises
+def implementations_of(spec: ProblemSpec, root: Path) -> dict[str, type[Measurement]]:
+    """The measurement class of each binding of the problem, by binding in problem order: the one
+    its entry names (``implementation:``), loaded by
+    :func:`~k4opt.execution._measure.load_measurement` (a ``FILE.py`` of the workspace of
+    ``root``, which it must belong to, or an importable module). Raises
     :class:`EvaluationContractError`."""
-    given = given or {}
-    named: dict[str, str] = {}
+    loaded: dict[str, type[Measurement]] = {}
     for entry in spec.evaluators:
-        if entry.implementation is not None:
-            named[entry.binding] = entry.implementation
-    bindings = spec.bindings
-    for binding in given:
-        if binding not in bindings:
+        reference = entry.implementation
+        if reference is None:
             raise EvaluationContractError(
-                f"a class is given for {binding!r}, but the problem binds no evaluator so; its "
-                f"evaluators are {', '.join(bindings)}"
+                f"evaluator {entry.binding!r}: its entry names no implementation"
             )
-        if binding in named:
-            raise EvaluationContractError(
-                f"evaluator {binding!r}: the problem names its implementation, {named[binding]}; "
-                "give a class only for a binding whose entry names none"
-            )
-    missing = [binding for binding in bindings if binding not in named and binding not in given]
-    if missing:
-        raise EvaluationContractError(
-            f"no evaluator given for {', '.join(map(repr, missing))}: its entry names no "
-            "implementation, so give its class"
-        )
-    loaded: dict[str, type[Evaluator]] = {}
-    for binding in bindings:
-        if binding in given:
-            loaded[binding] = given[binding]
-            continue
-        reference = named[binding]
         where, _, attribute = reference.rpartition(":")
         if where.endswith(".py") or "/" in where:
             path = root / where
             try:
-                check_belongs(root, path, f"evaluator {binding!r}: implementation {reference}")
+                check_belongs(
+                    root, path, f"evaluator {entry.binding!r}: implementation {reference}"
+                )
             except ConfigError as exc:
                 raise EvaluationContractError(str(exc)) from None
             reference = f"{path}:{attribute}"
         try:
-            loaded[binding] = load_evaluator(reference)
-        except EvaluatorLoadError as exc:
-            raise EvaluationContractError(f"evaluator {binding!r}: {exc}") from None
+            loaded[entry.binding] = load_measurement(reference)
+        except EvaluationContractError as exc:
+            raise EvaluationContractError(f"evaluator {entry.binding!r}: {exc}") from None
     return loaded
 
 
 def _bind(
-    spec: ProblemSpec,
-    implementations: Mapping[str, type[Evaluator]],
-    root: Path | None = None,
-    is_run: bool = True,
+    spec: ProblemSpec, implementations: Mapping[str, type[Measurement]]
 ) -> tuple[_Bound, ...]:
     """Resolve each binding of the problem, in problem order, against what its class declares: what
-    needs no candidate. A class that is no evaluator class or declares anything but plain data, and
-    an entry that does not fit it, is an :class:`EvaluationContractError`. Nothing is created. The
-    files its settings name are taken from the workspace ``root``; to run, they must be there."""
-    found = {cls: _declared(cls) for cls in dict.fromkeys(implementations.values())}
+    needs no candidate. An entry that does not fit it is an :class:`EvaluationContractError`.
+    Nothing is created."""
+    found = {cls: declaration_of(cls) for cls in dict.fromkeys(implementations.values())}
     declared = {binding: found[implementations[binding]] for binding in spec.bindings}
-    check_entries(
-        spec, {name: each.declaration for name, each in declared.items()}, EvaluationContractError
-    )
-    return tuple(
-        _bound(spec, entry, declared[entry.binding], root, is_run) for entry in spec.evaluators
-    )
+    check_entries(spec, declared, EvaluationContractError)
+    bound = []
+    for entry in spec.evaluators:
+        _check_settings(spec, entry)
+        cls = implementations[entry.binding]
+        bound.append(_Bound(entry, cls, declared[entry.binding]))
+    return tuple(bound)
 
 
-def _bound(
-    spec: ProblemSpec, entry: EvaluatorSpec, declared: _Declared, root: Path | None, is_run: bool
-) -> _Bound:
-    cls = declared.cls
-    # a setting a parameter sets, first, so that a refusal names that parameter
+def _check_settings(spec: ProblemSpec, entry: EvaluatorSpec) -> None:
+    """Raise :class:`EvaluationContractError` unless ``entry`` and the parameters that set its
+    settings give each of :data:`~k4opt.execution._measure.SETTINGS` once, of its type."""
+    varied = _set_by(spec, entry.binding)
     for parameter, destination in spec.destinations:
         if isinstance(destination, SettingDestination) and destination.evaluator == entry.binding:
             try:
-                check_bound(cls, destination.setting, _values(parameter), parameter.unit)
+                check_setting(destination.setting, _values(parameter))
             except EvaluationContractError as exc:
                 raise EvaluationContractError(
                     f"parameters.{parameter.name}.targets.evaluators.{entry.binding}: {exc}"
                 ) from None
-    with _named(entry.binding):
-        varied = _set_by(spec, entry.binding)
-        settings = given_settings(cls, entry.settings, varied)
-        files = FrozenMap(_paths(cls, entry, root))
-        if is_run:
-            _check_there(entry, files)
-        return _Bound(
-            entry,
-            declared,
-            Declaration.of(cls, {**settings, **files}, varied),
-            FrozenMap(collection_names(cls, entry.collections)),
-            files,
+    given = {*entry.settings, *varied}
+    if given != set(SETTINGS) or entry.settings.keys() & varied.keys():
+        raise EvaluationContractError(
+            f"evaluator {entry.binding!r}: its settings are {', '.join(SETTINGS)}, each given once"
         )
 
 
@@ -227,56 +169,6 @@ def _unused_constants(spec: ProblemSpec, catalog: Catalog | None) -> tuple[str, 
     )
 
 
-def _files_read(bound: _Bound) -> Iterator[tuple[str, list[str], dict[str, str]]]:
-    """For each input of ``bound`` that reads collections of events: the stage whose files it reads,
-    the samples it reads them of, and the collections, by the name the evaluator gives each."""
-    for name, each in declared_inputs(bound.implementation).items():
-        if isinstance(each, Events) and each.collections:
-            items = bound.entry.roles.get(name, ())
-            samples = bound.entry.samples or [item.sample for item in items if item.sample]
-            read = {collection: bound.collections[collection] for collection in each.collections}
-            yield each.stage, list(dict.fromkeys(samples)), read
-
-
-def _unexpected_collections(
-    spec: ProblemSpec,
-    catalog: Catalog | None,
-    evaluators: Sequence[_Bound],
-) -> tuple[str, ...]:
-    """A warning for each collection an evaluator reads from a stage of a sample that its
-    executor is not expected to write for the problem's geometry (``catalog``, none without
-    one; :func:`~k4opt.execution._stages.expected_collections`), with the closest expected
-    name; once per binding, however many of its samples run that stage.
-
-    Only a warning: for ddsim, the prediction comes from the unmodified geometry's readouts, and
-    custom sensitive actions can name collections of their own. The stage's output decides.
-    """
-    if catalog is None:
-        return ()
-    warnings: dict[str, None] = {}
-    for bound in evaluators:
-        for read, samples, collections in _files_read(bound):
-            for sample in samples:
-                stage = spec.samples[sample].stages.get(read)
-                if stage is None:
-                    continue
-                expected = expected_collections(read, stage, catalog)
-                if expected is None:
-                    continue
-                for role, name in collections.items():
-                    if name in expected:
-                        continue
-                    close = difflib.get_close_matches(name, expected, n=1)
-                    hint = f"; did you mean {close[0]!r}?" if close else "."
-                    warning = (
-                        f"evaluator {bound.entry.binding!r}: {stage.executor} is not expected to "
-                        f"write the collection {name!r} ({role}) for {spec.geometry}{hint} The "
-                        f"{read}'s output decides."
-                    )
-                    warnings[warning] = None
-    return tuple(warnings)
-
-
 @dataclass(frozen=True, slots=True)
 class _Binding:
     """What holds for every candidate: the implementations bound to the problem, the stages of
@@ -289,7 +181,7 @@ class _Binding:
     evaluations: tuple[tuple[TaskId, _Bound], ...]  # plan order
     targets: Mapping[str, tuple[str, ...]]  # the pipeline stages tasks read, by sample
     plans: Mapping[Judging, Plan]  # the tasks of a candidate, by judging
-    # collections the simulation is not expected to write
+    # constants that a parameter or the problem sets and nothing uses
     warnings: tuple[str, ...] = ()
     properties: Mapping[str, Mapping[str, Json]] = FrozenMap({})  # by sample
     # seconds a stage that runs or an evaluation may take unless it sets its own: the problem's
@@ -299,9 +191,6 @@ class _Binding:
     # each value in a file of a stage that runs that a parameter sets, where the session found it,
     # in problem order
     edits: tuple[Resolved, ...] = ()
-    # the files the settings of each binding's evaluator name, by setting, resolved once, when the
-    # session opened: those it identified
-    data: Mapping[str, Mapping[str, Path]] = FrozenMap({})
 
     @property
     def plan(self) -> Plan:
@@ -328,18 +217,9 @@ def _label(judging: Judging) -> str:
     return f"{labels}{'' if judging.diagnostics else ' (without the others)'}"
 
 
-@contextmanager
-def _named(binding: str) -> Iterator[None]:
-    """A mistake about the evaluator ``binding``, as an error that names it."""
-    try:
-        yield
-    except EvaluationContractError as exc:
-        raise EvaluationContractError(f"evaluator {binding!r}: {exc}") from None
-
-
 def _bind_problem(
     spec: ProblemSpec,
-    implementations: Mapping[str, type[Evaluator]],
+    implementations: Mapping[str, type[Measurement]],
     *,
     root: Path | None = None,
     catalog: Catalog | None = None,
@@ -349,44 +229,30 @@ def _bind_problem(
     """Check what does not depend on a candidate, before a file is created or a stage runs.
 
     ``root`` is the problem's workspace root, against which a relative stage ``file`` is read;
-    ``catalog`` the problem's geometry, from which the collections ddsim writes are predicted;
-    ``judgings`` what the session evaluates candidates for (a study's levels; a standalone
-    evaluation without); ``event_files`` the files
-    that hold the events of a sample read from files, by sample.
+    ``catalog`` the problem's geometry, whose constants nothing uses are a warning; ``judgings``
+    what the session evaluates candidates for (a study's levels; a standalone evaluation without);
+    ``event_files`` the files that hold the events of a sample read from files, by sample.
 
     Binds ``implementations`` to the problem by what each class declares, without creating any:
-    checks the stages of each sample they read, each binding's settings and collections against
-    what its implementation declares, and each binding against what the implementations declare
-    (:mod:`k4opt.problem.contract`). What the parameters set is pending in
-    both: a stage option, as its executor will check it once a candidate gives it, and a setting,
-    which the implementation must declare, of a kind the parameter's values fit. An evaluator that
-    declares collections of a stage without an EDM4hep file (the gun's, or a HepMC file) is refused.
-    Raises :class:`EvaluationContractError`. Collections the simulation is not expected to write
-    are only a warning."""
+    checks the stages of each sample they read, each binding's settings, and each binding against
+    what the classes declare (:mod:`k4opt.problem.contract`). What the parameters set is pending
+    in both: a stage option, as its executor will check it once a candidate gives it, and a
+    setting, of a kind the parameter's values fit. Raises :class:`EvaluationContractError`."""
     found = event_files or {}
     contexts = {
         name: replace(StageContext.of(spec, name, root), event_files=tuple(found.get(name, ())))
         for name in spec.samples
     }
     targets = {sample: read_stages(sample, spec.evaluators) for sample in spec.samples}
-    evaluators = _bind(spec, implementations, root)
+    evaluators = _bind(spec, implementations)
     of = {bound.entry.binding: bound for bound in evaluators}
     for sample, context in contexts.items():
         check_stages(context, *targets[sample])
-    for bound in evaluators:
-        for stage, samples, _ in _files_read(bound):
-            for sample in samples:
-                reason = no_edm4hep_file(contexts[sample], stage)
-                if reason is not None:
-                    raise EvaluationContractError(
-                        f"evaluator {bound.entry.binding!r} reads collections from the {stage!r} "
-                        f"stage of {sample}, but {reason}"
-                    )
     judged = list(dict.fromkeys(judgings or [Judging()]))
     check_bindings(
         spec, {name: bound.declaration for name, bound in of.items()}, EvaluationContractError
     )
-    warnings = _unused_constants(spec, catalog) + _unexpected_collections(spec, catalog, evaluators)
+    warnings = _unused_constants(spec, catalog)
     planned = tuple(
         (task, of[entry.binding]) for task, entry in evaluations(spec.samples, spec.evaluators)
     )
@@ -422,31 +288,7 @@ def _bind_problem(
             {key: rejecting(each, spec.samples, spec.parameters) for key, each in plans.items()}
         ),
         edits,
-        FrozenMap({bound.entry.binding: bound.files for bound in evaluators}),
     )
-
-
-def _paths(cls: type[Evaluator], entry: EvaluatorSpec, root: Path | None) -> dict[str, Path]:
-    """The absolute path that each setting of ``entry`` that is a file stands for now, its default
-    included: a relative one from the workspace ``root``, ``~`` and ``$VARIABLE`` expanded."""
-    found = {}
-    for name, spec in declared_settings(cls).items():
-        value = entry.settings.get(name, spec.default)
-        if not spec.is_file or value is None:
-            continue
-        if (why := check_reference(str(value), external=True)) is not None:
-            raise EvaluationContractError(f"evaluators.{entry.binding}.settings.{name} {why}")
-        path = Path(os.path.expandvars(os.path.expanduser(str(value))))
-        found[name] = Path(os.path.abspath((root or Path.cwd()) / path))
-    return found
-
-
-def _check_there(entry: EvaluatorSpec, files: Mapping[str, Path]) -> None:
-    for name, path in files.items():
-        if not path.exists():
-            raise EvaluationContractError(
-                f"evaluators.{entry.binding}.settings.{name}: {path} is no file or directory"
-            )
 
 
 def _edits(
@@ -510,7 +352,7 @@ def task_cpus(contexts: Mapping[str, StageContext], task: Task) -> int:
 
 def _implementations(binding: _Binding) -> dict[str, Mapping[str, Json]]:
     """What a record says of the implementation of each binding, by binding in problem order:
-    what its class declares (:meth:`~k4opt.evaluation.Declaration.to_dict`), which class
+    what its class declares (:meth:`~k4opt.problem.results.Declaration.to_dict`), which class
     (``class``) and the identity of its source. Two bindings of one class say the same."""
     taken: dict[str, Mapping[str, Json]] = {}
     for bound in binding.evaluators:

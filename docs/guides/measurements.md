@@ -236,6 +236,9 @@ Give a path, not a `root://` URL; copy such a file with `xrdcp` first.
 A class can import other Python files beside its own: `import fits` finds `measurements/fits.py`. They are recorded
 with it. A subclass can change a default, and keeps the rest: `threshold = Setting(default="1 MeV")`.
 
+Keep nothing on the class: each candidate gets a new instance, and a study stops if a list, dict or set of the class
+changes as it measures.
+
 For random numbers use `self.rng`, a generator of numpy that gives the same numbers when the measurement is repeated.
 To keep a file, such as a histogram, declare `histogram = Artifact("deposited energy")`, write it into
-`self.workdir` and return its path under that name.
+`self.workdir` and return its path under that name. `result.json` there is k4opt's own: name yours otherwise.

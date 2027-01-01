@@ -8,7 +8,6 @@ from collections.abc import Mapping
 
 import pytest
 
-from k4opt.evaluation import Status
 from k4opt.problem import EvaluatorSpec, Sample, Stage
 from k4opt.problem.plan import (
     GEOMETRY,
@@ -20,6 +19,7 @@ from k4opt.problem.plan import (
     plan_tasks,
     stage_task,
 )
+from k4opt.problem.results import Status
 from k4opt.record.results import (
     TaskResult,
     blocked,

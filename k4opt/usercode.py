@@ -17,7 +17,7 @@ import inspect
 import os
 import sys
 import traceback
-from collections.abc import Callable, Collection, Iterator, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
@@ -537,9 +537,9 @@ def _same_module(known: tuple[frozenset[str], ModuleType, object], module: Modul
     return known[1] is module and known[2] is module.__spec__
 
 
-def load_class(reference: str, what: str, methods: Sequence[str] = ()) -> type:
+def load_class(reference: str, what: str) -> type:
     """The class that ``reference`` names, ``FILE.py:Class`` or ``package.module:Class``, of the
-    kind ``what`` says (``evaluator``, ``strategy``), with each of ``methods``.
+    kind ``what`` says (``measurement``, ``strategy``).
 
     ``FILE.py`` is a path (a leading ``~`` is expanded) and its directory is added to
     ``sys.path``, so the file can import modules next to it; anything else is an importable
@@ -573,10 +573,6 @@ def load_class(reference: str, what: str, methods: Sequence[str] = ()) -> type:
         raise CodeLoadError(f"{where} has no {attribute!r}{hint}")
     if not isinstance(cls, type):
         raise CodeLoadError(f"{attribute} is not a class: name the class of {article} {what}")
-    for method in methods:
-        found = getattr(cls, method, None)
-        if not callable(found) or getattr(found, "__isabstractmethod__", False):
-            raise CodeLoadError(f"{attribute} is not {article} {what}: it has no {method}() method")
     if path is not None:  # what the file executed, also for a class it imports and may change
         identity, local = _EXECUTED[module.__name__]
         _identified(cls, identity, path.parent, local, module)

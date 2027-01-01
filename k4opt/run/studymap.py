@@ -37,9 +37,6 @@ from k4opt.study.reading import Map
 from k4opt.study.values import Interval
 from k4opt.usercode import source_of
 
-ROLE = "in_"
-"""How the problem calls the input of a measurement."""
-
 type Node = dict[str, Any]
 type Edge = dict[str, Any]
 
@@ -183,9 +180,7 @@ def _roles(spec: ProblemSpec) -> dict[tuple[TaskId, TaskId], str]:
         evaluation = TaskId(Kind.EVALUATOR, entry.binding)
         for role, items in entry.roles.items():
             for item in items:
-                found.setdefault((reference_task(item), evaluation), []).append(
-                    role.removeprefix(ROLE)
-                )
+                found.setdefault((reference_task(item), evaluation), []).append(role)
     return {edge: ", ".join(names) for edge, names in found.items()}
 
 

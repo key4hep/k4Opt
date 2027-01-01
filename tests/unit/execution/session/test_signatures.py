@@ -20,7 +20,6 @@ from k4opt.record.read import check_summary
 from k4opt.record.signature import digest
 from tests.support import simulation
 from tests.support.alone import evaluate_in
-from tests.support.evaluators import cell_count
 from tests.support.problems import EVENTS, GAMMA, SEED, statistics
 from tests.unit.execution.session.conftest import RADIUS
 
@@ -41,7 +40,7 @@ def evaluate(session: EvaluationSession, radius: float, output: Path) -> dict[st
 def test_a_stage_made_from_the_same_things_has_the_same_signature(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
+    with EvaluationSession.open(problem_file) as session:
         first = evaluate(session, 450.0, tmp_path / "a")
         again = evaluate(session, 450.0, tmp_path / "b")  # another run directory, same values
         other = evaluate(session, 460.0, tmp_path / "c")  # another geometry
@@ -85,7 +84,7 @@ def test_other_statistics_make_another_signature_and_the_same_ones_the_same(
 ) -> None:
     # what a stage is made with is the study's: its signature follows what it ran with, never
     # which study asked
-    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
+    with EvaluationSession.open(problem_file) as session:
         first = evaluate(session, 450.0, tmp_path / "a")
         given = statistics(session.spec, events=events, seed=seed)
         other = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", given)
@@ -142,7 +141,7 @@ def _resigned(data: dict[str, Any], change: Any) -> None:
 def test_a_record_whose_signature_is_not_what_it_says_is_refused(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, tamper: Any, message: str
 ) -> None:
-    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
+    with EvaluationSession.open(problem_file) as session:
         data = evaluate(session, 450.0, tmp_path / "a")
         CheckedRecord.from_summary(session.spec, data)  # as written, it holds up
         tamper(data)
@@ -153,7 +152,7 @@ def test_a_record_whose_signature_is_not_what_it_says_is_refused(
 def test_a_record_whose_software_is_not_what_its_id_says_is_refused(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
+    with EvaluationSession.open(problem_file) as session:
         record = evaluate(session, 450.0, tmp_path / "a")
     record["environment"]["observed"]["software"]["variables"] = "0" * 64  # one digest of all
     with pytest.raises(RecordError, match="is not that of its parts"):

@@ -41,10 +41,10 @@ from k4opt.execution import EvaluationSession, Rejected, RunOutcome
 from k4opt.execution.errors import LostError
 from tests.support import simulation, stack
 from tests.support.alone import evaluate_in
-from tests.support.evaluators import reco_cells
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
+from tests.support.measurements import beside, entry
 from tests.support.problems import statistics
-from tests.support.simulation import COLLECTION, events_with
+from tests.support.simulation import events_with
 from tests.support.stack import install_k4run
 from tests.unit.execution.test_parallel import RADIUS
 
@@ -256,11 +256,10 @@ def problem(tmp_path: Path, doc: dict[str, Any], geometry: Path) -> Path:
         "geometry": "compactFile",
         "data": {"dataFolder": str(inputs / "calibration")},
     }
-    doc["evaluators"] = {
-        "test.reco_cells": {"stage": "reconstruction", "collections": {"hits": COLLECTION}}
-    }
+    doc["evaluators"] = {"test.reco_cells": entry("RecoCells", {"events": "gamma"})}
     path = tmp_path / "problem.yaml"
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    beside(tmp_path)
     return path
 
 
@@ -281,7 +280,7 @@ def opening(
     opened: list[EvaluationSession] = []
 
     def open_() -> EvaluationSession:
-        session = EvaluationSession.open(problem, {"test.reco_cells": reco_cells()}, observe="none")
+        session = EvaluationSession.open(problem, observe="none")
         opened.append(session)
         return session
 

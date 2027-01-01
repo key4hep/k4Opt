@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import itertools
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, overload
 
@@ -30,9 +30,10 @@ def _frames(path: Path) -> Any:
     """
     try:
         from podio.reading import get_reader
-    except ImportError as exc:
+    except Exception as exc:  # also a podio whose Python part does not match its library
         raise ReaderUnavailable(
-            f"podio is not available (is the Key4hep environment set up?): {exc}"
+            f"podio is not available (is the Key4hep environment set up?): "
+            f"{type(exc).__name__}: {exc}"
         ) from exc
     reader = get_reader(str(path))
     if "events" not in reader.categories:
@@ -84,7 +85,7 @@ def ends_empty(path: Path, last: int = 1) -> bool:
 class Event:
     """One event of an EDM4hep file. Each collection read from it is an attribute named after
     its role (``event.hits``): the list of its elements in this event. ``Event(hits=[...])`` makes
-    one for a test (:func:`~k4opt.evaluation.measure`)."""
+    one for a test."""
 
     __slots__ = ("_collections",)
 
@@ -207,30 +208,3 @@ class FileEvents(Sequence[Event]):
                 return list(self)[index]
             return list(itertools.islice(self, places.start, places.stop, places.step))
         return next(itertools.islice(self, places, None))
-
-
-def available_collections(path: Path) -> tuple[str, ...]:
-    """The names of the collections of the first event of ``path``, none of which is read;
-    empty for a file without events."""
-    with _unreadable(path):
-        for event in _frames(path):
-            return tuple(str(name) for name in event.getAvailableCollections())
-    return ()
-
-
-def collection_types(path: Path, names: Iterable[str]) -> dict[str, str]:
-    """The type of the elements (``edm4hep::SimCalorimeterHit``) of each collection of ``names``
-    that the first event of ``path`` holds.
-
-    Only those collections are read: podio unpacks a collection when it is read, so another one
-    that cannot be (an unknown datamodel, say) does not matter here.
-    """
-    with _unreadable(path):
-        for event in _frames(path):
-            available = {str(name) for name in event.getAvailableCollections()}
-            return {
-                name: type_name(event.get(name).getValueTypeName())
-                for name in names
-                if name in available
-            }
-    return {}

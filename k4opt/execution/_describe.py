@@ -13,7 +13,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from k4opt.evaluation import Artifact, RoleInput
 from k4opt.execution._binding import task_cpus
 from k4opt.execution._files import NOTHING, Observed, portable, portable_artifact
 from k4opt.execution._preflight import _Prepared
@@ -28,6 +27,7 @@ from k4opt.execution._tasks import (
 from k4opt.frozen import FrozenMap
 from k4opt.problem.models import EvaluatorSpec, Reference
 from k4opt.problem.plan import GEOMETRY, Kind, Task, TaskId, reference_task
+from k4opt.problem.results import Artifact, RoleInput
 from k4opt.problem.stages import stage_output
 from k4opt.record.results import TaskResult
 

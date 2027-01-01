@@ -121,6 +121,18 @@ class XmlError(K4OptError):
     (:mod:`k4opt.xmlio`)."""
 
 
+class EvaluationContractError(K4OptError):
+    """A request, measurement or result violates the evaluation contract: an object constructed
+    with an invalid value (a NaN measurement, a duplicate metric, a blank name, a wrong type), or a
+    class that does not measure as the problem says. The message names the offending field."""
+
+
+class CandidateRejected(K4OptError):  # noqa: N818 - names the outcome ``rejected``
+    """A measurement's ``check()`` rejected the candidate of the request: it cannot be measured, so
+    nothing of it is created or run, and whatever proposed it (an optimizer) is told it was
+    rejected and goes on."""
+
+
 # --- what ends the measurement of a candidate: also what reads its files raises it --------------
 
 
@@ -144,19 +156,17 @@ class ReaderUnavailable(EvaluationFailed):
     """The software that reads EDM4hep files (the Key4hep ``podio``) cannot be loaded where the
     evaluation runs. It says nothing about a file, nor about the candidate whose file it is:
     ``k4opt`` takes it for the environment's failure, its attempt lost and run again, never for a
-    ``failed`` result. An evaluator that reads with :mod:`k4opt.edm4hep` gets it as
-    the :class:`EvaluationFailed` it is."""
+    result, also where a measurement caught it and raised its own error or said it is invalid or
+    inconclusive."""
 
 
 class FileUnread(EvaluationFailed):
-    """k4opt's EDM4hep reader could not read the file ``path``: the Key4hep reader raised, or the
-    file ended before the events it records. An evaluator that reads with
-    :mod:`k4opt.edm4hep` gets it as the :class:`EvaluationFailed` it is, and may let it
-    end the evaluation as ``failed``. Before ``k4opt`` records that, it asks the filesystem: where
-    the file's bytes cannot be read, or are other bytes than its task made, the filesystem failed
-    the reader, and the attempt is lost and run again, never ``failed``. An evaluator that raises
-    its own :class:`EvaluationFailed` (or :class:`EvaluationInvalid`) from it, or while handling
-    it, is asked about alike: only an evaluator's own verdicts are its own."""
+    """k4opt could not read the file ``path``: the Key4hep reader raised, the file ended before
+    the events it records, or a result of another measurement cannot be read or is no JSON. A
+    measurement that lets it, or what it raises from it or while handling it (its own error, or
+    invalid or inconclusive), end its ``measure()`` gets that result only after ``k4opt`` asked
+    the filesystem: where the file's bytes cannot be read, or are other bytes than its task
+    made, the filesystem failed the reader, and the attempt is lost and run again."""
 
     def __init__(self, message: str, path: Path | None = None) -> None:
         super().__init__(message)

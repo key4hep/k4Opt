@@ -23,7 +23,6 @@ ORDER = (
     "study",
     "measurement",
     "strategy",
-    "evaluation",
     "plan",
     "problem",
     "record",

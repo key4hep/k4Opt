@@ -42,7 +42,6 @@ from tests.support.problems import evaluated, statistics
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
-    classes_of,
     probe,
     verified,
     write_problem,
@@ -96,17 +95,13 @@ def on_batch(
         preflight=batch.pop("preflight", False),  # no job but the tasks', unless a test asks
         **batch,
     )
-    session = EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=given, observe="none"
-    )
+    session = EvaluationSession.open(problem, judgings=[GAMMA_CELLS], workers=given, observe="none")
     sessions.append(session)
     return session
 
 
 def local(problem: Path, sessions: list[EvaluationSession]) -> EvaluationSession:
-    session = EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=2, observe="none"
-    )
+    session = EvaluationSession.open(problem, judgings=[GAMMA_CELLS], workers=2, observe="none")
     sessions.append(session)
     return session
 
@@ -148,14 +143,13 @@ def test_a_candidate_whose_tasks_ran_as_batch_jobs_has_the_record_of_one_a_worke
 
 
 def _task(summary: dict[str, Any], label: str) -> dict[str, Any]:
-    """The part of ``summary`` of the task ``label`` (``geometry``, ``gamma/simulation``,
-    ``gamma/p``)."""
+    """The part of ``summary`` of the task ``label`` (``geometry``, ``gamma/simulation``, ``p``)."""
     if label == "geometry":
         return summary["geometry"]  # type: ignore[no-any-return]
+    if "/" not in label:
+        return summary["evaluations"][label]  # type: ignore[no-any-return]
     sample, name = label.split("/")
-    part = summary["samples"][sample]
-    found = part["stages"].get(name) or part["evaluations"][name]
-    return found  # type: ignore[no-any-return]
+    return summary["samples"][sample]["stages"][name]  # type: ignore[no-any-return]
 
 
 def evaluate_with(
@@ -178,9 +172,9 @@ def evaluate_with(
     [
         ("gamma/simulation", {"evict": 0.0, "restart": True}, "was evicted"),
         ("gamma/simulation", {"evict": 0.0}, "was removed (evicted)"),
-        ("gamma/p", {"hold": 0.0, "reason": "memory over request"}, "held (memory over request)"),
+        ("p", {"hold": 0.0, "reason": "memory over request"}, "held (memory over request)"),
         ("gamma/simulation", {"kill": True}, "without an outcome"),
-        ("gamma/p", {"lose": True}, "without an outcome"),
+        ("p", {"lose": True}, "without an outcome"),
         ("gamma/simulation", {"truncate": True}, "cannot be read"),
         ("geometry", {"node": {"HOME": "/nowhere"}}, "HOME"),
     ],
@@ -303,7 +297,7 @@ def test_a_batch_system_unreachable_for_a_while_loses_nothing(
     outcome = evaluate_with(tmp_path, problem, jobs, sessions)
     assert outcome.candidate.status == "valid"
     summary = verified(outcome)
-    assert not any("lost" in _task(summary, t) for t in ("geometry", "gamma/simulation", "gamma/p"))
+    assert not any("lost" in _task(summary, t) for t in ("geometry", "gamma/simulation", "p"))
 
 
 def test_a_batch_system_unreachable_past_patience_loses_the_attempts_under_way(
@@ -333,7 +327,7 @@ def test_a_task_lost_every_time_stops_its_candidate_without_a_record(
 ) -> None:
     stack.install(monkeypatch)
     probe(monkeypatch)
-    jobs.faults = {"gamma/p": [{"node": {"HOME": "/nowhere"}}] * 3}
+    jobs.faults = {"p": [{"node": {"HOME": "/nowhere"}}] * 3}
     session = on_batch(problem, jobs, sessions)
     with session.owned(None, OWNER), pytest.raises(LostError) as raised:
         evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
@@ -384,9 +378,7 @@ def test_a_recipe_that_makes_what_cannot_trace_programs_is_refused_when_it_opens
     )
     with pytest.raises(RunError, match=r"Operation not permitted.*needs strace"):
         sessions.append(
-            EvaluationSession.open(
-                problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=given, observe="files"
-            )
+            EvaluationSession.open(problem, judgings=[GAMMA_CELLS], workers=given, observe="files")
         )
     assert jobs.submitted == []
 
@@ -577,7 +569,7 @@ def test_a_completion_of_an_attempt_given_up_is_never_taken(
 
     stack.install(monkeypatch)
     probe(monkeypatch)
-    session = EvaluationSession.open(problem, classes_of(problem), judgings=[GAMMA_CELLS])
+    session = EvaluationSession.open(problem, judgings=[GAMMA_CELLS])
     sessions.append(session)
     stale = Stale(InlineBackend(session._context, dict(session._binding.evaluations)))
     session._backend = stale  # type: ignore[assignment]

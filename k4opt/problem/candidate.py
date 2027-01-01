@@ -1,7 +1,7 @@
 """A candidate's values, as the problem defines them.
 
 A candidate maps the name of each parameter to a value. :func:`validate_candidate` checks it
-against the parameters' domains and keys it (:data:`~k4opt.evaluation.CandidateKey`),
+against the parameters' domains and keys it (:data:`~k4opt.problem.results.CandidateKey`),
 problem-aware, so that ``True``, ``1`` and ``1.0`` are told apart where the parameter does;
 :func:`parse_candidate` reads it from ``NAME=VALUE`` strings
 exactly. :func:`configure` writes each value wherever its parameter sends it, into a
@@ -23,10 +23,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
-from k4opt.evaluation import (
-    CandidateKey,
-    Scalar,
-)
 from k4opt.frozen import FrozenMap, Json
 from k4opt.geometry import Override
 from k4opt.problem.errors import CandidateError, ProblemConfigError
@@ -41,6 +37,7 @@ from k4opt.problem.models import (
     Stage,
     StageDestination,
 )
+from k4opt.problem.results import CandidateKey, Scalar
 from k4opt.problem.stages import executors
 from k4opt.problem.statistics import (
     Statistics,

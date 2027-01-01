@@ -34,19 +34,19 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from k4opt.evaluation import (
-    Artifact,
-    Declaration,
-    EvaluationRequest,
-    EvaluationResult,
-    RoleInput,
-)
 from k4opt.execution._conditions import StageContext
 from k4opt.frozen import FrozenMap, Json
 from k4opt.geometry import Catalog, GeometrySource, Override
 from k4opt.hashing import Stat
 from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
 from k4opt.problem.plan import Task, TaskId, attempt_directory
+from k4opt.problem.results import (
+    Artifact,
+    Declaration,
+    EvaluationRequest,
+    EvaluationResult,
+    RoleInput,
+)
 from k4opt.program import Observation
 from k4opt.record.results import PeakMemory
 from k4opt.software import Local
@@ -103,12 +103,6 @@ class SessionContext:
     source: GeometrySource | None = None
     # what discovering ``source`` gives, kept to discover it once: not compared
     catalog: Catalog | None = field(default=None, compare=False)
-    # the collection names of each stage file, by path and stat, so that a file several
-    # evaluations read is listed once; a cache of this process, never part of a description,
-    # which keeps the files of the last few candidates only
-    listed: dict[tuple[Path, Stat], tuple[str, ...] | str] = field(
-        default_factory=dict, compare=False
-    )
     observe: Observation = "none"
     local: tuple[Local, ...] = ()
 

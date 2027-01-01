@@ -1,7 +1,8 @@
 """Time limits of tasks, as the problem sets them, kept by real worker processes on a fake stack.
 
-What a task does in a worker is told through the environment (``test.worker_probe``, the fake
-``ddsim`` and ``podio`` of :mod:`tests.support.stack`); the limits are short, and every wait for
+What a task does in a worker is told through the environment (the measurement
+:class:`~tests.support.measured.Probe`, the fake ``ddsim`` and ``podio`` of
+:mod:`tests.support.stack`); the limits are short, and every wait for
 what a test cannot see directly is bounded (:func:`~tests.support.stack.eventually`).
 """
 
@@ -19,10 +20,10 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.evaluation import Status
 from k4opt.execution import EvaluationSession, RunError, RunOutcome, _describe, _process
 from k4opt.execution.errors import InfrastructureLossError
 from k4opt.problem.plan import Judging
+from k4opt.problem.results import Status
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.alone import evaluate_in
@@ -32,7 +33,6 @@ from tests.support.stack import alive, eventually
 from tests.unit.execution.test_parallel import (  # noqa: F401 - mini_k4geo is a fixture
     GAMMA_CELLS,
     RADIUS,
-    classes_of,
     mini_k4geo,
     probe,
     verified,
@@ -46,10 +46,11 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
-    """Open a session of a problem whose ``gamma`` sample a ``test.worker_probe`` bound as ``p``
-    measures, with one worker: ``p`` may take ``evaluator`` seconds, the simulation of ``gamma``
-    ``simulation`` seconds, and every stage and evaluation ``default`` seconds unless it says
-    otherwise; ddsim marks its start and end in ``marks``; closed after the test."""
+    """Open a session of a problem whose ``gamma`` sample a :class:`~tests.support.measured.Probe`
+    bound as ``p`` measures, with one worker: ``p`` may take ``evaluator`` seconds, the
+    simulation of ``gamma`` ``simulation`` seconds, and every stage and evaluation ``default``
+    seconds unless it says otherwise; ddsim marks its start and end in ``marks``; closed after
+    the test."""
     stack.install(monkeypatch)
     monkeypatch.setattr(_process, "_GRACE", 1.0)  # SIGKILL soon after SIGTERM
     opened: list[EvaluationSession] = []
@@ -67,9 +68,7 @@ def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
         problem = limited(
             write_problem(tmp_path / "probe.yaml", doc, ("p",)), evaluator, simulation, default
         )
-        opened.append(
-            EvaluationSession.open(problem, classes_of(problem), judgings=[PROBED], workers=workers)
-        )
+        opened.append(EvaluationSession.open(problem, judgings=[PROBED], workers=workers))
         return opened[-1]
 
     yield open_
@@ -117,9 +116,9 @@ def test_an_evaluation_that_runs_too_long_fails_and_its_worker_is_replaced(
     # an execution failure of the candidate, recorded: never a framework error
     assert outcome.candidate.status == Status.FAILED
     message = outcome.candidate.message or ""
-    assert "gamma/p failed: gamma/p ran longer than the evaluator timeout (1 s)" in message
+    assert "p failed: p ran longer than the evaluator timeout (1 s)" in message
     summary = verified(outcome)  # the record holds up, read back without the session
-    log = tmp_path / "a" / summary["samples"]["gamma"]["evaluations"]["p"]["log"]
+    log = tmp_path / "a" / summary["evaluations"]["p"]["log"]
     assert log.is_file()  # its log is kept
     stopped = int((marks / "a").read_text())
     assert eventually(lambda: not alive(stopped))  # its worker was stopped, and is gone
@@ -168,7 +167,7 @@ def test_a_worker_that_does_not_end_though_it_was_killed_holds_up_no_other(
         patched.setattr(_process.subprocess, "Popen", Stuck)
         opened = session(evaluator=0.5)
         try:
-            says = "gamma/p: its worker process could not be stopped"
+            says = "p: its worker process could not be stopped"
             with pytest.raises(InfrastructureLossError, match=says):
                 evaluated(opened, tmp_path / "a")
             assert not (tmp_path / "a" / SUMMARY_NAME).exists()  # no verdict
@@ -209,8 +208,8 @@ def test_only_the_task_that_ran_out_of_time_fails(
     probe(monkeypatch, p={"sleep": 600})
     outcome = evaluated(session(evaluator=1.0, workers=2), tmp_path / "a")
     results = {r.id.label: r.status for r in outcome.candidate.results.values()}
-    assert results["gamma/p"] == Status.FAILED
-    assert results["pion/test.cell_count"] == results["gamma/test.cell_count"] == Status.VALID
+    assert results["p"] == Status.FAILED
+    assert results["pion.cells"] == results["test.cell_count"] == Status.VALID
 
 
 def test_a_geometry_that_takes_too_long_is_lost_never_failed(
@@ -263,9 +262,7 @@ def test_the_problem_s_timeout_limits_every_stage_and_evaluation_without_one_of_
 ) -> None:
     probe(monkeypatch, p={"sleep": 600})
     outcome = evaluated(session(default=2.0, simulation=60), tmp_path / "a")
-    assert "gamma/p ran longer than the evaluator timeout (2 s)" in (
-        outcome.candidate.message or ""
-    )
+    assert "p ran longer than the evaluator timeout (2 s)" in (outcome.candidate.message or "")
     summary = verified(outcome)
     assert summary["problem"]["definition"]["timeout"] == 2.0  # the problem, as the record has it
     stages = summary["samples"]["gamma"]["stages"]

@@ -1,14 +1,16 @@
-"""Immutable request and result models of the evaluation contract.
+"""What an evaluation of a candidate is asked and returns, as the engine checks and records it.
 
-An evaluator receives one :class:`EvaluationRequest`; k4opt makes one :class:`EvaluationResult`,
-of :class:`Measurement` objects and named artifacts, of what it returns
-(:mod:`k4opt.evaluation.results`). The models check what the contract promises (finite
+The engine gives a measurement an :class:`EvaluationRequest` and makes one
+:class:`EvaluationResult` of what it returned, with named artifacts; an :class:`EvaluationRecord`
+pairs them with what the framework observed. A :class:`Declaration` is what an implementation
+declares, in the plain form a record keeps. The models check what the contract promises (finite
 numbers, nonnegative uncertainty, nonblank names, unique metrics) and nothing about scientific
 meaning, files on disk or the search domain. Nested caller-owned data is copied on construction.
 """
 
 from __future__ import annotations
 
+import keyword
 import math
 import numbers
 import re
@@ -16,8 +18,9 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from typing import cast
 
-from k4opt.evaluation.errors import EvaluationContractError
+from k4opt.errors import EvaluationContractError, K4OptError
 from k4opt.frozen import FrozenMap, Json, freeze
 
 type Scalar = bool | int | float | str
@@ -106,8 +109,7 @@ def _json_mapping(value: Mapping[str, Json], what: str) -> FrozenMap[str, Json]:
 
 @dataclass(frozen=True, slots=True)
 class EvaluationRequest:
-    """Everything an evaluation of one candidate is given, as k4opt sends and records it. An
-    evaluator sees it as the attributes of its instance (:mod:`k4opt.evaluation.inputs`).
+    """Everything an evaluation of one candidate is given, as k4opt sends and records it.
 
     ``settings`` are those of its entry in ``evaluators``, with what the candidate's parameters set
     in it, defaults filled in and each quantity in its declared unit: an evaluator reads a candidate
@@ -199,7 +201,7 @@ class Measurement:
 @dataclass(frozen=True, slots=True)
 class EvaluationResult:
     """The result of one evaluation, as k4opt checks and records it, made from what the
-    evaluator returned or raised (:func:`~k4opt.evaluation.conclude`).
+    measurement returned or raised (:func:`~k4opt.execution._measure.measure`).
 
     Build one with :meth:`valid`, :meth:`invalid` or :meth:`failed`. ``status`` separates
     three outcomes that are never collapsed into a number: ``valid`` (the evaluation ran and
@@ -404,15 +406,16 @@ class EvaluationRecord:
     """One evaluator's attempt at one candidate, as observed by the framework that ran it.
 
     ``request`` is the object the evaluator received and ``result`` the one it returned, or the
-    result that stands in for it when it was not called: ``failed`` when the file of its stage
-    lacks a collection it declares, ``blocked`` when a stage it reads could not be made. It
+    result that stands in for it when it was not called: ``failed`` when a file it reads changed
+    since its task made it, ``blocked`` when a stage it reads could not be made. It
     holds only the evaluator's own work: the stages it read, which other evaluators may share,
     are recorded once by the caller, and ``request.inputs`` names their files.
     ``candidate_key`` identifies the candidate
     within the problem that defined it: it is scoped to that problem definition and is neither a
     cross-problem hash nor a complete cache key. ``elapsed_seconds`` is the wall-clock duration
-    of the ``evaluate()`` call alone, measured with ``time.perf_counter()``, and ``None`` if the
-    evaluator was not called; it is not CPU time, memory use or an estimate.
+    of creating the measurement class and calling its ``measure()``, measured with
+    ``time.perf_counter()``, and ``None`` if it was not called; it is not CPU time, memory use or
+    an estimate.
 
     ``candidate_key`` and ``elapsed_seconds`` are what the framework observed, no proof of the
     software environment actually used.
@@ -442,3 +445,202 @@ class EvaluationRecord:
                 f"elapsed_seconds must not be negative, got {self.elapsed_seconds!r}"
             )
         object.__setattr__(self, "elapsed_seconds", float(self.elapsed_seconds))
+
+
+@dataclass(frozen=True, slots=True)
+class Role:
+    """What the problem must give an input of an evaluator that measures the candidate, as a record
+    holds it: what each item given must provide.
+
+    An item is an evaluation, which measures ``metrics`` (each with its unit) and makes
+    ``artifacts``, or with a ``stage`` the file of that stage of a sample. An input takes one item,
+    or with ``many`` one or more.
+    """
+
+    many: bool = False
+    metrics: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
+    artifacts: tuple[str, ...] = ()
+    stage: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.many, bool):
+            raise EvaluationContractError(f"many must be True or False, got {self.many!r}")
+        if not isinstance(self.metrics, Mapping):
+            raise EvaluationContractError(
+                "metrics must say the unit each is read in, such as {'resolution': '%'}, got "
+                f"{self.metrics!r}"
+            )
+        for name, unit in self.metrics.items():
+            check_output_name(name, "metrics:")
+            if not isinstance(unit, str) or not unit.strip():
+                raise EvaluationContractError(f"metrics.{name}: unit must be a text, got {unit!r}")
+        if not isinstance(self.artifacts, (list, tuple)):
+            raise EvaluationContractError(
+                f"artifacts must be a list of names, got {self.artifacts!r}"
+            )
+        for name in self.artifacts:
+            check_output_name(name, "artifacts:")
+        if len(set(self.artifacts)) != len(self.artifacts):
+            raise EvaluationContractError(f"artifacts {list(self.artifacts)} name one twice")
+        if self.stage is not None:
+            if not isinstance(self.stage, str) or not self.stage.strip():
+                raise EvaluationContractError(
+                    f"stage must name a pipeline stage, got {self.stage!r}"
+                )
+            if self.metrics or self.artifacts:
+                raise EvaluationContractError(
+                    "what reads a stage's file reads no metrics or artifacts"
+                )
+        object.__setattr__(self, "metrics", FrozenMap(dict(self.metrics)))
+        object.__setattr__(self, "artifacts", tuple(self.artifacts))
+
+
+def is_name(role: object) -> bool:
+    """Whether an input or a collection can be called ``role``."""
+    return (
+        isinstance(role, str)
+        and role.isidentifier()
+        and not keyword.iskeyword(role)
+        and not role.startswith("_")
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Declaration:
+    """What an implementation declares: the ``stage`` it reads
+    (``None``: none), its ``metrics`` by name with the unit every measurement of
+    one carries, the names of the ``artifacts`` a ``valid`` result of it returns and its
+    ``roles``; ``None`` for metrics, artifacts or roles it does not declare at all. ``files`` are
+    its settings that name a file."""
+
+    stage: str | None = None
+    metrics: Mapping[str, str] | None = None
+    artifacts: tuple[str, ...] | None = None
+    roles: Mapping[str, Role] | None = field(default=None)
+    files: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.metrics is not None:
+            object.__setattr__(self, "metrics", FrozenMap(dict(self.metrics)))
+        if self.artifacts is not None:
+            object.__setattr__(self, "artifacts", tuple(self.artifacts))
+        if self.roles is not None:
+            object.__setattr__(self, "roles", FrozenMap(dict(self.roles)))
+
+    def to_dict(self) -> dict[str, Json]:
+        """The declaration as a record holds it: each metric as ``{metric, unit}`` and each role as
+        ``{many, stage, metrics, artifacts}``."""
+        metrics: tuple[Json, ...] | None = None
+        if self.metrics is not None:
+            metrics = tuple({"metric": name, "unit": unit} for name, unit in self.metrics.items())
+        roles: dict[str, Json] | None = None
+        if self.roles is not None:
+            roles = {
+                name: {
+                    "many": role.many,
+                    "stage": role.stage,
+                    "metrics": role.metrics,
+                    "artifacts": role.artifacts,
+                }
+                for name, role in self.roles.items()
+            }
+        return {
+            "stage": self.stage,
+            "metrics": metrics,
+            "artifacts": self.artifacts,
+            "roles": roles,
+            **({"files": self.files} if self.files else {}),
+        }
+
+    @classmethod
+    def from_dict(cls, binding: str, data: object, error: type[K4OptError]) -> Declaration:
+        """What the implementation of ``binding`` declares, that a record holds as ``data``
+        (:meth:`to_dict`); raises ``error`` for data that is no declaration."""
+        where = f"implementation of {binding!r}"
+        entry = _mapping(data, where, error)
+        stage = entry.get("stage")
+        if stage is not None and (not isinstance(stage, str) or not stage.strip()):
+            raise error(f"{where}: stage must be null or a nonblank string, got {stage!r}")
+        return cls(
+            stage,
+            _metrics(entry.get("metrics"), where, error),
+            _names(entry.get("artifacts"), f"{where}: artifacts", error),
+            _roles(entry.get("roles"), where, error),
+            tuple(
+                _text(name, f"{where}: files", error)
+                for name in _list(entry.get("files", []), f"{where}: files", error)
+            ),
+        )
+
+
+def _mapping(value: object, where: str, error: type[K4OptError]) -> Mapping[str, object]:
+    if not isinstance(value, Mapping):
+        raise error(f"{where} must be a mapping, got {type(value).__name__}")
+    return value
+
+
+def _list(value: object, where: str, error: type[K4OptError]) -> list[object]:
+    """A list as JSON reads it back, or a tuple as :meth:`Declaration.to_dict` writes it."""
+    if not isinstance(value, (list, tuple)):
+        raise error(f"{where} must be a list, got {type(value).__name__}")
+    return list(value)
+
+
+def _text(value: object, where: str, error: type[K4OptError]) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise error(f"{where} must be a nonblank string, got {value!r}")
+    return value
+
+
+def _metrics(value: object, where: str, error: type[K4OptError]) -> dict[str, str] | None:
+    if value is None:
+        return None
+    metrics: dict[str, str] = {}
+    for index, item in enumerate(_list(value, f"{where}: metrics", error)):
+        at = f"{where}: metrics[{index}]"
+        entry = _mapping(item, at, error)
+        metric = _output_name(entry.get("metric"), f"{at}.metric", error)
+        if metric in metrics:
+            raise error(f"{where}: {metric} is declared twice")
+        metrics[metric] = _text(entry.get("unit"), f"{at}.unit", error)
+    return metrics
+
+
+def _output_name(value: object, where: str, error: type[K4OptError]) -> str:
+    try:
+        return check_output_name(value, f"{where}:")
+    except EvaluationContractError as exc:
+        raise error(str(exc)) from None
+
+
+def _names(value: object, where: str, error: type[K4OptError]) -> tuple[str, ...] | None:
+    if value is None:
+        return None
+    names = tuple(_output_name(name, where, error) for name in _list(value, where, error))
+    if len(set(names)) != len(names):
+        raise error(f"{where}: {list(names)} names one twice")
+    return names
+
+
+def _roles(value: object, where: str, error: type[K4OptError]) -> dict[str, Role] | None:
+    if value is None:
+        return None
+    roles: dict[str, Role] = {}
+    for name, item in _mapping(value, f"{where}: roles", error).items():
+        if not is_name(name):  # as declared_roles() refuses it of a live evaluator
+            raise error(
+                f"{where}: roles: {name!r} must be a Python identifier such as signal, not a "
+                "keyword"
+            )
+        at = f"{where}: roles.{name}"
+        entry = _mapping(item, at, error)
+        try:
+            roles[name] = Role(  # which checks each field as a declared role's
+                many=cast(bool, entry.get("many")),
+                metrics=cast(Mapping[str, str], entry.get("metrics")),
+                artifacts=cast(tuple[str, ...], entry.get("artifacts")),
+                stage=cast(str | None, entry.get("stage")),
+            )
+        except EvaluationContractError as exc:
+            raise error(f"{at}: {exc}") from None
+    return roles

@@ -12,16 +12,15 @@ import pytest
 import yaml
 
 from k4opt import k4run
-from k4opt.errors import XmlError
-from k4opt.evaluation import EvaluationContractError
+from k4opt.errors import EvaluationContractError, XmlError
 from k4opt.execution import EvaluationSession, ProvenanceError, Rejected, RunError, _session
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation
 from tests.support.alone import evaluate_in
 from tests.support.common import accepted
-from tests.support.evaluators import reco_cells
+from tests.support.measurements import entry
 from tests.support.problems import statistics
-from tests.support.simulation import COLLECTION, events_with
+from tests.support.simulation import events_with
 from tests.support.stack import install_k4run
 from tests.support.tracing import OBSERVE, needs_tracing
 from tests.unit.execution.session.conftest import RADIUS
@@ -64,9 +63,7 @@ def reco_file(problem_file: Path, job: Path) -> Path:
         "type": "continuous",
         "targets": {"reconstruction": {"file": SETTINGS, "xpath": CUT}},
     }
-    doc["evaluators"] = {
-        "test.reco_cells": {"stage": "reconstruction", "collections": {"hits": COLLECTION}}
-    }
+    doc["evaluators"] = {"test.reco_cells": entry("RecoCells", {"events": "gamma"})}
     problem_file.write_text(yaml.safe_dump(doc))
     return problem_file
 
@@ -74,7 +71,7 @@ def reco_file(problem_file: Path, job: Path) -> Path:
 def opened(problem: Path, **options: Any) -> EvaluationSession:
     """A session of ``problem`` measured by ``test.reco_cells``."""
     options.setdefault("observe", OBSERVE)
-    return EvaluationSession.open(problem, {"test.reco_cells": reco_cells()}, **options)
+    return EvaluationSession.open(problem, **options)
 
 
 @pytest.fixture
@@ -283,9 +280,7 @@ def test_a_job_the_session_could_not_try_is_tried_for_each_candidate(
     # evaluated alone, without defaults: no candidate to dry-run the job with when the session
     # opens, so each candidate's own values are tried before anything of it runs
     install_k4run(monkeypatch, read=[SETTINGS], refuse="argument --cms: invalid choice: '91'")
-    with EvaluationSession.open(
-        reco_file, {"test.reco_cells": reco_cells()}, observe=OBSERVE
-    ) as session:
+    with EvaluationSession.open(reco_file, observe=OBSERVE) as session:
         rejected = evaluate_in(
             session, {RADIUS: 450.0, "cut": 2.0}, tmp_path / "run", statistics(session.spec)
         )
@@ -446,7 +441,7 @@ def test_a_value_in_the_files_of_one_sample_runs_that_sample_s_reconstruction_al
         pion["generation"]["particle"] = "pi-"
         pion["generation"]["momentum"] = pion["generation"].pop("energy")
         doc["samples"]["pion"] = pion
-        doc["evaluators"]["test.reco_cells"]["samples"] = ["gamma", "pion"]
+        doc["evaluators"]["pion.cells"] = entry("RecoCells", {"events": "pion"})
         doc["parameters"]["cut"]["targets"]["reconstruction"]["samples"] = ["pion"]
 
     rewrite(reco_file, change)
@@ -482,9 +477,7 @@ def test_a_standalone_session_tries_each_candidate_s_values_in_the_job_s_files(
         return dry_run(**kwargs)
 
     monkeypatch.setattr(k4run, "dry_run", spy)
-    with EvaluationSession.open(
-        reco_file, {"test.reco_cells": reco_cells()}, observe=OBSERVE
-    ) as session:
+    with EvaluationSession.open(reco_file, observe=OBSERVE) as session:
         assert tried == []  # no candidate yet: nothing to try
         evaluate_in(session, {"cut": 2.5}, tmp_path / "a", statistics(session.spec))
         evaluate_in(session, {}, tmp_path / "b", statistics(session.spec))  # the default

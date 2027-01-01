@@ -21,18 +21,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from k4opt.errors import K4OptError
-from k4opt.evaluation import (
-    Artifact,
-    CandidateKey,
-    EvaluationContractError,
-    EvaluationRecord,
-    Measurement,
-    Status,
-)
+from k4opt.errors import EvaluationContractError, K4OptError
 from k4opt.frozen import FrozenMap, Json, freeze
 from k4opt.problem.models import MetricRef
 from k4opt.problem.plan import Kind, Plan, Task, TaskId, stage_task
+from k4opt.problem.results import Artifact, CandidateKey, EvaluationRecord, Measurement, Status
 
 DONE = "done"
 """The status of a geometry or a stage that is available; an evaluator's is ``valid`` instead."""

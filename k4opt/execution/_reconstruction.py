@@ -18,8 +18,8 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from k4opt import k4run
-from k4opt.errors import exists, is_dir, is_file
-from k4opt.evaluation import EvaluationContractError, EvaluationFailed, count_events
+from k4opt.edm4hep import count_events
+from k4opt.errors import EvaluationContractError, EvaluationFailed, exists, is_dir, is_file
 from k4opt.execution._conditions import StageContext, StageOutcome, _variable_names
 from k4opt.execution._files import inspected
 from k4opt.execution.errors import InfrastructureLossError, RunError

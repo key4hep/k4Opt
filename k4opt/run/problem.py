@@ -450,7 +450,7 @@ def _evaluator(
     settings: Mapping[str, Json],
 ) -> dict[str, object]:
     """The evaluator that makes the ``task``: what it reads, and which points these are
-    (:mod:`k4opt.evaluation.hosted`)."""
+    (:mod:`k4opt.execution._measure`)."""
     measured, run = checked.plan.measurements[task.name], task.run
     inputs: dict[str, object] = {}
     points: dict[str, object] = {}
@@ -481,7 +481,7 @@ def _evaluator(
                     "at": written_at(point),
                 }
             )
-        inputs[f"in_{key}"] = list(reads.values())
+        inputs[key] = list(reads.values())
         points[key] = there
     use = _section(checked.plan.document.data, "measurements", measured.name)["use"]
     return {

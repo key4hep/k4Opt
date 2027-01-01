@@ -36,6 +36,7 @@ samples:
 
 evaluators:
   calo.photon:
+    stage: simulation
     implementation: evaluators/photons.py:Photons
     collections:
       hits: ECalBarrelCollection

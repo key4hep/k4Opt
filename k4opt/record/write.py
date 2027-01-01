@@ -16,11 +16,11 @@ from typing import Any, cast
 
 from k4opt import __version__
 from k4opt.errors import realpath
-from k4opt.evaluation import Artifact, Scalar
 from k4opt.frozen import Json, thaw
 from k4opt.problem.candidate import Configuration
 from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
 from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, attempt_directory, evaluations
+from k4opt.problem.results import Artifact, Scalar
 from k4opt.problem.statistics import Statistics
 from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within
 from k4opt.record.results import DONE, CandidateRecord, TaskResult

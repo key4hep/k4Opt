@@ -17,96 +17,59 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.evaluation import (
-    EvaluationInvalid,
-    Evaluator,
-    Measurement,
-    Returned,
-    Setting,
-    Value,
-)
 from k4opt.execution import EvaluationSession
-from k4opt.problem import Criteria, MetricRef, parse_problem
+from k4opt.problem import Criteria, parse_problem
 from k4opt.problem.plan import Judging, Kind, evaluator_task, stage_task
+from k4opt.problem.results import Measurement
 from k4opt.record import CheckedRecord, PeakMemory, RecordedTask, RecordError
 from k4opt.record.results import check_recorded
 from tests.support.alone import evaluate_in
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
+from tests.support.measurements import beside, entry
 from tests.support.problems import statistics
 
 RADIUS = "radius"
-ECHO = "candidate.first_value"
 ECHOED = "evaluations/test.echo"  # where the record holds the work of the test.echo binding
-COST = "readout.cost"
-
-
-class Echo(Evaluator):
-    """The candidate's radius, which the problem sets in its setting ``radius``, as a metric;
-    ``invalid`` from 590 mm on."""
-
-    name = "test.echo"
-    radius: float = Setting(unit="mm")
-    metrics = {ECHO: "1"}
-
-    def evaluate(self) -> Returned:
-        value = self.radius
-        if value >= 590:
-            raise EvaluationInvalid("too far out", {ECHO: value})
-        return {ECHO: value}
-
-
-class Cost(Evaluator):
-    """A constant readout cost, a second evaluator that reads no stage."""
-
-    name = "test.cost"
-    metrics = {COST: "1"}
-
-    def evaluate(self) -> Returned:
-        return {COST: 7.0}
+COST = "test.cost"
+FAR = {"invalid_from": "590 mm"}
 
 
 def document(evaluators: list[str]) -> dict[str, Any]:
-    """A problem document, measured by ``evaluators`` (bindings named as their classes) that read
-    no stage."""
+    """A problem document, measured by ``evaluators``: each the radius of the candidate's
+    geometry (:class:`tests.support.measured.Echo`), ``invalid`` from 590 mm on, so nothing
+    simulates."""
     return {
         "schema_version": "k4opt.problem/v1alpha1",
         "name": "judged",
         "geometry": MINI_COMPACT,
         "parameters": {},
-        "evaluators": {name: {} for name in evaluators},
+        "evaluators": {
+            name: entry("Echo", given={"invalid_from": "590 mm"}) for name in evaluators
+        },
     }
 
 
 def open_problem(
-    tmp_path: Path, data: dict[str, Any], required: tuple[str, ...] | None, *evaluators: Any
+    tmp_path: Path, data: dict[str, Any], required: tuple[str, ...] | None
 ) -> EvaluationSession:
     """A session of the problem ``data`` on the mini geometry, judged by the evaluators
-    ``required``, or standalone; each binding is evaluated by the evaluator of its name, or
-    Echo's."""
-    classes = {e.name: e for e in evaluators}
-    echoes = [b for b in data["evaluators"] if b not in classes or b == Echo.name]
+    ``required``, or standalone."""
     data["parameters"][RADIUS] = {
-        "targets": {
-            "geometry": "InnerTracker_Barrel_radius_1",
-            "evaluators": dict.fromkeys(echoes, RADIUS),
-        },
+        "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
         "type": "continuous",
         "unit": "mm",
     }
     path = tmp_path / "problem.yaml"
     path.write_text(yaml.safe_dump(data, sort_keys=False))
+    beside(tmp_path)
     judgings = () if required is None else (Judging(Criteria(required)),)
-    given = {
-        binding: classes.get(binding, classes.get(Echo.name)) for binding in data["evaluators"]
-    }
-    return EvaluationSession.open(path, given, judgings=judgings)
+    return EvaluationSession.open(path, judgings=judgings)
 
 
-def open_session(tmp_path: Path, *evaluators: Any, judged: bool = True) -> EvaluationSession:
+def open_session(tmp_path: Path, *names: str, judged: bool = True) -> EvaluationSession:
     """A session on the mini geometry whose evaluators read no stage, so nothing simulates; as a
     study judges it (the first evaluator required), or, not ``judged``, standalone."""
-    names = [evaluator.name for evaluator in evaluators]
-    return open_problem(tmp_path, document(names), (names[0],) if judged else None, *evaluators)
+    return open_problem(tmp_path, document(list(names)), (names[0],) if judged else None)
 
 
 @pytest.fixture(autouse=True)
@@ -116,29 +79,12 @@ def mini_k4geo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def session(tmp_path: Path) -> EvaluationSession:
-    return open_session(tmp_path, Echo)
+    return open_session(tmp_path, "test.echo")
 
 
-EXACT = "exact.count"
-SUM = "exact.sum"
-BIG = 2**60 + 1  # no float holds it
-
-
-class Exact(Evaluator):
-    """Values a float would not keep: an integer beyond 2**53 and the sum ``0.1 + 0.2``, the
-    second without an uncertainty."""
-
-    name = "test.exact"
-    metrics = {EXACT: "1", SUM: "1"}
-
-    def evaluate(self) -> Returned:
-        return {EXACT: Value(BIG, 3), SUM: 0.1 + 0.2}
-
-
-def diagnosed(tmp_path: Path, *extra: Any) -> EvaluationSession:
-    """``test.echo``, required, and ``extra`` evaluators that are not: diagnostics."""
-    data = document([Echo.name, *(e.name for e in extra)])
-    return open_problem(tmp_path, data, (Echo.name,), Echo, *extra)
+def diagnosed(tmp_path: Path) -> EvaluationSession:
+    """``test.echo``, required, and ``test.cost``, which is not: a diagnostic."""
+    return open_problem(tmp_path, document(["test.echo", COST]), ("test.echo",))
 
 
 def read(session: EvaluationSession, value: float, output: Path) -> CheckedRecord:
@@ -158,7 +104,7 @@ def summary_of(session: EvaluationSession, value: float, output: Path) -> dict[s
 def test_every_task_reads_back_in_plan_order_with_its_status_time_and_memory(
     tmp_path: Path,
 ) -> None:
-    checked = read(diagnosed(tmp_path, Cost), 450.0, tmp_path / "run")
+    checked = read(diagnosed(tmp_path), 450.0, tmp_path / "run")
     assert list(checked.tasks) == ["geometry", "test.echo", "test.cost"]
     geometry, echo, cost = checked.tasks.values()
     assert (geometry.id.kind, geometry.status, geometry.required) == (Kind.GEOMETRY, "done", True)
@@ -174,75 +120,36 @@ def test_every_task_reads_back_in_plan_order_with_its_status_time_and_memory(
     assert checked.diagnostics == ()  # every diagnostic succeeded
 
 
-def test_a_measurement_of_a_diagnostic_is_read_back(
-    tmp_path: Path,
-) -> None:
-    checked = read(diagnosed(tmp_path, Cost), 450.0, tmp_path / "run")
-    echo, cost = MetricRef(Echo.name, ECHO), MetricRef(Cost.name, COST)
-    assert list(checked.measurements) == [echo, cost]
-    assert checked.measurements[cost] == Measurement(COST, 7.0, "1")
-    assert checked.measurements[echo].value == 450.0
-    assert [ref.label for ref in checked.measurements] == [
-        "test.echo/candidate.first_value",
-        "test.cost/readout.cost",
-    ]
-
-
 def test_an_invalid_evaluation_keeps_its_values_in_its_task_and_out_of_the_measurements(
     tmp_path: Path,
 ) -> None:
-    checked = read(diagnosed(tmp_path, Cost), 595.0, tmp_path / "run")  # echo: too far out
+    checked = read(diagnosed(tmp_path), 595.0, tmp_path / "run")  # echo: too far out
     assert (checked.status, checked.message) == ("invalid", "test.echo invalid: too far out")
-    echo = checked.tasks[Echo.name]
+    echo = checked.tasks["test.echo"]
     assert echo.status == "invalid" and echo.message == "too far out"
-    assert echo.measurements == (Measurement(ECHO, 595.0, "1"),)  # as returned, recorded
-    # what the valid diagnostic measured is a measurement; the invalid evaluation's values are not
-    assert list(checked.measurements) == [MetricRef(Cost.name, COST)]
-
-
-def test_the_same_metric_of_two_bindings_is_two_measurements(tmp_path: Path) -> None:
-    data = document([Echo.name, "echo2"])
-    checked = read(open_problem(tmp_path, data, (Echo.name,), Echo), 450.0, tmp_path / "run")
-    assert list(checked.measurements) == [
-        MetricRef(Echo.name, ECHO),
-        MetricRef("echo2", ECHO),
-    ]
-    assert [t.required for t in checked.tasks.values()] == [True, True, False]
-
-
-def test_values_units_and_uncertainties_keep_their_type_and_every_digit(tmp_path: Path) -> None:
-    checked = read(diagnosed(tmp_path, Exact), 450.0, tmp_path / "run")
-    count = checked.measurements[MetricRef(Exact.name, EXACT)]
-    total = checked.measurements[MetricRef(Exact.name, SUM)]
-    assert type(count.value) is int and count.value == BIG
-    assert (count.unit, count.uncertainty) == ("1", 3)
-    assert total.value == 0.1 + 0.2 and total.uncertainty is None  # none given, not zero
+    assert echo.measurements == () and checked.measurements == {}
 
 
 def test_what_is_read_back_cannot_be_changed(tmp_path: Path) -> None:
-    checked = read(diagnosed(tmp_path, Cost), 450.0, tmp_path / "run")
-    task = checked.tasks[Cost.name]
+    checked = read(diagnosed(tmp_path), 450.0, tmp_path / "run")
+    task = checked.tasks[COST]
     with pytest.raises(dataclasses.FrozenInstanceError):
         task.status = "failed"  # type: ignore[misc]
     with pytest.raises(TypeError):
         checked.tasks["test.cost"] = task  # type: ignore[index]
-    with pytest.raises(TypeError):
-        checked.measurements[MetricRef(Cost.name, COST)] = task  # type: ignore[index]
     assert isinstance(task.measurements, tuple)
 
 
 def test_a_task_reads_back_as_the_json_form_names_it(tmp_path: Path) -> None:
-    checked = read(diagnosed(tmp_path, Cost), 450.0, tmp_path / "run")
-    assert checked.tasks[Cost.name].to_dict() == {
+    checked = read(diagnosed(tmp_path), 450.0, tmp_path / "run")
+    assert checked.tasks[COST].to_dict() == {
         "status": "valid",
         "required": False,
         "message": None,
-        "elapsed_seconds": checked.tasks[Cost.name].elapsed_seconds,
-        "peak_memory_bytes": checked.tasks[Cost.name].memory.to_dict(),  # type: ignore[union-attr]
+        "elapsed_seconds": checked.tasks[COST].elapsed_seconds,
+        "peak_memory_bytes": checked.tasks[COST].memory.to_dict(),  # type: ignore[union-attr]
         "reused": False,
-        "measurements": [
-            {"metric": "readout.cost", "value": 7.0} | {"unit": "1", "uncertainty": None}
-        ],
+        "measurements": [],
     }
 
 
@@ -274,7 +181,7 @@ def test_a_task_reads_back_as_the_json_form_names_it(tmp_path: Path) -> None:
 def test_a_time_or_memory_that_is_none_is_refused(
     tmp_path: Path, path: tuple[str, ...], value: object, message: str
 ) -> None:
-    session = diagnosed(tmp_path, Cost)
+    session = diagnosed(tmp_path)
     data = summary_of(session, 450.0, tmp_path / "run")
     entry = data
     for key in path[:-1]:
@@ -284,19 +191,10 @@ def test_a_time_or_memory_that_is_none_is_refused(
         CheckedRecord.from_summary(session.spec, data)
 
 
-def test_a_measurement_recorded_twice_is_refused(tmp_path: Path) -> None:
-    session = diagnosed(tmp_path, Cost)
-    data = summary_of(session, 450.0, tmp_path / "run")
-    measured = data["evaluations"]["test.cost"]["measurements"]
-    measured.append(dict(measured[0]))
-    with pytest.raises(RecordError, match=r"readout\.cost is measured twice"):
-        CheckedRecord.from_summary(session.spec, data)
-
-
 def test_an_evaluation_that_says_it_was_blocked_though_nothing_kept_it_is_refused(
     tmp_path: Path,
 ) -> None:
-    session = diagnosed(tmp_path, Cost)
+    session = diagnosed(tmp_path)
     data = summary_of(session, 450.0, tmp_path / "run")
     entry = data["evaluations"]["test.cost"]
     blocked = {"status": "blocked", "message": "not run: geometry failed", "measurements": []}
@@ -307,7 +205,7 @@ def test_an_evaluation_that_says_it_was_blocked_though_nothing_kept_it_is_refuse
 
 def test_a_recorded_task_holds_no_mutable_measurements() -> None:
     given = [Measurement(COST, 1, "1")]
-    task = RecordedTask(evaluator_task(Cost.name), "valid", True, measurements=given)  # type: ignore[arg-type]
+    task = RecordedTask(evaluator_task(COST), "valid", True, measurements=given)  # type: ignore[arg-type]
     given.clear()
     assert task.measurements == (Measurement(COST, 1, "1"),) and task.succeeded
     assert task.label == "test.cost"
@@ -359,7 +257,7 @@ def test_a_recorded_task_holds_no_mutable_measurements() -> None:
             RecordedTask(
                 evaluator_task("e"), "valid", True, measurements=(Measurement(COST, 1, "1"),) * 2
             ),
-            "it measured readout.cost twice",
+            "it measured test.cost twice",
         ),
     ],
 )
@@ -396,7 +294,7 @@ def test_a_record_of_a_problem_that_differs_only_in_its_name_or_titles_is_accept
 
 
 def test_a_standalone_record_validates_without_criteria(tmp_path: Path) -> None:
-    session = open_session(tmp_path, Echo, Cost, judged=False)
+    session = open_session(tmp_path, "test.echo", COST, judged=False)
     data = summary_of(session, 450.0, tmp_path / "run")
     # judged by its workflow alone: every evaluation required, nothing diagnosed
     assert (data["criteria"], data["diagnostics"]) == (None, [])
@@ -422,11 +320,6 @@ def _set(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
             node[last] = value
 
     return change
-
-
-def _other_unit(data: dict[str, Any]) -> None:
-    """The unit of a measurement changed, but not where its evaluator declares the metric."""
-    data["evaluations"]["test.echo"]["measurements"][0]["unit"] = "mm"
 
 
 def _failed_with_reason(data: dict[str, Any]) -> None:
@@ -473,23 +366,13 @@ def _failed_with_reason(data: dict[str, Any]) -> None:
             "to its entry in the problem",
         ),
         (
-            _set(f"{ECHOED}/settings/declared", {"invalid_below": 999}),
-            "evaluator 'test.echo': settings.declared {'invalid_below': 999}, but the problem",
+            _set(f"{ECHOED}/settings/declared", {"random": 999}),
+            "evaluator 'test.echo': settings.declared {'random': 999}, but the problem",
         ),
         (_set(f"{ECHOED}/settings", None), "evaluator 'test.echo': settings must be a mapping"),
         (
-            _set(f"{ECHOED}/measurements", []),
-            "evaluator 'test.echo' returned a valid result without its declared metric(s)",
-        ),
-        (_set(f"{ECHOED}/measurements/0/value", "450"), "must be a number"),
-        (
-            _other_unit,
-            "measurement candidate.first_value has unit 'mm' but evaluator 'test.echo' "
-            "declares '1'",
-        ),
-        (
-            _set("implementations/test.echo/metrics/0/unit", ""),
-            "metrics[0].unit must be a nonblank string",
+            _set(f"{ECHOED}/artifacts", {}),
+            "evaluator 'test.echo' returned a valid result without its declared artifact(s) result",
         ),
         (_set("elapsed_seconds", -1.0), "elapsed_seconds is -1.0, not a time in seconds"),
         (
@@ -555,23 +438,8 @@ def test_an_unusable_record_must_say_why(
         CheckedRecord.from_summary(session.spec, data)
 
 
-def test_a_value_moved_to_another_evaluator_that_declares_it_is_refused(tmp_path: Path) -> None:
-    pair = open_session(tmp_path, Echo, Cost)
-    data = summary_of(pair, 450.0, tmp_path / "run")
-    assert {name: e["metrics"] for name, e in data["implementations"].items()} == {
-        "test.echo": [{"metric": ECHO, "unit": "1"}],
-        "test.cost": [{"metric": COST, "unit": "1"}],
-    }
-    moved = data["evaluations"]["test.echo"]["measurements"].pop()
-    data["evaluations"]["test.cost"]["measurements"].append(moved)
-    data["implementations"]["test.cost"]["metrics"].append({"metric": ECHO, "unit": "1"})
-    message = "evaluator 'test.echo' returned a valid result without its declared metric(s)"
-    with pytest.raises(RecordError, match=re.escape(message)):
-        CheckedRecord.from_summary(pair.spec, data)
-
-
 def test_two_bindings_of_one_implementation_are_two_owners_in_a_record(tmp_path: Path) -> None:
-    session = open_problem(tmp_path, document(["test.echo", "again"]), ("again",), Echo)
+    session = open_problem(tmp_path, document(["test.echo", "again"]), ("again",))
     data = summary_of(session, 450.0, tmp_path / "run")
     # by binding: each says what its implementation declares, its class and source
     assert list(data["implementations"]) == ["test.echo", "again"]

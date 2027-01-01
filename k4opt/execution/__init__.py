@@ -1,12 +1,13 @@
 """Execution component: candidates of a problem, evaluated end to end.
 
-An :class:`EvaluationSession` loads a problem file once and binds the evaluator implementations
-to it, given as classes of which every candidate gets new instances. It evaluates candidates
+An :class:`EvaluationSession` loads a problem file once and binds the measurement classes it names
+to it, of which every evaluation of a candidate gets a new instance. It evaluates candidates
 (:meth:`~EvaluationSession.evaluate_each`, each a :class:`RunRequest`), each into a new run
 directory: the candidate's geometry is materialized, each pipeline stage of each sample runs once
-(ddsim) and each evaluation measures its sample, or the candidate. The tasks of candidates run in
-this process or in worker processes, as the scheduler gives them slots; what each candidate's
-evaluation found is published as its ``summary.json`` (:mod:`k4opt.record`, :class:`RunOutcome`).
+(ddsim) and each evaluation measures what its inputs read, into its artifact :data:`RESULT`. The
+tasks of candidates run in this process or in worker processes, as the scheduler gives them slots;
+what each candidate's evaluation found is published as its ``summary.json`` (:mod:`k4opt.record`,
+:class:`RunOutcome`).
 It knows no optimizer: whatever proposes candidates calls it the same way, and gives each
 candidate the statistics it is evaluated with (:class:`~k4opt.problem.Statistics`: how many events
 of each sample, from which seed), which the session never holds itself. See
@@ -26,6 +27,7 @@ Typical use::
 """
 
 from k4opt.execution._drive import WAIT, Activity, StageCount, Wait
+from k4opt.execution._measure import RESULT
 from k4opt.execution._preflight import Rejected
 from k4opt.execution._publish import RunOutcome
 from k4opt.execution._session import EvaluationSession, RunRequest
@@ -33,6 +35,7 @@ from k4opt.execution._where import Workers, launched_with
 from k4opt.execution.errors import ProvenanceError, RunError
 
 __all__ = [
+    "RESULT",
     "WAIT",
     "Activity",
     "EvaluationSession",

@@ -16,13 +16,12 @@ from typing import Any
 
 import pytest
 
-from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.execution._attempts import new_attempt
 from k4opt.execution._backends import LEFT, Completion, Handle
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec, Workspace
-from k4opt.execution._worker import RemoteTraceback, SessionSpec
+from k4opt.execution._worker import SessionSpec
 from k4opt.execution.batch._job import (
     FENCED,
     TERMINATED,
@@ -39,7 +38,6 @@ from tests.support.problems import evaluated
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
-    classes_of,
     probe,
     verified,
     write_problem,
@@ -120,9 +118,7 @@ def sessions(problem: Path) -> Iterator[list[EvaluationSession]]:
 
 
 def opened(problem: Path, sessions: list[EvaluationSession]) -> EvaluationSession:
-    session = EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=1, observe="none"
-    )
+    session = EvaluationSession.open(problem, judgings=[GAMMA_CELLS], workers=1, observe="none")
     sessions.append(session)
     return session
 
@@ -215,7 +211,7 @@ def test_an_attempt_nobody_accepted_changes_no_record_and_is_never_reused(
     assert os.path.exists(tmp_path / "a" / reused["path"])
 
 
-PROBED = "samples/gamma/evaluators/p"
+PROBED = "evaluators/p"
 
 
 class Delivers(Jobs):
@@ -271,22 +267,22 @@ def test_the_outcome_of_another_candidate_s_attempt_is_never_taken(
     assert not (tmp_path / "b" / PROBED / "accepted.json").exists()
 
 
-def test_an_error_raised_where_a_job_ran_reaches_the_coordinator_as_itself(
+def test_a_measurement_that_fails_where_a_job_ran_fails_in_the_record(
     tmp_path: Path,
     problem: Path,
     sessions: list[EvaluationSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     stack.install(monkeypatch)
-    probe(monkeypatch, p={"contract": "the probe breaks its contract"})
+    probe(monkeypatch, p={"raise": "no measurement here"})
     session = opened(problem, sessions)
     as_jobs(session, tmp_path / "jobs")
-    with pytest.raises(EvaluationContractError, match="the probe breaks its contract") as raised:
-        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
-    # with the traceback the job wrote, from where the evaluator raised it
-    cause = raised.value.__cause__
-    assert isinstance(cause, RemoteTraceback) and "worker_probe.py" in str(cause)
-    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+    outcome = evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    failed = outcome.candidate.record("p").result
+    assert failed.status == "failed" and "ValueError: no measurement here" in (failed.message or "")
+    # with the traceback the job wrote, in the log of the measurement
+    log = tmp_path / "a" / verified(outcome)["evaluations"]["p"]["log"]
+    assert "measured.py" in log.read_text()
 
 
 class Written(Jobs):

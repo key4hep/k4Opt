@@ -8,30 +8,16 @@ import errno
 import hashlib
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
 
 from k4opt import edm4hep, program
 from k4opt.ddsim import DdsimError
-from k4opt.evaluation import (
-    EvaluationContractError,
-    EvaluationFailed,
-    EvaluationInvalid,
-    EvaluationRecord,
-    EvaluationResult,
-    Evaluator,
-    Events,
-    Mean,
-    Result,
-    Returned,
-    Status,
-    Verdict,
-)
+from k4opt.errors import EvaluationContractError
 from k4opt.execution import _stages as stages_module
-from k4opt.execution._binding import _bind
+from k4opt.execution import _work
 from k4opt.execution._conditions import StageContext, StageOutcome
-from k4opt.execution._preflight import _request
 from k4opt.execution._stages import (
     check_stages,
     input_files,
@@ -43,14 +29,14 @@ from k4opt.frozen import thaw
 from k4opt.problem import EvaluatorSpec, ProblemSpec, Sample, Stage, parse_problem
 from k4opt.problem import stages as catalog
 from k4opt.problem.plan import GEOMETRY, Kind, Task, TaskId, plan_tasks, stage_task
+from k4opt.problem.results import Status
 from k4opt.problem.stages import plan_stages
 from k4opt.problem.statistics import realize, stage_seed
 from k4opt.record.results import CandidateRecord, TaskResult
 from tests.support import simulation
 from tests.support.common import accepted
 from tests.support.evaluate import evaluate_candidate
-from tests.support.evaluators import Log, fresh
-from tests.support.given import request_of
+from tests.support.measurements import beside, entry, result_of
 from tests.support.problems import EVENTS, SEED, run_in_order, statistics
 from tests.support.simulation import events_with
 
@@ -93,33 +79,38 @@ def with_stages(spec: ProblemSpec, **stages: Stage) -> StageContext:
     return dataclasses.replace(context(spec), stages={**spec.samples["gamma"].stages, **stages})
 
 
-def without_stages(doc: dict[str, Any], *, reads: str | None = None) -> ProblemSpec:
-    """``doc`` whose evaluator reads ``reads`` (or nothing), with only the stages it needs."""
+def without_stages(doc: dict[str, Any]) -> ProblemSpec:
+    """``doc`` measured by a measurement that reads no stage, without samples."""
     doc = copy.deepcopy(doc)
-    if reads is None:
-        del doc["samples"], doc["evaluators"][SHOWER]["stage"]
-    else:
-        doc["evaluators"][SHOWER]["stage"] = reads
-        doc["samples"]["gamma"] = {
-            name: doc["samples"]["gamma"][name] for name in ("generation", reads)
-        }
+    del doc["samples"]
+    doc["evaluators"][SHOWER] = entry("TradeOff", given={"x": 2.0})
     return parse_problem(doc)
 
 
-def evaluate(
-    spec: ProblemSpec, candidate: dict[str, Any], evaluator: Any, **kwargs: Any
-) -> CandidateRecord:
-    """The bridge with ``evaluator``, a class or a watched instance, as the problem's only
-    evaluator."""
-    return evaluate_candidate(spec, candidate, {"calo.single_particle_shower": evaluator}, **kwargs)
+def measuring(spec: ProblemSpec) -> ProblemSpec:
+    """``spec`` measured by :class:`~tests.support.measured.Reader`, which reads the simulation of
+    ``gamma``."""
+    doc = spec.to_dict()
+    doc["evaluators"] = {SHOWER: entry("Reader", {"events": "gamma"})}
+    return parse_problem(doc)
 
 
-def evaluate_one(
-    spec: ProblemSpec, candidate: dict[str, Any], evaluator: Any, **kwargs: Any
-) -> EvaluationRecord:
-    """The record of ``evaluator``, the problem's only evaluator."""
-    (record,) = evaluate(spec, candidate, evaluator, **kwargs).records
-    return record
+@pytest.fixture
+def measured_spec(spec: ProblemSpec) -> ProblemSpec:
+    return measuring(spec)
+
+
+def evaluate(spec: ProblemSpec, candidate: dict[str, Any], **kwargs: Any) -> CandidateRecord:
+    """The bridge, with the problem's measurements, in the workspace the test's directory is."""
+    kwargs.setdefault("directory", Path.cwd())
+    return evaluate_candidate(spec, candidate, **kwargs)
+
+
+@pytest.fixture(autouse=True)
+def in_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tests run in their directory, where their measurements are."""
+    beside(tmp_path)
+    monkeypatch.chdir(tmp_path)
 
 
 def provenance(candidate: CandidateRecord) -> dict[str, Any]:
@@ -142,27 +133,6 @@ def geometry(tmp_path: Path) -> Path:
     path = tmp_path / "compact.xml"
     path.write_text("<lccdd/>", encoding="utf-8")
     return path
-
-
-class Reader(Evaluator):
-    """Evaluator that only reads the file of the stage it reads, and notes its name in a file of
-    its own, ``mine``, when it has a directory."""
-
-    name = "calo.single_particle_shower"
-    events = Events("simulation")
-    metrics: ClassVar[Any] = {"a.rms": "mm", "a.cells": "1"}
-    collection: str = ""  # which the tests' problem sets
-
-    calls = Log()
-
-    def evaluate(self) -> Returned:
-        self.calls.append(request_of(self))
-        read = self.events.path.name
-        artifacts = {}
-        if request_of(self).workdir is not None:
-            artifacts["mine"] = self.workdir / "read.txt"
-            artifacts["mine"].write_text(read)
-        return Result({"a.rms": 1.0, "a.cells": 5}, artifacts=artifacts)
 
 
 def test_the_simulation_stage_runs_ddsim_from_the_problem(
@@ -649,27 +619,25 @@ def test_the_files_a_problem_names_are_those_its_stages_read(
     }
 
 
-# --- the bridge runs the required stage once and hands the file to the evaluator ---
+# --- the bridge runs the required stage once and hands the file to the measurement ---
 
 
-def test_the_bridge_runs_the_stage_and_gives_the_evaluator_its_file(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_bridge_runs_the_stage_and_gives_the_measurement_its_file(
+    measured_spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = simulation.install(monkeypatch)
-    reader = fresh(Reader)
     candidate = evaluate(
-        spec, {CELL: 6}, reader, inputs={"geometry": geometry}, workdir=tmp_path / "run"
+        measured_spec, {CELL: 6}, inputs={"geometry": geometry}, workdir=tmp_path / "run"
     )
-    assert len(fake.calls) == 1 and len(reader.calls) == 1
+    assert len(fake.calls) == 1
     events_file = accepted(tmp_path / "run", "samples/gamma/simulation") / "events.edm4hep.root"
-    assert reader.calls[0].inputs["simulation"] == events_file
     (record,) = candidate.records
-    assert record.request == reader.calls[0]
-    result = record.result
-    assert result.status is Status.VALID
-    # the result is the evaluator's own; the stage's files and record are the candidate's
-    own = accepted(tmp_path / "run", "samples/gamma/evaluators/calo.single_particle_shower")
-    assert result.artifacts == {"mine": own / "read.txt"}
+    (item,) = record.request.roles["events"]
+    assert item.artifacts["simulation"].path == events_file
+    assert record.result.status is Status.VALID
+    # the result is the measurement's own; the stage's files and record are the candidate's
+    own = accepted(tmp_path / "run", f"evaluators/{SHOWER}")
+    assert result_of(candidate, SHOWER)["files"] == {"mine": "read.txt"}
     assert (own / "read.txt").read_text() == events_file.name
     simulated = stage(candidate, "simulation")
     assert set(simulated.artifacts) == {"stdout", "stderr", "command"}  # its logs
@@ -678,22 +646,17 @@ def test_the_bridge_runs_the_stage_and_gives_the_evaluator_its_file(
     ran = simulated.provenance
     assert ran["returncode"] == 0 and ran["argv"][0] == simulation.DDSIM  # type: ignore[index]
     (read,) = candidate.plan.of(Kind.EVALUATOR)
-    assert [need.label for need in read.needs] == [
-        "geometry",
-        "gamma/generation",
-        "gamma/simulation",
-    ]
-    directory = "samples/gamma/evaluators/calo.single_particle_shower"
-    assert (read.id.sample, read.directory) == ("gamma", directory)
+    assert [need.label for need in read.needs] == ["geometry", "gamma/simulation"]
+    assert read.directory == f"evaluators/{SHOWER}"
 
 
 def test_a_reader_cannot_change_the_candidate_or_its_stages(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    measured_spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # an optimizer reads these records, so what each task and stage did must stay as recorded
     simulation.install(monkeypatch)
     candidate = evaluate(
-        spec, {CELL: 6}, Reader, inputs={"geometry": geometry}, workdir=tmp_path / "run"
+        measured_spec, {CELL: 6}, inputs={"geometry": geometry}, workdir=tmp_path / "run"
     )
     simulated = stage(candidate, "simulation")
     mappings: list[Any] = [
@@ -708,19 +671,17 @@ def test_a_reader_cannot_change_the_candidate_or_its_stages(
     assert isinstance(simulated.provenance["argv"], tuple)
 
 
-def test_a_failed_stage_blocks_the_evaluator_which_never_runs(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_failed_stage_blocks_the_measurement_which_never_runs(
+    measured_spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     simulation.install(monkeypatch, returncode=3, stderr="boom")
-    reader = fresh(Reader)
     candidate = evaluate(
-        spec, {CELL: 6}, reader, inputs={"geometry": geometry}, workdir=tmp_path / "run"
+        measured_spec, {CELL: 6}, inputs={"geometry": geometry}, workdir=tmp_path / "run"
     )
     (record,) = candidate.records
-    assert reader.calls == []
     assert record.result.status is Status.BLOCKED
     assert record.result.message == "not run: gamma/simulation failed"
-    assert record.result.measurements == ()
+    assert record.result.artifacts == {}
     assert record.elapsed_seconds is None  # it was not called
     assert record.request.workdir is None and not (tmp_path / "run" / "evaluators").exists()
     # the stage carries the failure, with its logs
@@ -728,9 +689,9 @@ def test_a_failed_stage_blocks_the_evaluator_which_never_runs(
     assert {"stdout", "stderr"} <= set(simulated.artifacts)
     assert simulated.provenance["returncode"] == 3
     assert simulated.status == "failed" and "status 3" in (simulated.message or "")
-    assert candidate.results[
-        TaskId(Kind.EVALUATOR, "calo.single_particle_shower", "gamma")
-    ].blocked_by == (stage_task("simulation", "gamma"),)
+    assert candidate.results[TaskId(Kind.EVALUATOR, SHOWER)].blocked_by == (
+        stage_task("simulation", "gamma"),
+    )
 
 
 @pytest.mark.parametrize(
@@ -741,8 +702,8 @@ def test_a_failed_stage_blocks_the_evaluator_which_never_runs(
         (EVENTS + 1, f"incomplete simulation: {EVENTS + 1} of {EVENTS} events"),
     ],
 )
-def test_a_simulation_output_without_the_requested_events_fails_before_the_evaluator(
-    spec: ProblemSpec,
+def test_a_simulation_output_without_the_requested_events_fails_before_the_measurement(
+    measured_spec: ProblemSpec,
     geometry: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -750,193 +711,39 @@ def test_a_simulation_output_without_the_requested_events_fails_before_the_evalu
     message: str,
 ) -> None:
     simulation.install(monkeypatch, events_with(*[[1]] * found))
-    reader = fresh(Reader)
     inputs = {"geometry": geometry}
-    candidate = evaluate(spec, {CELL: 6}, reader, inputs=inputs, workdir=tmp_path / "run")
+    candidate = evaluate(measured_spec, {CELL: 6}, inputs=inputs, workdir=tmp_path / "run")
     (record,) = candidate.records
-    assert reader.calls == []
     assert record.result.status is Status.BLOCKED
     simulated = stage(candidate, "simulation")
     assert simulated.status == "failed" and message in (simulated.message or "")
     assert simulated.provenance["events_read"] == found
 
 
-def test_an_unreadable_simulation_output_fails_before_the_evaluator(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_an_unreadable_simulation_output_fails_before_the_measurement(
+    measured_spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken(path: Path) -> Any:
         raise RuntimeError("truncated file")
 
     simulation.install(monkeypatch)
     monkeypatch.setattr(edm4hep, "_frames", broken)
-    reader = fresh(Reader)
     candidate = evaluate(
-        spec, {CELL: 6}, reader, inputs={"geometry": geometry}, workdir=tmp_path / "run"
+        measured_spec, {CELL: 6}, inputs={"geometry": geometry}, workdir=tmp_path / "run"
     )
-    assert reader.calls == []
     assert candidate.records[0].result.status is Status.BLOCKED
     assert "cannot read events.edm4hep.root: RuntimeError: truncated file" in (
         stage(candidate, "simulation").message or ""
     )
 
 
-def test_an_evaluator_returns_values_and_never_a_status(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install(monkeypatch)
-
-    class Claiming(Reader):
-        def evaluate(self) -> Returned:
-            return EvaluationResult(Status.BLOCKED, message="not my fault")  # type: ignore[return-value]
-
-    with pytest.raises(
-        EvaluationContractError, match=r"must return \{metric: value\} or a Result, got"
-    ):
-        evaluate(spec, {CELL: 6}, Claiming, inputs={"geometry": geometry}, workdir=tmp_path)
-
-
-@pytest.mark.parametrize(
-    ("error", "status"),
-    [
-        (EvaluationFailed("disk on fire"), Status.FAILED),
-        (EvaluationInvalid("no hits"), Status.INVALID),
-    ],
-)
-def test_an_evaluator_that_raises_an_outcome_gets_that_result(
-    spec: ProblemSpec,
-    geometry: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    error: Verdict,
-    status: Status,
-) -> None:
-    simulation.install(monkeypatch)
-
-    class Raising(Reader):
-        def evaluate(self) -> Returned:
-            raise error
-
-    candidate = evaluate(
-        spec, {CELL: 6}, Raising, inputs={"geometry": geometry}, workdir=tmp_path / "run"
-    )
-    (record,) = candidate.records
-    assert record.result.status is status
-    assert record.result.message == str(error)
-    assert record.result.measurements == ()
-    assert record.elapsed_seconds is not None  # it was called
-    assert stage(candidate, "simulation").status == "done"
-
-
-def test_an_evaluator_may_return_plain_values(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install(monkeypatch)
-
-    class Plain(Evaluator):
-        name = "calo.single_particle_shower"
-        events = Events("simulation")
-        metrics = {"a.rms": "mm", "a.cells": "1"}
-        collection: str
-
-        def evaluate(self) -> Any:
-            return {"a.rms": 1.5, "a.cells": Mean([4, 6])}
-
-    record = evaluate_one(
-        spec, {CELL: 6}, Plain, inputs={"geometry": geometry}, workdir=tmp_path / "run"
-    )
-    assert record.result.status is Status.VALID
-    rms, cells = record.result.measurements
-    assert (rms.metric, rms.value, rms.unit) == ("a.rms", 1.5, "mm")
-    assert (cells.value, cells.uncertainty) == (5, 1)
-    assert record.result.artifacts == {}  # the stage's files are the candidate's, not its own
-
-
-def test_the_declared_defaults_reach_check_and_evaluate(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install(monkeypatch)
-    seen: list[Any] = []
-
-    class Tuned(Evaluator):
-        name = "calo.single_particle_shower"
-        events = Events("simulation")
-        collection: str
-        threshold: float = 0.5
-        metrics = {"a.rms": "mm", "a.cells": "1"}
-
-        def check(self) -> None:
-            seen.append(request_of(self).settings)
-
-        def evaluate(self) -> Any:
-            seen.append(request_of(self).settings)
-            return {"a.rms": 1.0, "a.cells": 5}
-
-    record = evaluate_one(
-        spec, {CELL: 6}, Tuned, inputs={"geometry": geometry}, workdir=tmp_path / "run"
-    )
-    assert record.result.status is Status.VALID
-    wanted = {"collection": "ECalBarrelCollection", "threshold": 0.5}
-    assert seen == [wanted, wanted]
-    assert record.request.settings == wanted  # the record shows the settings that were used
-
-
-def test_the_bridge_runs_check_before_any_stage(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = simulation.install(monkeypatch)
-
-    class Picky(Reader):
-        def check(self) -> None:
-            raise EvaluationContractError("unsupported settings")
-
-    reader = fresh(Picky)
-    with pytest.raises(EvaluationContractError, match="unsupported settings"):
-        evaluate_one(
-            spec, {CELL: 6}, reader, inputs={"geometry": geometry}, workdir=tmp_path / "run"
-        )
-    assert fake.calls == [] and reader.calls == []
-
-
-def test_a_bad_metrics_declaration_fails_before_any_stage(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = simulation.install(monkeypatch)
-
-    class Unitless(Reader):
-        metrics = {"a.rms": None}
-
-    with pytest.raises(EvaluationContractError, match="unit must be"):
-        evaluate_one(
-            spec, {CELL: 6}, Unitless, inputs={"geometry": geometry}, workdir=tmp_path / "run"
-        )
-    assert fake.calls == []
-
-
-def test_other_exceptions_of_the_evaluator_are_errors_not_verdicts(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install(monkeypatch)
-
-    class Buggy(Reader):
-        def evaluate(self) -> Returned:
-            raise ZeroDivisionError
-
-    with pytest.raises(EvaluationContractError, match="failed: ZeroDivisionError") as info:
-        evaluate_one(
-            spec, {CELL: 6}, Buggy, inputs={"geometry": geometry}, workdir=tmp_path / "run"
-        )
-    assert isinstance(info.value.__cause__, ZeroDivisionError)
-
-
 def test_a_generation_file_problem_runs_generation_then_simulation_and_records_the_hash(
     file_spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = simulation.install(monkeypatch)
-    reader = fresh(Reader)
     candidate = evaluate(
-        file_spec,
+        measuring(file_spec),
         {CELL: 6},
-        reader,
         inputs={"geometry": geometry},
         workdir=tmp_path / "run",
         directory=tmp_path,
@@ -944,9 +751,7 @@ def test_a_generation_file_problem_runs_generation_then_simulation_and_records_t
     hepmc = tmp_path / "events" / "zh.hepmc"
     ((argv, _),) = fake.calls
     assert f"--inputFiles={hepmc}" in argv
-    # an evaluator reads the files of every stage it needs, not only of the one it reads
-    assert candidate.records[0].request.inputs["generation"] == hepmc
-    assert reader.calls[0].inputs["simulation"].name == "events.edm4hep.root"
+    assert candidate.status is Status.VALID
     stages = provenance(candidate)
     assert list(stages) == ["generation", "simulation"]
     assert stages["generation"]["sha256"] == hashlib.sha256(hepmc.read_bytes()).hexdigest()
@@ -971,11 +776,9 @@ def test_a_failed_generation_stops_before_simulation(
     hepmc = tmp_path / "events" / "zh.hepmc"
     # gone since the session identified it: the problem's file, so the stage's failure
     _open_failing(monkeypatch, hepmc, FileNotFoundError("gone"))
-    reader = fresh(Reader)
     candidate = evaluate(
-        file_spec,
+        measuring(file_spec),
         {CELL: 6},
-        reader,
         inputs={"geometry": geometry},
         workdir=tmp_path / "run",
         directory=tmp_path,
@@ -984,14 +787,12 @@ def test_a_failed_generation_stops_before_simulation(
     assert record.result.status is Status.BLOCKED
     assert record.result.message == "not run: gamma/generation failed"
     assert f"cannot read {hepmc}: gone" in (stage(candidate, "generation").message or "")
-    assert fake.calls == [] and reader.calls == []
+    assert fake.calls == []
     # the simulation stage is recorded as not run, with the reason
     simulated = stage(candidate, "simulation")
     assert (simulated.status, simulated.message) == ("blocked", "not run: gamma/generation failed")
     assert simulated.elapsed_seconds is None
-    assert (candidate.message or "").endswith(
-        "; blocked: gamma/simulation, gamma/calo.single_particle_shower"
-    )
+    assert (candidate.message or "").endswith(f"; blocked: gamma/simulation, {SHOWER}")
 
 
 def test_a_generation_file_the_filesystem_cannot_read_is_a_loss_never_a_failed_stage(
@@ -1002,323 +803,38 @@ def test_a_generation_file_the_filesystem_cannot_read_is_a_loss_never_a_failed_s
     fake = simulation.install(monkeypatch)
     hepmc = tmp_path / "events" / "zh.hepmc"
     _open_failing(monkeypatch, hepmc, PermissionError(errno.EACCES, "Permission denied"))
-    reader = fresh(Reader)
     with pytest.raises(InfrastructureLossError, match=f"cannot read {hepmc}"):
         evaluate(
-            file_spec,
+            measuring(file_spec),
             {CELL: 6},
-            reader,
             inputs={"geometry": geometry},
             workdir=tmp_path / "run",
             directory=tmp_path,
         )
-    assert fake.calls == [] and reader.calls == []
-
-
-# --- a supplied generation file is authoritative (review finding) ---
+    assert fake.calls == []
 
 
 def test_the_request_carries_the_events_and_seed_of_its_stage(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    measured_spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     simulation.install(monkeypatch)
-    reader = fresh(Reader)
-    evaluate_one(spec, {CELL: 6}, reader, inputs={"geometry": geometry}, workdir=tmp_path / "run")
-    seed = stage_seed(SEED, spec.samples["gamma"], "simulation")
-    assert (reader.calls[0].events, reader.calls[0].seed) == (EVENTS, seed)
+    (record,) = evaluate(
+        measured_spec, {CELL: 6}, inputs={"geometry": geometry}, workdir=tmp_path / "run"
+    ).records
+    (item,) = record.request.roles["events"]
+    seed = stage_seed(SEED, measured_spec.samples["gamma"], "simulation")
+    assert (item.events, item.seed) == (EVENTS, seed)
 
 
-class OwnWorkflow(Evaluator):
-    """An evaluator with no ``stage``: it runs nothing from the framework."""
-
-    name = "calo.single_particle_shower"
-    metrics: ClassVar[Any] = {"a.rms": "mm", "a.cells": "1"}
-    collection: str = ""  # which the tests' problem sets
-
-    seen = Log()
-
-    def evaluate(self) -> Returned:
-        self.seen.append(request_of(self))
-        return {"a.rms": 1.0, "a.cells": 5}
-
-
-def test_an_evaluator_without_a_stage_runs_none(
+def test_a_measurement_without_a_stage_runs_none(
     doc: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = simulation.install(monkeypatch)
-    own = fresh(OwnWorkflow)
-    candidate = evaluate(without_stages(doc), {CELL: 6}, own, workdir=tmp_path)
+    candidate = evaluate(without_stages(doc), {CELL: 6}, workdir=tmp_path)
     assert fake.calls == [] and provenance(candidate) == {}
-    (seen,) = own.seen
-    assert (seen.events, seen.inputs) == (None, {})
-
-
-def test_an_evaluator_may_read_only_generation(
-    doc: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = simulation.install(monkeypatch)
-    (tmp_path / "events").mkdir()
-    (tmp_path / "events" / "zh.hepmc").write_bytes(b"HepMC::Version 3\nevents\n")
-    doc["samples"]["gamma"]["generation"] = {"file": "events/zh.hepmc"}
-    file_spec = without_stages(doc, reads="generation")
-
-    class NeedsGeneration(OwnWorkflow):
-        events = Events("generation")
-
-    own = fresh(NeedsGeneration)
-    # a file only has to be found and hashed: no geometry and no workdir are needed
-    candidate = evaluate(file_spec, {CELL: 6}, own, directory=tmp_path)
-    assert fake.calls == []  # no simulation
-    assert list(provenance(candidate)) == ["generation"]
-    (seen,) = own.seen
-    assert seen.inputs["generation"] == tmp_path / "events" / "zh.hepmc"  # resolved
-
-
-# --- the request is the same for check() and evaluate(); results stay the evaluator's ---
-
-
-class Checking(Reader):
-    """Records what ``check()`` and ``evaluate()`` each receive."""
-
-    checked = Log()
-
-    def check(self) -> None:
-        self.checked.append(request_of(self))
-
-
-def test_check_and_evaluate_receive_the_same_request_fields(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install(monkeypatch)
-    checking = fresh(Checking)
-    evaluate_one(spec, {CELL: 6}, checking, inputs={"geometry": geometry}, workdir=tmp_path / "run")
-    # what the preflight builds (no inputs yet) against what evaluate() was given
-    (bound,) = _bind(spec, {spec.bindings[0]: Checking})
-    preflight = _request(context(spec), bound.entry, bound, {}, {})
-    (evaluated,) = checking.calls
-    assert (preflight.events, preflight.seed) == (
-        EVENTS,
-        stage_seed(SEED, spec.samples["gamma"], "simulation"),
-    )
-    for field in ("settings", "events", "seed"):
-        assert getattr(preflight, field) == getattr(evaluated, field)
-
-
-class Colliding(Reader):
-    """A reader that writes the files ``artifacts`` names in its directory, and returns them."""
-
-    own_artifacts: ClassVar[dict[str, str]] = {}
-
-    def evaluate(self) -> Returned:
-        assert self.workdir is not None
-        made = {name: self.workdir / file for name, file in self.own_artifacts.items()}
-        for path in made.values():
-            path.write_text("its own")
-        return Result({"a.rms": 1.0, "a.cells": 5}, artifacts=made)
-
-
-def test_an_evaluator_keeps_its_own_artifacts_whatever_their_names(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # stages are recorded apart from the results, so no name of an evaluator can clash with them
-    simulation.install(monkeypatch)
-    candidate = evaluate(
-        spec,
-        {CELL: 6},
-        fresh(Colliding, own_artifacts={"simulation.edm4hep": "other.root"}),
-        inputs={"geometry": geometry},
-        workdir=tmp_path / "run",
-    )
     (record,) = candidate.records
-    own = accepted(tmp_path / "run", "samples/gamma/evaluators/calo.single_particle_shower")
-    assert record.result.artifacts == {"simulation.edm4hep": own / "other.root"}
-    events_file = accepted(tmp_path / "run", "samples/gamma/simulation") / "events.edm4hep.root"
-    simulated = stage(candidate, "simulation")
-    assert simulated.made["events"].path == events_file
-    assert simulated.provenance["argv"][0] == simulation.DDSIM  # type: ignore[index]
-
-
-class Returning(Reader):
-    """A reader that returns the artifacts ``write`` makes in its directory, declaring
-    ``declared``."""
-
-    write: ClassVar[Any] = None
-    artifacts: ClassVar[Any] = None
-
-    def evaluate(self) -> Returned:
-        result = super().evaluate()
-        assert self.workdir is not None
-        return dataclasses.replace(result, artifacts=self.write(self.workdir))
-
-
-def returning(write: Any, declared: dict[str, str] | None = None) -> type[Returning]:
-    return type("Returning", (Returning,), {"write": staticmethod(write), "artifacts": declared})
-
-
-def written(path: Path, text: str = "x") -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
-    return path
-
-
-def outside(workdir: Path) -> dict[str, Path]:
-    return {"plot": written(workdir.parent / "plot.txt")}
-
-
-def linked(workdir: Path) -> dict[str, Path]:
-    link = workdir / "plot.txt"
-    link.symlink_to(written(workdir.parent / "elsewhere.txt"))
-    return {"plot": link}
-
-
-@pytest.mark.parametrize(
-    ("write", "declared", "message"),
-    [
-        (outside, None, "artifact 'plot' (.*) is not in its own directory"),
-        (linked, None, "artifact 'plot' (.*) is not in its own directory"),  # nor a link out
-        (lambda w: {"plot": w}, None, "artifact 'plot' (.*) is not in its own directory"),
-        (lambda w: {"plot": w / "gone.txt"}, None, "artifact 'plot' (.*) is no file it can read"),
-        (lambda w: {"plot": w / "a"}, None, "no file it can read"),  # w / "a" is a directory
-        (
-            lambda w: {"plot": written(w / "plot.txt")},
-            ("histogram",),
-            "returned the artifact\\(s\\) plot, which it does not declare; it declares histogram",
-        ),
-        (
-            lambda w: {},
-            ("histogram",),
-            "returned a valid result without its declared artifact\\(s\\) histogram",
-        ),
-    ],
-)
-def test_an_artifact_must_be_a_file_of_the_evaluation_and_as_declared(
-    spec: ProblemSpec,
-    geometry: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    write: Any,
-    declared: tuple[str, ...] | None,
-    message: str,
-) -> None:
-    simulation.install(monkeypatch)
-
-    def making(workdir: Path) -> dict[str, Path]:
-        (workdir / "a").mkdir()
-        return dict(write(workdir))
-
-    with pytest.raises(EvaluationContractError, match=message):
-        evaluate(
-            spec,
-            {CELL: 6},
-            returning(making, declared),
-            inputs={"geometry": geometry},
-            workdir=tmp_path / "run",
-        )
-
-
-def test_an_artifact_needs_a_directory_of_the_evaluation(
-    doc: dict[str, Any], tmp_path: Path
-) -> None:
-    class Without(Evaluator):
-        name = "calo.single_particle_shower"
-        metrics: ClassVar[Any] = {"a.rms": "mm", "a.cells": "1"}
-        artifacts = ("plot",)
-        collection: str = ""  # which the tests' problem sets
-
-        def evaluate(self) -> Returned:
-            plot = written(tmp_path / "p.txt")
-            return Result({"a.rms": 1.0, "a.cells": 5}, artifacts={"plot": plot})
-
-    with pytest.raises(EvaluationContractError, match="has no directory of its own to write it"):
-        evaluate(without_stages(doc), {CELL: 6}, Without)
-
-
-@pytest.mark.parametrize("name", ["metrics", "artifacts", "total"])
-def test_an_evaluator_cannot_declare_or_keep_anything_on_an_instance(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    simulation.install(monkeypatch)
-
-    class Storing(Reader):
-        def evaluate(self) -> Returned:
-            setattr(self, name, {"a.rms": "cm"})
-            return {"a.rms": 0.1, "a.cells": 5}
-
-    with pytest.raises(EvaluationContractError, match=rf"self\.{name} cannot be set: .* variable"):
-        evaluate(spec, {CELL: 6}, Storing, inputs={"geometry": geometry}, workdir=tmp_path / "run")
-
-
-def test_a_failed_result_need_not_return_its_declared_artifacts(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install(monkeypatch)
-
-    class Failing(Reader):
-        artifacts = ("histogram",)
-
-        def evaluate(self) -> Returned:
-            raise EvaluationFailed("nothing to count")
-
-    candidate = evaluate(
-        spec, {CELL: 6}, Failing, inputs={"geometry": geometry}, workdir=tmp_path / "run"
-    )
-    assert candidate.records[0].result.status is Status.FAILED
-
-
-def test_a_file_that_changes_fails_the_tasks_that_read_it(
-    doc: dict[str, Any], geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install(monkeypatch)
-    doc["evaluators"]["later"] = doc["evaluators"][SHOWER]  # one implementation, bound twice
-    calls: list[str] = []
-
-    class Appending(Reader):
-        """Changes the file it reads, the first time it is called."""
-
-        def evaluate(self) -> Returned:
-            result = super().evaluate()
-            calls.append("called")
-            if len(calls) == 1:
-                with self.events.path.open("ab") as handle:
-                    handle.write(b"more")
-            return result
-
-    candidate = evaluate_candidate(
-        parse_problem(doc),
-        {CELL: 6},
-        {SHOWER: Appending, "later": Appending},
-        inputs={"geometry": geometry},
-        workdir=tmp_path,
-    )
-    first, later = candidate.records
-    # the record could not say which bytes the first read, nor the later one what it would read
-    assert first.result.status is Status.FAILED
-    assert first.result.message == (
-        "gamma/simulation#events changed while it ran, so the record cannot say what it read"
-    )
-    assert [m.metric for m in first.result.measurements] == ["a.rms", "a.cells"]  # diagnostics
-    assert (later.result.status, later.result.message) == (
-        Status.FAILED,
-        "not run: gamma/simulation#events changed after it was made",
-    )
-    assert calls == ["called"] and later.elapsed_seconds is None
-
-
-def test_an_evaluator_without_stages_records_none(doc: dict[str, Any], tmp_path: Path) -> None:
-    evaluator = fresh(OwnWorkflow)
-    candidate = evaluate(without_stages(doc), {CELL: 6}, evaluator, workdir=tmp_path)
-    assert candidate.records[0].result.status is Status.VALID and provenance(candidate) == {}
-
-
-def test_a_particle_gun_generation_needs_nothing_either(doc: dict[str, Any]) -> None:
-    class NeedsGeneration(OwnWorkflow):
-        events = Events("generation")
-
-    own = fresh(NeedsGeneration)
-    candidate = evaluate(without_stages(doc, reads="generation"), {CELL: 6}, own)
-    assert "generation" not in own.seen[0].inputs
-    gun = stage(candidate, "generation").provenance["particle_gun"]
-    assert gun["particle"] == "gamma"  # type: ignore[index]
+    assert record.result.status is Status.VALID
+    assert (record.request.events, record.request.inputs) == (None, {})
 
 
 def test_the_home_and_the_variables_of_a_stage_s_paths_are_those_of_the_session_s_opening(
@@ -1351,27 +867,23 @@ def test_a_file_that_is_not_there_where_a_task_runs_is_no_verdict(
     # filesystem lags, or lacks it): that says nothing about the file, and nothing about the
     # candidate. It used to fail the evaluation ("changed after it was made"), a verdict
     simulation.install(monkeypatch)
+    spec = measuring(parse_problem(doc))
+    doc = spec.to_dict()
     doc["evaluators"]["later"] = doc["evaluators"][SHOWER]
     calls: list[str] = []
+    measure = _work.measure
 
-    class Removing(Reader):
-        """The file it reads is gone once it was called the first time."""
+    def removing(cls: Any, request: Any, *args: Any) -> Any:
+        """The file it reads is gone once it was measured the first time."""
+        result = measure(cls, request, *args)
+        calls.append("called")
+        if len(calls) == 1:
+            request.roles["events"][0].artifacts["simulation"].path.unlink()
+        return result
 
-        def evaluate(self) -> Returned:
-            result = super().evaluate()
-            calls.append("called")
-            if len(calls) == 1:
-                self.events.path.unlink()
-            return result
-
+    monkeypatch.setattr(_work, "measure", removing)
     with pytest.raises(InfrastructureLossError, match="not there where the task ran"):
-        evaluate_candidate(
-            parse_problem(doc),
-            {CELL: 6},
-            {SHOWER: Removing, "later": Removing},
-            inputs={"geometry": geometry},
-            workdir=tmp_path,
-        )
+        evaluate(parse_problem(doc), {CELL: 6}, inputs={"geometry": geometry}, workdir=tmp_path)
     assert calls == ["called"]  # the one that read it was called; no later one was
 
 
@@ -1380,12 +892,11 @@ def test_what_a_task_reads_is_looked_at_once_missing_or_changed(
 ) -> None:
     # before a task runs: a file made by another task, the geometry, and a file it is given to
     # read (supplied, which no task made) that are not there are named missing, never changed
-    from k4opt.evaluation import Artifact
-    from k4opt.execution import _work
     from k4opt.execution._files import Made, Tree
     from k4opt.execution._tasks import Observations, TaskSpec
     from k4opt.problem.plan import Task as Planned
     from k4opt.problem.plan import stage_task
+    from k4opt.problem.results import Artifact
 
     run = tmp_path / "run"
     (run / "geometry").mkdir(parents=True)
@@ -1424,13 +935,12 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
     # read by the evaluator's own reader, by k4opt's look at its collections, or as the file of
     # a role of a combined evaluator: not there where it is read is the filesystem's, whether
     # a task made the file or it was supplied, and whether or not it is seen again afterwards
-    from k4opt.evaluation import Artifact, EvaluationFailed, EvaluationRequest, RoleInput
-    from k4opt.evaluation.errors import FileUnread
-    from k4opt.execution import _work
+    from k4opt.errors import FileUnread
     from k4opt.execution._files import unless_read_lost
     from k4opt.execution._tasks import Observations, TaskSpec
     from k4opt.problem.plan import Task as Planned
     from k4opt.problem.plan import evaluator_task
+    from k4opt.problem.results import Artifact, RoleInput
 
     gone = tmp_path / "events.root"
     with pytest.raises(InfrastructureLossError, match="not there where it was read"):
@@ -1441,31 +951,6 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
         )  # supplied
     # a file of the evaluator's own choosing, which it was never given: its verdict is its own
     unless_read_lost(FileUnread("cannot open", path=tmp_path / "mine.root"), "gamma/eval", {})
-
-    # k4opt's own look: the file is there when it begins, and goes as its collections are read
-    supplied = tmp_path / "supplied.root"
-    supplied.write_bytes(b"events")
-
-    class Reading(Evaluator):
-        events = Events("simulation", hits="SimCalorimeterHit")
-
-    def vanishing(path: Path, read: Any, sha256: str | None = None, given: bool = False) -> Any:
-        supplied.unlink()
-        raise EvaluationFailed("cannot open the file")
-
-    request = EvaluationRequest.__new__(EvaluationRequest)
-    object.__setattr__(request, "inputs", {"simulation": supplied})
-    object.__setattr__(request, "collections", {"hits": "ECalBarrelCollection"})
-    object.__setattr__(request, "roles", {})
-    patched = pytest.MonkeyPatch()
-    patched.setattr(_work, "inspected", vanishing)
-    try:
-        listed: dict[Any, Any] = {}
-        with pytest.raises(InfrastructureLossError, match="not there where it is read"):
-            _work.collection_error(Reading, request, listed, {})
-        assert listed == {}  # nothing kept of a look that says nothing
-    finally:
-        patched.undo()
 
     # the files of the roles of a combined evaluator are what it is given to read
     role_file = tmp_path / "run" / "sim.root"
@@ -1483,9 +968,8 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
         attempt="0" * 16,
         roles={"signal": (item,)},
     )
-    # several samples fill one role, each with a file of the same name; and the data the
-    # problem gives the evaluator: every one of them is what it was given. All but the last
-    # item of a role used to be forgotten, and the data never counted
+    # several samples fill one role, each with a file of the same name: every one of them is
+    # what it was given
     other = tmp_path / "run" / "other.root"
     other.write_bytes(b"events")
     second = RoleInput.__new__(RoleInput)
@@ -1494,37 +978,21 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
     for each, sample in ((item, "gamma"), (second, "zz")):
         object.__setattr__(each, "sample", sample)
         object.__setattr__(each, "binding", None)
-    data = tmp_path / "calibration.root"
-    data.write_bytes(b"constants")
-    folder = tmp_path / "tables"
-    folder.mkdir()
-    asked = EvaluationRequest.__new__(EvaluationRequest)
-    object.__setattr__(asked, "data", {"calibration": data, "tables": folder})
     spec = TaskSpec(
         "w",
         Planned(evaluator_task("combined"), (), "evaluators/combined"),
         attempt="0" * 16,
         roles={"signal": (item, second)},
-        request=asked,
     )
     assert _work.reads(spec, tmp_path / "run", Observations()) == ([], [])
-    assert {path for _, path in _work._given(spec, tmp_path / "run")} == {
-        role_file,
-        other,
-        data,
-        folder,
-    }
+    assert {path for _, path in _work._given(spec, tmp_path / "run")} == {role_file, other}
     role_file.unlink()
-    data.unlink()
     missing, changed = _work.reads(spec, tmp_path / "run", Observations())
-    assert missing == [
-        f"its input signal/gamma/events ({role_file})",
-        f"its setting calibration ({data})",
-    ]
+    assert missing == [f"its input signal/gamma/events ({role_file})"]
     assert changed == []
-    # read by the evaluator's reader: the first item's file, the data file, and a file below
-    # a directory it was given are the filesystem's when they are not there
+    # read by the measurement's reader: the first item's file is the filesystem's when it is not
+    # there
     made_as = {path: None for _, path in _work._given(spec, tmp_path / "run")}
-    for lost in (role_file, data, folder / "table.root"):
+    for lost in (role_file,):
         with pytest.raises(InfrastructureLossError, match="not there where it was read"):
             unless_read_lost(FileUnread("cannot open", path=lost), "combined", made_as)

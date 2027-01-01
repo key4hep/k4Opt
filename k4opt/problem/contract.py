@@ -2,12 +2,12 @@
 record.
 
 A session checks each binding of the problem against the
-:class:`~k4opt.evaluation.Declaration` of the implementation it is given, once
+:class:`~k4opt.problem.results.Declaration` of the implementation it is given, once
 (:func:`check_entries`, :func:`check_bindings`), and each result of an evaluation as it comes
 (:func:`check_result`: its measurements, :func:`check_measurements`, and its artifacts,
 :func:`check_artifacts`). Reading a record back checks the declarations and results the record
 holds with the same functions, without the implementation. Each caller passes its own error
-(:class:`~k4opt.evaluation.EvaluationContractError` live, a record error when read back), so a
+(:class:`~k4opt.errors.EvaluationContractError` live, a record error when read back), so a
 record holds up only where a live evaluation would have accepted what it says. What only an
 instance has (the kinds of its settings, its collections, that each instance declares what the
 first did) is checked live alone, and what only a record has (where its files are, how its tasks
@@ -19,9 +19,9 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 
 from k4opt.errors import K4OptError
-from k4opt.evaluation import Declaration, Measurement, Status
 from k4opt.problem.models import ProblemSpec
 from k4opt.problem.plan import TaskId
+from k4opt.problem.results import Declaration, Measurement, Status
 
 
 def check_entries(

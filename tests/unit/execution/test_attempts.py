@@ -18,13 +18,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.evaluation import (
-    Artifact,
-    EvaluationContractError,
-    EvaluationResult,
-    Measurement,
-    Status,
-)
+from k4opt.errors import EvaluationContractError
 from k4opt.execution import ProvenanceError, RunError
 from k4opt.execution._attempts import (
     ClaimedError,
@@ -56,12 +50,13 @@ from k4opt.problem.plan import (
     TaskId,
     attempt_directory,
 )
+from k4opt.problem.results import Artifact, EvaluationResult, Measurement, Status
 from k4opt.record.results import PeakMemory
 
 STAGE = TaskId(Kind.STAGE, "simulation", "gamma")
 EVALUATION = TaskId(Kind.EVALUATOR, "test.cell_count", "gamma")
 DIRECTORY = "samples/gamma/simulation"
-EVALUATED = "samples/gamma/evaluators/test.cell_count"
+EVALUATED = "evaluators/test.cell_count"
 SHA = "0" * 64
 WORKSPACE = "c0ffee"
 STAGE_SPEC = TaskSpec(WORKSPACE, Task(STAGE, (GEOMETRY,), DIRECTORY), attempt="a" * 16)
@@ -90,7 +85,7 @@ def stage_outcome() -> TaskOutcome:
 
 
 def evaluation_outcome() -> TaskOutcome:
-    workdir = Path(f"samples/gamma/evaluators/test.cell_count/attempts/{'b' * 16}")
+    workdir = Path(f"evaluators/test.cell_count/attempts/{'b' * 16}")
     result = EvaluationResult.invalid(
         "too few cells",
         [Measurement("cells", 3, "1"), Measurement("r", 0.1, "mm", 0.01)],

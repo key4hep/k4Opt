@@ -41,12 +41,11 @@ from k4opt.ddsim import (
     DdsimError,
     check_arguments,
     check_particle_gun,
-    output_collections,
     simulate,
     threads,
 )
-from k4opt.errors import XmlError, is_file, is_io_failure
-from k4opt.evaluation import EvaluationContractError, EvaluationFailed, count_events, ends_empty
+from k4opt.edm4hep import count_events, ends_empty
+from k4opt.errors import EvaluationContractError, EvaluationFailed, XmlError, is_file, is_io_failure
 from k4opt.execution._conditions import StageContext, StageOutcome, _program
 from k4opt.execution._files import inspected
 from k4opt.execution._reconstruction import (
@@ -58,11 +57,9 @@ from k4opt.execution._reconstruction import (
     _run_reconstruction,
 )
 from k4opt.frozen import Json
-from k4opt.geometry import Catalog
 from k4opt.hashing import file_identity, readable_identity
 from k4opt.problem.models import FileDestination, Parameter, Stage
 from k4opt.problem.stages import (
-    executors,
     graph,
     plan_stages,
     stage_output,
@@ -235,18 +232,13 @@ def _simulation_cpus(stage: Stage) -> int:
     return threads(stage.options) if stage.executor == "ddsim" else 1
 
 
-def _simulated_collections(stage: Stage, catalog: Catalog) -> list[str] | None:
-    return sorted(output_collections(catalog.readouts)) if stage.executor == "ddsim" else None
-
-
 @dataclass(frozen=True, slots=True)
 class _Runner:
     """How a stage type runs: what checks that it can run in a context (``check``, given the
     stages the caller supplies), what runs it (``run``, given the files it reads and its
     directory), what checks its main output, whether it ran or was given (``inspect``, given the
     files the stage read, none if it was given), how many processors running a stage keeps busy
-    (``cpus``), which collections it is expected to write for a geometry, if anything predicts
-    them (``collections``), which files the problem names in a stage that runs, by where
+    (``cpus``), which files the problem names in a stage that runs, by where
     (``files``: ``physics.pdgfile``, ``directory/...``), and the directory it runs a private copy
     of, whose files a parameter may set values in (``root``: a reconstruction's ``directory``),
     ``None`` if it runs none; the labels of ``files`` name those as ``directory/<file>``."""
@@ -258,7 +250,6 @@ class _Runner:
         | None
     ) = None
     cpus: Callable[[Stage], int] = lambda stage: 1
-    collections: Callable[[Stage, Catalog], list[str] | None] = lambda stage, catalog: None
     files: Callable[[StageContext, Stage], Mapping[str, Place]] = lambda context, stage: {}
     root: Callable[[StageContext, Stage], Path | None] = lambda context, stage: None
 
@@ -333,7 +324,6 @@ _RUNNERS: Mapping[str, _Runner] = {
         _run_simulation,
         _inspect_simulation,
         cpus=_simulation_cpus,
-        collections=_simulated_collections,
         files=lambda context, stage: _option_files(context, stage.options),
     ),
     "reconstruction": _Runner(
@@ -440,49 +430,11 @@ def stage_cpus(name: str, stage: Stage) -> int:
     return _runner(name, stage).cpus(stage)
 
 
-def expected_collections(name: str, stage: Stage, catalog: Catalog) -> list[str] | None:
-    """The collections ``stage``, of the type ``name``, is expected to write for the geometry
-    ``catalog``, sorted: for ddsim those of its readouts; ``None`` if nothing predicts them."""
-    return _runner(name, stage).collections(stage, catalog)
-
-
 def stage_logs(stage: str, directory: Path) -> dict[str, Path]:
     """The files besides its outputs (logs, the command) that ``stage`` left in its
     ``directory``, by role, as far as they exist: what a stage whose process died left."""
     files = {role: directory / name for role, name in stage_type(stage).logs.items()}
     return {role: path for role, path in files.items() if path.is_file()}
-
-
-# podio reads EDM4hep written with ROOT (TTree or RNTuple) or SIO; other event files (HepMC, ...)
-# are inputs of ddsim, not files an evaluator can read collections from
-_PODIO_SUFFIXES = (".root", ".sio")
-
-
-def no_edm4hep_file(context: StageContext, stage: str) -> str | None:
-    """Why ``stage`` makes no EDM4hep file that an evaluator could read collections from,
-    ``None`` if it does. A file the problem gives must be one podio reads
-    (``.root``, ``.sio``), not an event file such as HepMC; an executor that runs inside another
-    stage (the gun, fired by ddsim) writes no file of its own."""
-    path = context.files().get(stage)
-    if path is not None:
-        if path.suffix in _PODIO_SUFFIXES:
-            return None
-        readable = " or ".join(_PODIO_SUFFIXES)
-        return (
-            f"its file {path.name} is no EDM4hep file that podio reads ({readable}); read the "
-            f"collections from a stage that writes one, such as {context.where('simulation')}"
-        )
-    spec = context.stages.get(stage)
-    if spec is None or spec.executor is None:
-        return None  # not defined: reported elsewhere
-    inside = executors(stage)[spec.executor].inside
-    if inside is None:
-        return None
-    return (
-        f"executor {spec.executor!r} runs inside {context.where(inside)} and writes no file of "
-        f"its own; read the collections from {context.where(inside)}, or give "
-        f"{context.where(stage)} as a file"
-    )
 
 
 def check_stages(context: StageContext, *targets: str) -> list[str]:

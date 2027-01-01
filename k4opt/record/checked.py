@@ -10,9 +10,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from k4opt.evaluation import Measurement, Status
 from k4opt.frozen import FrozenMap
 from k4opt.problem.models import MetricRef, ProblemSpec
+from k4opt.problem.results import Measurement, Status
 from k4opt.record.read import check_summary
 from k4opt.record.results import RecordedTask, recorded_diagnostics, valid_measurements
 

@@ -76,7 +76,6 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from k4opt.errors import K4OptError, exists, make_dirs, realpath
-from k4opt.evaluation import Artifact, EvaluationResult, Measurement, Status
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RefusedError, RemoteTraceback, TaskError
 from k4opt.execution.errors import (
@@ -93,6 +92,7 @@ from k4opt.execution.errors import (
 from k4opt.frozen import FrozenMap, Json, same_json, thaw
 from k4opt.jsonio import publish, replace
 from k4opt.problem.plan import ATTEMPT_ID, ATTEMPTS, Kind, Plan, TaskId, attempt_directory
+from k4opt.problem.results import Artifact, EvaluationResult, Measurement, Status
 from k4opt.record.results import DONE, PeakMemory
 
 ACCEPTED = "accepted.json"
