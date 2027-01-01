@@ -5,12 +5,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from k4opt.evaluation import check_bound
 from k4opt.problem import (
     CandidateError,
     GeometryDestination,
@@ -18,7 +16,6 @@ from k4opt.problem import (
     SettingDestination,
     StageDestination,
     parse_problem,
-    read_problem,
 )
 from k4opt.problem.candidate import configure, validate_candidate
 from k4opt.problem.domains import check_domains, domain_of
@@ -30,11 +27,9 @@ from k4opt.problem.plan import (
     stage_task,
     varied,
 )
-from tests.support.evaluators import calo_photon
 from tests.support.problems import statistics, two_samples
 
 EVALUATOR = "calo.single_particle_shower"
-EXAMPLES = Path(__file__).parents[3] / "examples" / "workspace" / "problems"
 
 
 def reject(data: object, message: str) -> None:
@@ -567,35 +562,3 @@ def test_a_supplied_stage_represents_the_candidate_unless_a_parameter_reaches_it
         doc["parameters"] = {}
         problem = parse_problem(add(doc, "x", targets))
         assert represents_candidate(judged_plan(problem, supplied=supplied)) is represents
-
-
-# --- the examples ----------------------------------------------------------------------------
-
-
-def test_the_example_of_every_kind_of_target_parses_and_fits_its_evaluator() -> None:
-    path = EXAMPLES / "cld-ecal-bindings.yaml"
-    problem = read_problem(path)
-    assert [(p.name, d.label) for p, d in problem.destinations] == [
-        ("ecal_cell_size", "geometry constants.ECal_cell_size"),
-        ("range_cut", "simulation physics.rangecut of gamma_10gev, gamma_50gev"),
-        ("cell_threshold", "evaluator calo.photon: threshold"),
-    ]
-    threshold = problem.parameters[2]
-    check_bound(calo_photon(), "threshold", float, threshold.unit)  # keV into its GeV
-    candidate = {"ecal_cell_size": 8.0, "range_cut": 0.5, "cell_threshold": 70.0}
-    values, _ = validate_candidate(problem, candidate)
-    configuration = configure(problem, values, statistics(problem))
-    for sample in ("gamma_10gev", "gamma_50gev"):
-        options = configuration.samples[sample].stages["simulation"].options
-        assert options["physics.rangecut"] == "0.5*mm"
-    assert configuration.evaluators[0].settings["threshold"] == {"value": 70.0, "unit": "keV"}
-
-
-def test_the_cell_size_of_the_pi0_example_reaches_the_geometry_and_the_readout() -> None:
-    path = EXAMPLES / "cld-ecal-pi0-rejection.yaml"
-    problem = read_problem(path)
-    (cell,) = problem.parameters
-    assert cell.targets == (
-        GeometryDestination("ECal_cell_size"),
-        SettingDestination("readout", "cell_size"),
-    )

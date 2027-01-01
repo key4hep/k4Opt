@@ -1,0 +1,23 @@
+k4opt: 1
+title: How often does Pandora find both photons of a neutral pion in CLD?
+include: configurations/cld.yaml
+
+samples:
+  pions:
+    particle: pi0
+    momentum: 40 GeV
+    theta: {min: 80 deg, max: 100 deg}
+    distribution: uniform
+
+measurements:
+  separation:
+    use: measurements/pions.py:PhotonPairs
+    with: {pions: pions, pfos: PandoraPFOs, min_energy: 1 GeV}
+
+events_per_point: 200
+seed: 7
+
+# the threshold is one of the reconstruction: each cell size is simulated once
+scan:
+  cell_size: [5.1 mm, 10 mm]
+  mip_threshold: [0.5, 1, 2]

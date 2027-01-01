@@ -121,8 +121,9 @@ class TaskResult:
 
 
 def blocked(task: Task, results: Mapping[TaskId, TaskResult]) -> TaskResult | None:
-    """The ``blocked`` result of ``task`` if a task it reads did not succeed, ``None`` if it can
-    run. ``results`` holds the result of every task it reads, and of the tasks these read.
+    """The ``blocked`` result of ``task`` if a task it reads did not succeed, or one it waits for
+    is invalid; ``None`` if it can run. ``results`` holds the result of every task it reads or
+    waits for, and of the tasks these read.
 
     It is blocked by the tasks that did not succeed themselves, not by the blocked ones in
     between, so its message names where the candidate went wrong.
@@ -134,6 +135,7 @@ def blocked(task: Task, results: Mapping[TaskId, TaskResult]) -> TaskResult | No
             roots |= dict.fromkeys(result.blocked_by)
         elif not result.succeeded:
             roots[need] = None
+    roots |= {each: None for each in task.after if results[each].status == Status.INVALID}
     if not roots:
         return None
     causes = ", ".join(f"{root.label} {results[root].status}" for root in roots)
@@ -190,7 +192,7 @@ class CandidateRecord:
     evaluation: the tasks and k4opt's checks. Its mappings are read-only copies.
 
     ``represents_candidate`` is ``False`` when the caller supplied a required stage that the
-    parameters change (``k4opt evaluate --input gamma/simulation=FILE``): that file was not made
+    parameters change: that file was not made
     from the candidate, so the record must never count as an evaluation of it, whatever its
     status.
     ``warnings`` are the preflight's: collections the simulation was not expected to write, and
@@ -397,12 +399,6 @@ def valid_measurements(tasks: Mapping[str, RecordedTask]) -> FrozenMap[MetricRef
             for m in task.measurements
         }
     )
-
-
-def recorded_message(tasks: Iterable[RecordedTask]) -> str | None:
-    """The message of a candidate from its ``tasks`` as read back, in plan order: what
-    :func:`candidate_message` gives from its required tasks, each of which says it is required."""
-    return _message([TaskResult(t.id, t.status, t.message) for t in tasks if t.required])
 
 
 def recorded_diagnostics(tasks: Mapping[str, RecordedTask]) -> tuple[RecordedTask, ...]:

@@ -1,0 +1,15 @@
+k4opt: 1
+title: CLD o2 v09
+
+geometry: FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml
+simulation:
+  with: {physics.list: FTFP_BERT}
+reconstruction:
+  use: CLDReconstruction.py
+  directory: $CLDCONFIG/share/CLDConfig
+  geometry_option: compactFile
+  input_option: inputFiles
+
+parameters:
+  cell_size: {sets: geometry.ECal_cell_size, title: ECAL cell size, min: 0.5 mm}
+  mip_threshold: {sets: "reconstruction.MyDDMarlinPandora_10ns.Parameters[ECalMipThreshold]", title: Pandora ECAL hit threshold, min: 0}

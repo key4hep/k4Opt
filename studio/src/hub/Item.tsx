@@ -873,7 +873,7 @@ function StudyPage(props: {
         about={
           <>
             <a
-              href="https://key4hep.github.io/k4Opt/hub/run-a-study/"
+              href="https://github.com/key4hep/k4OptHub#readme"
               target="_blank"
               rel="noreferrer"
             >

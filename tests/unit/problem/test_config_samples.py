@@ -11,20 +11,14 @@ from typing import Any
 
 import pytest
 
-from k4opt.problem import ProblemConfigError, parse_problem, read_problem
+from k4opt.problem import ProblemConfigError, parse_problem
 from k4opt.problem.config import objectives_of
 from tests.support.problems import two_samples
 
 SHOWER = "calo.single_particle_shower"
 
 Write = Callable[..., Path]
-EXAMPLE = (
-    Path(__file__).resolve().parents[3]
-    / "examples"
-    / "workspace"
-    / "problems"
-    / "cld-ecal-granularity.yaml"
-)
+EXAMPLE = Path(__file__).parents[2] / "fixtures" / "problem" / "cld.yaml"
 
 
 @pytest.fixture
@@ -261,7 +255,7 @@ def test_stage_errors(
         ),
         (
             lambda d: d["samples"].update(gamma={"simulation": {"files": "events.edm4hep.root"}}),
-            "use k4opt evaluate --input gamma/simulation=FILE",
+            "every candidate would measure the same events; let an executor run the stage",
         ),
         (
             lambda d: d["samples"]["gamma"].update(simulation={"files": "events.edm4hep.root"}),
@@ -613,30 +607,6 @@ def takes_shared_simulation_file(doc: dict[str, Any]) -> None:
     del doc["stages"]["generation"]
     doc["samples"] = {name: {"title": name} for name in doc["samples"]}
     doc["stages"]["simulation"] = {"files": "events.edm4hep.root"}
-
-
-@pytest.mark.parametrize(
-    ("file", "key", "particles", "energies"),
-    [
-        ("cld-ecal-photon-energies.yaml", "values", ["gamma", "gamma"], [10, 50]),
-        ("cld-ecal-pi0-rejection.yaml", "stages:", ["gamma", "pi0"], [50, 50]),
-    ],
-)
-def test_the_checked_in_examples_write_what_their_samples_share_once(
-    file: str, key: str, particles: list[str], energies: list[int]
-) -> None:
-    example = EXAMPLE.with_name(file)
-    assert key in example.read_text()
-    problem = read_problem(example)
-    generation = [s.stages["generation"] for s in problem.samples.values()]
-    simulation = [s.stages["simulation"] for s in problem.samples.values()]
-    assert [g.options["particle"] for g in generation] == particles
-    fired = [g.options.get("energy", g.options.get("momentum")) for g in generation]
-    assert fired == [{"value": energy, "unit": "GeV"} for energy in energies]
-    # how many events, from which seed, is a study's
-    assert {(s.events, s.seed, s.options["physics.list"]) for s in simulation} == {
-        (None, None, "FTFP_BERT")
-    }
 
 
 @pytest.mark.parametrize(

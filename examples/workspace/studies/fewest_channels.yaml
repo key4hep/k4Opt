@@ -1,0 +1,32 @@
+k4opt: 1
+title: How few readout channels does the barrel of the CLD ECAL need to see where a photon went?
+include: configurations/cld.yaml
+
+samples:
+  photons:
+    particle: gamma
+    energy: 10 GeV
+    theta: {min: 80 deg, max: 100 deg}
+    distribution: uniform
+
+measurements:
+  shower:
+    use: measurements/photons.py:PhotonShower
+    with: {photons: photons, hits: ECalBarrelCollection}
+  readout:
+    use: measurements/readout.py:BarrelChannels
+    with: {radius: 2150 mm, length: 4420 mm, layers: 40, cell: {geometry: ECal_cell_size}}
+
+events_per_point: 500
+seed: 42
+
+optimize:
+  parameters:
+    cell_size: {min: 2.5 mm, max: 20 mm}
+  objectives:
+    - {minimize: readout.channels}
+  constraints:
+    - {metric: shower.direction_error, max: 0.5 mrad}
+  strategy: optuna
+  trials: 20
+  confirm: {candidates: 0}
