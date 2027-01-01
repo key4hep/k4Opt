@@ -11,7 +11,7 @@ from k4opt.record import observed_stages, unused_local
 
 
 def record(stages: dict[str, Any], *local: str) -> dict[str, Any]:
-    software = {"local": [{"variable": "PYTHONPATH", "path": path} for path in local]}
+    software = {"local": [{"variable": "LD_LIBRARY_PATH", "path": path} for path in local]}
     return {
         "samples": {"gamma": {"stages": stages}},
         "environment": {"observed": {"software": software}},

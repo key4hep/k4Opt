@@ -1,50 +1,26 @@
 # Roadmap
 
-k4Opt aims to make detector optimization accessible, reproducible and collaborative: from single
-studies by one physicist towards shared infrastructure for data-driven detector design across
-detector concepts and groups. This page separates what exists from what is being built and from
-longer-term directions. Directions are not commitments; their shape depends on what the studies
-done with k4Opt teach.
-
 ## Available today
 
-- Problems and studies in YAML, with parameters bound to geometry values, simulation and
-  reconstruction options, reconstruction XML files and evaluator settings.
-- Simulation with ddsim and Gaudi reconstruction with k4run, run once per candidate and reused
-  across candidates and studies.
-- Evaluators in Python, including combined evaluators over several samples.
-- Grid scans, Optuna, custom strategies; several objectives, constraints, nested optimization of
-  geometry and reconstruction.
-- Parallel execution on one machine; strict resume.
-- Complete records of every result, publication, and [k4Opt Studio](https://k4opt-dashboard.app.cern.ch/)
-  to look at them in the browser.
-- Shared studies and components in [k4OptHub](hub/index.md).
+- Studies in one YAML file: one detector, or a scan of its geometry, its simulation, its reconstruction and its
+  measurements.
+- Searches for the best detector, with several objectives and constraints, also with a strategy of your own, and with a
+  reconstruction tuned for each geometry. The best candidates are measured again on new events.
+- Particle guns at several energies and angles, and files of generated, simulated or reconstructed events.
+- Measurements in Python, also over several samples and with calibrations of their own.
+- Runs on one machine, on HTCondor and on Slurm, also in a container. A stopped study goes on.
+- A complete record of every result, and `k4opt compare`, which says why two results differ.
 
-## In progress
+## Next
 
-**Distributed execution.** A study can run its simulations, reconstructions and evaluations as
-[HTCondor](guides/run-on-htcondor.md) or [Slurm](guides/run-on-slurm.md) jobs, steered from one
-place and recorded as on one machine. Next: studies that keep running after you log out, other
-batch systems, and splitting a large simulation into parallel parts.
+- **Results of one study used in another**, where everything they depend on is the same.
+- **Studies in the browser** with [k4Opt Studio](https://k4opt-dashboard.app.cern.ch/), and a shared library of studies
+  and measurements in [k4OptHub](https://github.com/key4hep/k4OptHub).
 
 ## Directions
 
-**Spending simulation where it matters.** Multi-fidelity studies that screen candidates on few
-events and refine the promising ones; adaptive event counts per candidate; systematic variations
-as part of the evaluation.
+- Few events for all candidates, and more for the promising ones.
+- Surrogate models trained on earlier studies.
+- Optimization of several subsystems at the level of physics performance.
 
-**Learning across studies.** Reusing evaluations between studies and groups through a shared,
-searchable archive of results; comparing studies; surrogate models and active learning trained on
-earlier evaluations.
-
-**Larger design questions.** Joint optimization of several subsystems, and of geometry together
-with reconstruction, at the level of physics performance (efficiencies, resolutions, sensitivities)
-rather than single-detector quantities.
-
-**Easier study construction.** Assistance in turning a design question into a problem and study,
-and a visual editor for studies (k4Opt Studio).
-
-**Coordinated campaigns.** Optimization campaigns shared across detector concepts and groups, built
-from reviewed, reusable components.
-
-Progress and discussion: [GitHub issues](https://github.com/key4hep/k4Opt/issues).
+Ideas and discussion: [GitHub issues](https://github.com/key4hep/k4Opt/issues).

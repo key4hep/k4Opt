@@ -402,29 +402,11 @@ def recorded_footprints(summary: Mapping[str, object]) -> dict[str, tuple[str, o
     return found
 
 
-def unverified_edits(summary: Mapping[str, object]) -> list[tuple[str, str]]:
-    """The files in which a ``summary.json``'s parameters set values that the program of a stage
-    may not have read (``edited.<file>.opened`` ``None``: it was not observed at the ``files``
-    level), each with the stage's label: their values may have had no effect. A stage that
-    reused another's output names those of the stage that made it (``reused.unverified``)."""
-    found = []
-    for sample in _within(summary, "samples"):
-        for name in _within(summary, "samples", sample, "stages"):
-            stage = _within(summary, "samples", sample, "stages", name)
-            edited = _within(stage, "edited")
-            files = [
-                f for f, e in edited.items() if isinstance(e, Mapping) and e.get("opened") is None
-            ]
-            held = _within(stage, "reused").get("unverified")
-            files += [str(f) for f in held] if isinstance(held, (list, tuple)) else []
-            found += [(f"{sample}/{name}", str(file)) for file in files]
-    return found
-
-
 def unused_local(summary: Mapping[str, object]) -> list[str]:
-    """The local entries of the software that no stage of a ``summary.json`` read from: a local
-    build put in front of the stack that did not run. Empty where that is not known: unless every
-    stage ended ``done``, by running its program itself, observed completely, or without one."""
+    """The local directories of libraries (``LD_LIBRARY_PATH``) that no stage of a ``summary.json``
+    read from: a local build put in front of the stack that did not run. Empty where that is not
+    known: unless every stage ended ``done``, by running its program itself, observed completely,
+    or without one."""
     observed = observed_stages(summary)
     for sample in _within(summary, "samples"):
         for name in _within(summary, "samples", sample, "stages"):
@@ -438,7 +420,8 @@ def unused_local(summary: Mapping[str, object]) -> list[str]:
                 return []
     used = {path for entry in observed.values() for path in cast(Any, entry.get("local") or ())}
     software = _within(summary, "environment", "observed", "software")
-    return sorted({entry["path"] for entry in cast(Any, software.get("local") or ())} - used)
+    entries = cast(Any, software.get("local") or ())
+    return sorted({e["path"] for e in entries if e["variable"] == "LD_LIBRARY_PATH"} - used)
 
 
 SUMMARY_NAME = "summary.json"

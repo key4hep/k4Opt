@@ -20,8 +20,8 @@ container="${1:-}"
 venv="${repo}/py-venv-host"
 kept="${repo}/.k4opt"
 
-# What a build of Key4hep may lack, pinned, each pure Python: Optuna (the default strategy of
-# k4opt optimize; the pin of requirements.txt), and Rich with what it imports (how k4opt draws in
+# What a build of Key4hep may lack, pinned, each pure Python: Optuna (for searches;
+# the pin of requirements.txt), and Rich with what it imports (how k4opt draws in
 # the terminal; stable releases have none). Their other dependencies come from Key4hep.
 packages=(
     "$(grep -E '^optuna==' "${repo}/requirements.txt")"
@@ -124,6 +124,6 @@ Name the container in a profile, in ~/.config/k4opt/profiles.yaml:
 
 and run studies on it:
 
-  k4opt evaluate STUDY --on el9 --output DIR
+  k4opt run STUDY --on el9
 
 EOF

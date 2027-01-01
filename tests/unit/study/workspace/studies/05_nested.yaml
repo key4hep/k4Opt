@@ -1,0 +1,32 @@
+k4opt: 1
+title: ECAL cell size, each at its best Pandora threshold
+include: configurations/cld.yaml
+
+samples:
+  pions:
+    particle: pi0
+    momentum: 50 GeV
+    theta: {min: 80 deg, max: 100 deg}
+    distribution: uniform
+
+measurements:
+  separation:
+    use: measurements/particleflow.py:PhotonPairs
+    with: {pions: pions, pfos: PandoraPFOs, min_energy: 1 GeV}
+
+seed: 42
+events_per_point: 200
+
+optimize:
+  parameters:
+    cell_size: {min: 2.5 mm, max: 10 mm}
+  objectives:
+    - {maximize: separation.resolved}
+  strategy: optuna
+  trials: 8
+  inner:
+    parameters:
+      mip_threshold: [0.1, 0.5, 1, 2, 4]
+    objectives:
+      - {maximize: separation.resolved}
+    strategy: grid

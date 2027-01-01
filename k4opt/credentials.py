@@ -1,14 +1,11 @@
 """What looks like a credential: in bytes, in JSON-like data, by a file's or a variable's name.
 
 Best effort: enough to stop an accident, no substitute for looking. :func:`secrets_in` finds what
-looks like a secret in some bytes; :func:`suspected` in any JSON-like value, where a value under a
-key that names a credential is one as well (``db_password: <the password>``, written in YAML),
-which neither text says alone; :func:`credentials_named` says whether a file's name says it holds
-credentials, :func:`names_credential` whether a key or an environment variable names one
+looks like a secret in some bytes; :func:`credentials_named` says whether a file's name says it
+holds credentials, :func:`names_credential` whether a key or an environment variable names one
 (``DB_PASSWORD``, ``githubToken``, ``ANTHROPIC_API_KEY``). Shared by every component that must
-not record, publish or compare a credential: what a publication would expose
-(:mod:`k4opt.publication`), the variables of a study's software identity (:mod:`k4opt.software`)
-and what a strategy of one's own gives a study to record (:mod:`k4opt.optimization`).
+not record or copy a credential, such as the variables of a study's software identity
+(:mod:`k4opt.software`).
 """
 
 from __future__ import annotations
@@ -82,9 +79,6 @@ _CREDENTIAL_KEY = re.compile(_CREDENTIAL + "$", re.IGNORECASE)
 CREDENTIAL_NAME = _CREDENTIAL_KEY.pattern
 """The regular expression, matched case-insensitively at the end of a name, of the names that name
 a credential (:func:`names_credential`), for a program that cannot import this module."""
-_CREDENTIAL_VALUE = re.compile(r"(?![/$~])\S{8,256}")
-KEYED = "a secret, by the key it is under"
-"""What a value under a key that names a credential is found as (:func:`suspected`)."""
 
 
 def secrets_in(data: bytes) -> list[tuple[str, int, bytes]]:
@@ -138,29 +132,6 @@ def _entries(value: object, path: str = "") -> Iterator[tuple[str, str, object]]
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
             yield from _entries(item, f"{path}[{index}]")
-
-
-def _keyed(key: str, item: object) -> bool:
-    """Whether ``item`` is a credential by the ``key`` it is under: a key that names one, as an
-    assignment in text does (:data:`_CREDENTIAL`), and a value that is one
-    (:data:`_CREDENTIAL_VALUE`)."""
-    if isinstance(item, bool) or not isinstance(item, (str, int)):
-        return False
-    return names_credential(key) and bool(_CREDENTIAL_VALUE.fullmatch(str(item)))
-
-
-def suspected(value: object) -> Iterator[tuple[str, int, str, bytes]]:
-    """What of the JSON-like ``value`` looks like a secret: where it is (``a.b[0]``, empty for
-    ``value`` itself), the line of that text, what it looks like and what matched. In each text,
-    read as text, not as JSON escapes it; then each value whose key names a credential
-    (:data:`KEYED`), which no text of it says alone."""
-    for path, text in texts(value):
-        data = text.encode()
-        for what, offset, matched in secrets_in(data):
-            yield path, line_of(data, offset), what, matched
-    for path, key, item in _entries(value):
-        if _keyed(key, item):
-            yield path, 1, KEYED, str(item).encode()
 
 
 # what of a home directory holds the account's own credentials, whatever is in it

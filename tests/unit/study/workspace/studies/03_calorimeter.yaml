@@ -1,0 +1,17 @@
+k4opt: 1
+title: ALLEGRO ECAL resolution against absorber inclination, barrel and forward
+include: [configurations/allegro.yaml, samples/photons.yaml]
+
+measurements:
+  overlaps:
+    use: measurements/geometry.py:NoOverlaps
+    with: {volume: ECalBarrel}
+  resolution:
+    use: measurements/calorimeter.py:EnergyResolution
+    with: {showers: photons, hits: ECalBarrelModuleThetaMerged}
+
+seed: 2026
+events_per_point: 2000
+
+scan:
+  inclination: {min: 35 deg, max: 60 deg, step: 5 deg}

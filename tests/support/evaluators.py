@@ -1,6 +1,5 @@
-"""Evaluator classes loaded the way ``k4opt evaluate --evaluator`` loads them: the example and
-minimal ones for the framework's tests. Each helper returns the class; k4opt creates the
-instances."""
+"""Minimal evaluator classes for the framework's tests, loaded from their files as k4opt loads
+one. Each helper returns the class; k4opt creates the instances."""
 
 from __future__ import annotations
 
@@ -10,8 +9,6 @@ from typing import Any
 
 from k4opt.evaluation import Evaluator, load_evaluator
 
-EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
-CALO_PHOTON = f"{EXAMPLES / 'workspace' / 'evaluators' / 'calo_photon.py'}:CaloPhoton"
 CELL_COUNT = f"{Path(__file__).with_name('cell_count.py')}:CellCount"
 HIT_ENERGY = f"{Path(__file__).with_name('hit_energy.py')}:HitEnergy"
 RECO_CELLS = f"{Path(__file__).with_name('reco_cells.py')}:RecoCells"
@@ -25,11 +22,6 @@ WORKER_PROBE = f"{Path(__file__).with_name('worker_probe.py')}:WorkerProbe"
 LIFECYCLE = f"{Path(__file__).with_name('lifecycle.py')}:Lifecycle"
 PFO_ENERGY = f"{Path(__file__).with_name('pfo_energy.py')}:PfoEnergy"
 CALIBRATED = f"{Path(__file__).with_name('calibrated.py')}:Calibrated"
-
-
-def calo_photon() -> type[Evaluator]:
-    """The class of the example evaluator."""
-    return load_evaluator(CALO_PHOTON)
 
 
 def cell_count() -> type[Evaluator]:

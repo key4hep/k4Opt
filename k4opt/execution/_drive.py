@@ -22,7 +22,7 @@ candidate, without a record, and whoever asked for it evaluates it again or not.
 a result: the record of a task names the attempts lost before it (``lost``).
 
 Only the required tasks decide the candidate's status: the evaluations its objectives and
-constraints name, those of bindings marked ``required: true``, and what they read. Every other
+constraints name, those of the evaluators they require, and what they read. Every other
 evaluation is a diagnostic: it runs, and its record is kept, but it neither fails the candidate
 nor makes it invalid, and a supplied stage only diagnostics read does not keep the record from
 representing the candidate.
