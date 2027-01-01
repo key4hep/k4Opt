@@ -437,8 +437,7 @@ function modelOf(map: MapData, results: Recorded): Model {
   /** How often a task runs anew, in words; nothing where one design is all there is. */
   const planned = (node: MapNode): string => {
     if (isSketch) return "";
-    if (node.given === "file") return "from a file";
-    if (node.given !== null) return "supplied";
+    if (node.given !== null) return "from a file";
     const host = nodes.get(node.inside ?? "");
     if (host) return `within ${host.name ?? "its stage"}`;
     if (!isSearched) return "";
@@ -621,7 +620,7 @@ function modelOf(map: MapData, results: Recorded): Model {
         key: node.id,
         ids: of(node.name ?? ""),
         title: node.name ?? node.id,
-        by: executor ?? (node.given === "supplied" ? "supplied" : isSketch ? "yours" : "file"),
+        by: executor ?? (isSketch ? "yours" : "file"),
         planned: planned(node),
         fresh: node.given === null && node.inside === null ? node.fresh : null,
         node,

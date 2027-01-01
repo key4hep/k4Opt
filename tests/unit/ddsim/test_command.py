@@ -17,13 +17,11 @@ from k4opt.ddsim import (
     check_options,
     check_particle_gun,
     output_collections,
-    settable_gun,
     settable_option,
     threads,
 )
 from k4opt.ddsim.command import ddsim_arguments, managed_conflict, option_args, particle_gun_args
 from k4opt.frozen import freeze
-from k4opt.program import Settable
 
 GENERATOR: dict[str, Any] = {
     "particle": "gamma",
@@ -435,21 +433,12 @@ def test_the_expected_output_names_a_collection_after_each_readout() -> None:
     }
 
 
-# --- what a parameter of a problem can set -------------------------------------------------
-
-
-def test_a_parameter_can_set_the_particle_energy_and_momentum_of_the_gun() -> None:
-    assert settable_gun("particle") == Settable("text")
-    for key in ("energy", "momentum"):
-        assert settable_gun(key) == Settable("quantity", ("MeV", "GeV", "TeV"))
-    for key in ("direction", "vertex", "multiplicity"):
-        with pytest.raises(DdsimError, match="can set only the particle, energy and momentum"):
-            settable_gun(key)
+# --- what a parameter can set -------------------------------------------------
 
 
 def test_a_parameter_can_set_a_single_valued_ddsim_option() -> None:
-    assert settable_option("physics.rangecut") == Settable("expression")
-    assert settable_option("part.minimalKineticEnergy") == Settable("expression")
+    settable_option("physics.rangecut")
+    settable_option("part.minimalKineticEnergy")
 
 
 @pytest.mark.parametrize(
@@ -472,25 +461,14 @@ def test_options_a_parameter_cannot_set(key: str, reason: str) -> None:
         settable_option(key)
 
 
-def test_a_pending_key_of_the_gun_is_not_missing() -> None:
+def test_a_gun_needs_its_momentum_or_a_photon_s_energy() -> None:
     gun = {key: value for key, value in GENERATOR.items() if key != "energy"}
     with pytest.raises(DdsimError, match=r"missing required key\(s\) \['momentum \(or energy"):
         check_particle_gun(gun)
-    check_particle_gun(gun, pending={"energy"})
-    check_particle_gun(gun | {"particle": "pi0"}, pending={"momentum"})
     with pytest.raises(DdsimError, match="is only for photons"):
-        check_particle_gun(gun | {"particle": "pi0"}, pending={"energy"})
-    with pytest.raises(DdsimError, match="let the parameter set the momentum of pi0"):
-        check_particle_gun(gun | {"particle": "pi0"}, pending={"energy"})
+        check_particle_gun(GENERATOR | {"particle": "pi0"})
     with pytest.raises(DdsimError, match="either energy or momentum, not both"):
-        check_particle_gun(GENERATOR, pending={"momentum"})
-    with pytest.raises(DdsimError, match=r"generation\.energy: is given, but a parameter sets it"):
-        check_particle_gun(GENERATOR, pending={"energy"})
-    with pytest.raises(DdsimError, match="can set only the particle, energy and momentum"):
-        check_particle_gun(gun, pending={"energy", "vertex"})
-    bad = gun | {"direction": GENERATOR["direction"] | {"theta": [60, 200]}}
-    with pytest.raises(DdsimError, match=r"direction\.theta: must lie within"):
-        check_particle_gun(bad, pending={"energy"})  # what the gun gives is checked in full
+        check_particle_gun(GENERATOR | {"momentum": GENERATOR["energy"]})
 
 
 def test_a_pending_option_is_settable_and_not_given() -> None:
@@ -503,7 +481,8 @@ def test_a_pending_option_is_settable_and_not_given() -> None:
 
 def test_the_arguments_are_checked_with_what_parameters_set() -> None:
     gun = {key: value for key, value in GENERATOR.items() if key != "energy"}
-    check_arguments(events=1, seed=None, particle_gun=gun, options={}, pending_gun={"energy"})
+    cut = {"physics.rangecut"}
+    check_arguments(events=1, seed=None, particle_gun=GENERATOR, options={}, pending_options=cut)
     with pytest.raises(DdsimError, match="missing required"):
         check_arguments(events=1, seed=None, particle_gun=gun, options={})
     with pytest.raises(DdsimError, match="events must be a positive integer"):

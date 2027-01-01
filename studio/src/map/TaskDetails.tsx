@@ -229,9 +229,7 @@ export function TaskDetails(props: Props) {
       : null;
   const where: ReactNode = host
     ? `within ${host.name ?? "its stage"}, as part of each of its runs`
-    : node.given === "file"
-      ? "never: its output is a file"
-      : node.given !== null && "never: its output is supplied";
+    : node.given !== null && "never: its output is a file";
   const rows = (
     thing.kind === "evaluator" ? evaluatorRows({ ...props, node: own }) : stageRows(model, own)
   ).filter(

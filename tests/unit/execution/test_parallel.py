@@ -161,7 +161,7 @@ def implemented(problem: Path, module: Path | str, binding: str = "test.cell_cou
 
 
 def probes_of(path: Path) -> tuple[str, ...]:
-    """The probes of the problem file ``path`` (:func:`write_problem`'s)."""
+    """The probes of the problem described in ``path`` (:func:`write_problem`'s)."""
     return tuple(
         name for name in yaml.safe_load(path.read_text())["evaluators"] if name not in CELLS
     )
@@ -1468,6 +1468,23 @@ def test_a_source_that_waits_is_asked_again_only_once_a_candidate_ended(
             assert isinstance(outcome, RunOutcome), outcome
             ended.append(request.run["name"])  # type: ignore[index]
     assert asked == ["a", "wait", "b"] and ended == ["a", "b"]
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_a_source_that_waits_with_nothing_under_way_is_an_error(
+    marks: Path, session_of: Opener, monkeypatch: pytest.MonkeyPatch, workers: int
+) -> None:
+    stack.install(monkeypatch, marks)
+
+    def source() -> Iterator[RunRequest | Wait]:
+        yield WAIT
+
+    with (
+        pytest.raises(RunError, match=re.escape("waits for a candidate to end, but none")),
+        session_of(workers).evaluate_each(source()) as evaluations,
+    ):
+        list(evaluations)
+    assert list(marks.iterdir()) == []  # nothing was simulated
 
 
 def test_closing_while_the_source_waits_stops_what_runs(

@@ -68,7 +68,7 @@ def test_candidate_is_materialized_with_the_cached_catalog_and_simulated(
             file="compact/det_v1/tracker.xml",
         )
     ]
-    assert catalog is not None  # the one discovered by load_problem, not rediscovered
+    assert catalog is not None  # the one resolve discovered as the session opened, not rediscovered
     assert tree_digest(MINI_GEO) == source_before
     snapshot = accepted(output, "geometry")
     assert 'value="450.0"' in (snapshot / "compact/det_v1/tracker.xml").read_text()
@@ -554,7 +554,7 @@ def named_files(tmp_path: Path, problem_file: Path) -> tuple[Path, Path]:
     hepmc.write_bytes(b"HepMC::Version 3\n")
     table.write_bytes(b"22 gamma\n")
     doc = yaml.safe_load(problem_file.read_text())
-    doc["samples"]["gamma"]["generation"] = {"file": hepmc.name}  # next to the problem file
+    doc["samples"]["gamma"]["generation"] = {"file": hepmc.name}  # in the workspace root
     doc["samples"]["gamma"]["simulation"]["physics.pdgfile"] = table.name
     problem_file.write_text(yaml.safe_dump(doc))
     return hepmc, table

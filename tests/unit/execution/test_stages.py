@@ -383,7 +383,7 @@ def file_spec(doc: dict[str, Any], tmp_path: Path) -> ProblemSpec:
     (tmp_path / "events").mkdir()
     (tmp_path / "events" / "zh.hepmc").write_bytes(b"HepMC::Version 3\nevents\n")
     doc["samples"]["gamma"]["generation"] = {"file": "events/zh.hepmc"}
-    # relative files are read from the directory of the problem file, tmp_path in these tests
+    # relative files are read from the workspace root, tmp_path in these tests
     return spec_of(doc)
 
 

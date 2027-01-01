@@ -35,7 +35,6 @@ from k4opt.execution.spec import (
     Stage,
     StageDestination,
 )
-from k4opt.execution.stages import executors
 from k4opt.execution.statistics import (
     Statistics,
     check_statistics,
@@ -190,11 +189,7 @@ def configure(
             geometry.append(expression(value))
         elif isinstance(destination, StageDestination):
             for sample in destination.samples:
-                stage = spec.samples[sample].stages[destination.stage]
-                assert stage.executor is not None  # a parameter sets options of stages that run
-                settable = executors(destination.stage)[stage.executor].settable(destination.option)
-                if settable.form != "text":
-                    _exact(parameter, value, f"samples.{sample}.{destination.label}")
+                _exact(parameter, value, f"samples.{sample}.{destination.label}")
                 options.setdefault((sample, destination.stage), {})[destination.option] = value
         elif isinstance(destination, FileDestination):
             for sample in destination.samples:  # its text is the value exactly

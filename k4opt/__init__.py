@@ -15,6 +15,9 @@ own public API, errors and command group:
   reconstructions and measurements of candidates, here or as batch jobs.
 * :mod:`k4opt.ddsim` and :mod:`k4opt.k4run` - run Key4hep's programs on a prepared geometry.
 * :mod:`k4opt.record` and :mod:`k4opt.software` - what is kept of a candidate and of the software.
+* :mod:`k4opt.hub` - what a k4OptHub checkout holds, for k4Opt Studio (``k4opt hub export``).
+* :mod:`k4opt.init` and :mod:`k4opt.auth` - a new workspace (``k4opt init``), and a Kerberos
+  ticket kept valid while a study runs (``k4opt auth``).
 
 k4Opt Studio, which shows studies in a browser, lives outside the package, in ``studio/``.
 
@@ -84,3 +87,7 @@ def __getattr__(name: str) -> Any:
         found = k4opt.strategy if name in k4opt.strategy.__all__ else k4opt.measurement
         return getattr(found, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})

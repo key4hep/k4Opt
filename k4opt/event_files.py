@@ -21,7 +21,7 @@ import resource
 import subprocess
 import sys
 import zlib
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
@@ -30,7 +30,7 @@ from k4opt import xrootd
 from k4opt.errors import K4OptError
 from k4opt.frozen import Json
 from k4opt.hashing import Stat, stat_of
-from k4opt.program import ProgramError, Settable, crashed, ended, peak
+from k4opt.program import ProgramError, crashed, ended, peak
 from k4opt.xrootd import Place
 
 FILES = "files"
@@ -72,28 +72,17 @@ def texts(options: Mapping[str, Json]) -> tuple[str, ...]:
     return tuple(str(text) for text in listed)
 
 
-def checker(stage: str) -> Callable[[Mapping[str, Json], Collection[str]], None]:
-    """What checks the options of a ``stage`` read from files: ``files``, and nothing else."""
-
-    def check(options: Mapping[str, Json], pending: Collection[str]) -> None:
-        others = [key for key in options if key != FILES]
-        if others:
-            raise ProgramError(
-                f"{stage}: its events are read from files, so it takes no {', '.join(others)}"
-            )
-        written = options.get(FILES)
-        listed = [written] if isinstance(written, str) else written
-        if not isinstance(listed, (list, tuple)) or not listed:
-            raise ProgramError(
-                f"{stage}.{FILES}: must be a path, a pattern such as events/zbb_*.root, or a list "
-                f"of them, got {written!r}"
-            )
-        for i, text in enumerate(listed):
-            where = f"{stage}.{FILES}" + ("" if isinstance(written, str) else f"[{i}]")
-            if (problem := _wrong(text)) is not None:
-                raise ProgramError(f"{where}: {problem}")
-
-    return check
+def check_files(written: Sequence[object], where: str) -> None:
+    """Raise :class:`~k4opt.program.ProgramError` unless each of the paths and patterns
+    ``written`` at the key ``where`` names EDM4hep files; the message names the key and quotes
+    the path."""
+    if not written:
+        raise ProgramError(
+            f"{where}: must be a path, a pattern such as events/zbb_*.root, or a list of them"
+        )
+    for text in written:
+        if (problem := _wrong(text)) is not None:
+            raise ProgramError(f"{where}: {problem}")
 
 
 def _wrong(text: object) -> str | None:
@@ -126,14 +115,6 @@ def _wrong(text: object) -> str | None:
         )
         return f"{text!r} is no EDM4hep file ({' or '.join(SUFFIXES)}){hint}"
     return None
-
-
-def settable(option: str) -> Settable:
-    """No parameter chooses the events: every candidate is measured on the same."""
-    raise ProgramError(
-        f"{option}: a parameter cannot set anything of events read from files: they are the same "
-        "for every candidate"
-    )
 
 
 def listed(

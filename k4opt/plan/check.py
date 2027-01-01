@@ -848,7 +848,7 @@ def _listed(plan: Plan, sample: Sample) -> list[xrootd.Place]:
     written = tuple(os.path.expandvars(path) for path in sample.files)
     try:
         if sample.source != "generated":
-            event_files.checker(f"samples.{sample.name}")({event_files.FILES: written}, ())
+            event_files.check_files(written, f"samples.{sample.name}.{sample.source}")
         found = _in_workspace(written, plan.document.root)
     except (EventFilesError, ProgramError) as exc:
         raise _error("file-missing", str(exc), sample.place) from None

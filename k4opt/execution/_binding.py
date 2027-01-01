@@ -62,7 +62,7 @@ from k4opt.workspace import check_belongs
 
 def implementations_of(spec: ProblemSpec, root: Path) -> dict[str, type[Measurement]]:
     """The measurement class of each binding of the problem, by binding in problem order: the one
-    its entry names (``implementation:``), loaded by
+    its entry names (the study's ``use:``), loaded by
     :func:`~k4opt.execution._measure.load_measurement` (a ``FILE.py`` of the workspace of
     ``root``, which it must belong to, or an importable module). Raises
     :class:`EvaluationContractError`."""

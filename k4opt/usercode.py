@@ -17,7 +17,7 @@ import inspect
 import os
 import sys
 import traceback
-from collections.abc import Callable, Collection, Iterator, Mapping, MutableMapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
@@ -611,16 +611,3 @@ def load_class(reference: str, what: str) -> type:
         )
     _REFERENCES[cls] = canonical
     return cls
-
-
-def same_code(made: type, of: type) -> None:
-    """Identify ``made``, a class that k4opt wraps around ``of``, by the code of ``of``."""
-
-    def copy[T](known: MutableMapping[type, T]) -> None:
-        if of in known:
-            known[made] = known[of]
-
-    copy(_SOURCES)
-    copy(_REFERENCES)
-    copy(_HELPER_FILES)
-    copy(_ENTRIES)

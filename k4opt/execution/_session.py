@@ -1,6 +1,6 @@
-"""Candidates of a problem, evaluated end to end.
+"""Candidates of the engine's problem of a study, evaluated end to end.
 
-:class:`EvaluationSession` loads the problem once, binds the evaluator classes by what they
+:class:`EvaluationSession` resolves the problem once, binds the measurement classes by what they
 declare (:mod:`k4opt.execution._binding`) and takes what it evaluates with, the identity of every
 file the problem names included (:mod:`k4opt.execution._baseline`). For each candidate it then
 validates the candidate, makes the request of each evaluation and asks each evaluator class's
@@ -441,10 +441,10 @@ class EvaluationSession:
     references read. Every evaluation of every candidate creates a new instance of its class
     where it runs, so no state of one reaches another.
     Each candidate is then checked afresh by :meth:`evaluate_each`: its values against the
-    parameter domains, the ``check()`` of each measurement with this candidate's settings, and
-    that none of those files, the environment or k4opt's code changed, which it
-    checks again before it writes the record. A candidate
-    whose values change a ``ref`` can name an external file of its own; what it reads is
+    parameters (each one given, a text, a boolean or a finite number), the ``check()`` of each
+    measurement class with a request made for this candidate, and that none of those files, the
+    environment or k4opt's code changed, which it checks again before it writes the record. A
+    candidate whose values change a ``ref`` can name an external file of its own; what it reads is
     recorded, and must not change while the candidate runs nor between the candidates that name
     it. A session coordinates its candidates from one thread: it is not thread-safe. Close it
     (:meth:`close`, or ``with``) to stop its worker processes.
@@ -528,8 +528,8 @@ class EvaluationSession:
         """Open ``spec`` to evaluate its candidates; every relative path it names is read from the
         workspace ``root`` (:mod:`k4opt.workspace`).
 
-        Each binding of the problem's ``evaluators`` is measured by the measurement class its entry
-        names (``implementation:``); each is bound without creating it, and every evaluation of
+        Each binding of the problem's ``evaluators`` is measured by the class the study's
+        measurement names (``use:``); each is bound without creating it, and every evaluation of
         every candidate creates one new instance where it runs. ``judgings`` are what the candidates
         are evaluated for (a study's levels: the first is the default of a request); without them
         each is a standalone evaluation, every evaluation required. A reconstruction that no
@@ -652,11 +652,11 @@ class EvaluationSession:
 
     @property
     def warnings(self) -> tuple[str, ...]:
-        """Constants the problem sets that nothing in the geometry uses, and collections an
-        evaluator reads that the simulation is not expected to write: neither stops an evaluation
-        (each summary keeps them too). Then how the session's workers suit what it runs: a
-        simulation on more threads than there are workers, more workers than processors (no
-        summary keeps these)."""
+        """Constants the problem sets that nothing in the geometry uses: they stop no evaluation
+        (each summary keeps them too). Then how the session's workers suit what it runs (a
+        simulation on more threads than there are workers, more workers than processors), how
+        closely its stages are observed, and directories given to :meth:`reuse` that hold nothing
+        to reuse (no summary keeps these)."""
         return self._warnings
 
     def diagnostics(self, judging: Judging | None = None) -> tuple[str, ...]:
@@ -872,11 +872,11 @@ class EvaluationSession:
         ``run``
         is recorded as the summary's ``run``, and its ``judging`` is what it is evaluated for
         (:class:`~k4opt.execution.tasks.Judging`), the problem's own by default; one the session was
-        opened for. Before anything is created for it, a value outside its domain raises a
-        :class:`~k4opt.execution.errors.CandidateError`, and an existing ``output``, an unusable
-        location
-        or a file the stages or the geometry read, the environment or k4opt's code that changed
-        since the session opened a :class:`~k4opt.errors.K4OptError`. Execution problems are
+        opened for. Before anything is created for it, a missing, unknown or unusable value (no
+        text, boolean or finite number) raises a :class:`~k4opt.execution.errors.CandidateError`,
+        and an existing ``output``, an unusable location or a file the stages or the geometry read,
+        the environment or k4opt's code that changed since the session opened a
+        :class:`~k4opt.errors.K4OptError`. Execution problems are
         ``failed`` or ``invalid`` results in the outcome; a result that breaks the evaluation
         contract raises an :class:`~k4opt.errors.EvaluationContractError` after the stages
         ran, and no summary is written. Nor is one written if what was checked changed while the

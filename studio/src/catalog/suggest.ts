@@ -55,7 +55,7 @@ export function valuesOf(studies: Indexed[]): Value[] {
 }
 
 /** How closely `words` name a value, 0 the closest; `null` if they do not. The name of its facet
- * counts as well: `evaluator` finds every evaluator. */
+ * counts as well: `measurement` finds every measurement. */
 function rankOf({ facet, value, text }: Value, words: string[]): number | null {
   const [only = ""] = words;
   const isIt = (word: string) => facet === "sample" && particlesOf(word).includes(value);

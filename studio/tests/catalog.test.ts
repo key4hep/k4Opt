@@ -163,7 +163,7 @@ describe("a search", () => {
   it("says which building block it found, where the card does not", () => {
     const [pairs] = ALL;
     if (!pairs) throw new Error("no study");
-    expect(reasons(pairs, "PfoPi0")).toEqual([{ kind: "Evaluator", called: "PfoPi0" }]);
+    expect(reasons(pairs, "PfoPi0")).toEqual([{ kind: "Measurement", called: "PfoPi0" }]);
     expect(reasons(pairs, "threshold")).toEqual([]); // the card says it
     expect(reasons(pairs, "")).toEqual([]);
     const said = indexed(made("Cells", { topics: ["tracking"] }));
@@ -193,7 +193,7 @@ describe("the suggestions", () => {
       ({ facet, value, n, rest }) => `${facet} ${value} ${n}${rest && ` after ${rest}`}`,
     );
 
-  it("start with the detectors, samples, evaluators and parameters most studies have", () => {
+  it("start with the detectors, samples, measurements and parameters most studies have", () => {
     const all = offered("");
     expect(all[0]).toBe("detector CLD 4");
     expect(all).toContain("evaluator HitCount 1");
@@ -212,9 +212,9 @@ describe("the suggestions", () => {
   });
 
   it("offer every value of what is named itself", () => {
-    expect(offered("evaluator")).toContain("evaluator PfoPi0 1");
-    expect(offered("evaluator pfo")).toEqual(["evaluator PfoPi0 1"]);
-    expect(offered("evaluators")).toEqual(offered("evaluator"));
+    expect(offered("measurement")).toContain("evaluator PfoPi0 1");
+    expect(offered("measurement pfo")).toEqual(["evaluator PfoPi0 1"]);
+    expect(offered("measurements")).toEqual(offered("measurement"));
     expect(offered("sample e+")).toEqual(["sample e+ 1"]);
     // whichever words name them, those of a facet stand together
     const facets = offered("cld pi").map((each) => each.split(" ")[0]);

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import k4opt
+import k4opt.strategy
 from k4opt import revision
 from k4opt.revision import NO_STAGE_CODE
 
@@ -70,13 +71,15 @@ def imports(path: Path, *, when_run: bool = False) -> list[str]:
 
 
 def _run(tree: ast.Module) -> ast.Module:
-    """``tree`` without what only type checking runs, nor a module's ``__getattr__``."""
-    tree.body = [
-        node
-        for node in tree.body
-        if not (isinstance(node, ast.If) and ast.unparse(node.test) == "TYPE_CHECKING")
-        and not (isinstance(node, ast.FunctionDef) and node.name == "__getattr__")
-    ]
+    """``tree`` without what only type checking runs (its ``else:`` runs), nor a module's
+    ``__getattr__``."""
+    body: list[ast.stmt] = []
+    for node in tree.body:
+        if isinstance(node, ast.If) and ast.unparse(node.test) == "TYPE_CHECKING":
+            body += node.orelse
+        elif not (isinstance(node, ast.FunctionDef) and node.name == "__getattr__"):
+            body.append(node)
+    tree.body = body
     return tree
 
 
@@ -129,8 +132,13 @@ def test_the_model_is_imported_without_the_engine() -> None:
 MEASURING = ("_binding.py", "_instances.py", "_measure.py")
 """The modules of execution that bind and call measurement classes: what those classes are reaches a
 stage only through what the problem says of it, which its signature holds."""
-LAZY = {name for name in k4opt.__all__ if name not in vars(k4opt)}
-"""The names of k4opt (of measurement and strategy) that are loaded when first asked for."""
+LAZY = {
+    name: "strategy" if name in k4opt.strategy.__all__ else "measurement"
+    for name in k4opt.__all__
+    if name not in vars(k4opt)
+}
+"""The component of each name of k4opt that is loaded when first asked for, as its ``__getattr__``
+finds it."""
 
 
 def test_nothing_that_runs_a_stage_imports_what_its_signature_leaves_out() -> None:
@@ -147,7 +155,7 @@ def test_nothing_that_runs_a_stage_imports_what_its_signature_leaves_out() -> No
         for name in imports(path, when_run=True):
             parts = name.split(".")[1:]
             if parts and parts[0] in LAZY:
-                parts = ["measurement"]
+                parts = [LAZY[parts[0]]]
             if parts and parts[0] in NO_STAGE_CODE:
                 if not (measures and parts[0] == "measurement"):
                     wrong.append(f"{path.relative_to(PACKAGE)}: {name}")
@@ -164,13 +172,27 @@ def test_what_only_type_checking_or_a_lazy_name_imports_does_not_run(tmp_path: P
         "from typing import TYPE_CHECKING\n"
         "from k4opt.errors import E\n"
         "if TYPE_CHECKING:\n    from k4opt.study import S\n"
+        "else:\n    from k4opt.plan import P\n"
         "def __getattr__(name):\n    import k4opt.strategy\n"
         "def f():\n    import k4opt.hub\n"
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setitem(globals(), "PACKAGE", tmp_path)
-        assert imports(path, when_run=True) == ["k4opt.errors", "k4opt.errors.E", "k4opt.hub"]
+        run = ["k4opt.errors", "k4opt.errors.E", "k4opt.plan", "k4opt.plan.P", "k4opt.hub"]
+        assert imports(path, when_run=True) == run
         assert "k4opt.study" in imports(path) and "k4opt.strategy" in imports(path)
+
+
+def test_the_names_loaded_when_first_asked_for_are_listed() -> None:
+    import k4opt.execution
+
+    for package in (k4opt, k4opt.execution):
+        assert set(package.__all__) <= set(dir(package)), package.__name__
+
+
+def test_each_lazy_name_of_k4opt_is_of_its_own_component() -> None:
+    assert {name: getattr(k4opt, name).__module__.split(".")[1] for name in LAZY} == LAZY
+    assert LAZY["Strategy"] == "strategy" and LAZY["Measurement"] == "measurement"
 
 
 def test_a_change_of_what_no_stage_runs_keeps_the_stage_fingerprint(

@@ -50,16 +50,6 @@ class PeakMemory:
     process: int | None = None
     program: int | None = None
 
-    @property
-    def per_task(self) -> int | None:
-        """An estimate of what the task needs while it runs, however many slots it holds (the
-        threads of a simulation share its memory): both peaks added; ``None`` if neither
-        is known. Not a bound: the peaks need not come at once (it is then high), and a program
-        that runs several processes at once counts by the largest (it is then low)."""
-        if self.process is None and self.program is None:
-            return None
-        return (self.process or 0) + (self.program or 0)
-
     def to_dict(self) -> dict[str, int | None]:
         return {"process": self.process, "program": self.program}
 
@@ -177,8 +167,8 @@ class CandidateRecord:
     the pipeline stages of each sample that its evaluators read, each recorded once, and every
     evaluation, with only its own work. ``elapsed_seconds`` is the wall time of the whole
     evaluation: the tasks and k4opt's checks. Its mappings are read-only copies.
-    ``warnings`` are the preflight's: collections the simulation was not expected to write, and
-    what is measured or simulated twice.
+    ``warnings`` are the session's: constants the problem sets that nothing in the geometry
+    uses.
     """
 
     candidate_key: CandidateKey

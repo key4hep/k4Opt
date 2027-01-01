@@ -142,6 +142,54 @@ def test_a_session_does_not_reuse_a_record_whose_signature_is_not_its_stage(
     assert len(fake.calls) == 2
 
 
+def _as_reused(stage: dict[str, Any], record: str) -> None:
+    """``stage`` as a session records one that reused what an earlier evaluation of its
+    candidate made in the same run directory."""
+    events = stage.pop("outputs")["events"]
+    stage["outputs"], stage["logs"] = {}, {}
+    stage["reused"] = {
+        "attempt": stage["attempt"],
+        "record": record,
+        "task": "gamma/simulation",
+        "run_dir": ".",
+        **{key: events[key] for key in ("path", "bytes", "sha256")},
+    }
+
+
+def _malformed(stage: dict[str, Any], how: str) -> None:
+    """``stage`` (:func:`_as_reused`) with one part not as a session writes it."""
+    from k4opt.record.signature import digest
+
+    reused = stage["reused"]
+    if how == "attempt":
+        reused["attempt"] = "not-an-attempt"
+    elif how == "footprint":
+        reused["footprint"] = {"path": "../x", "sha256": "0" * 64}
+    elif how == "definition":
+        stage["signature"]["document"]["definition"] = ["seed"]  # hashed again: it holds
+        stage["signature"]["sha256"] = digest(stage["signature"]["document"])
+    elif how == "record":
+        del reused["record"]
+
+
+@pytest.mark.parametrize("how", [None, "attempt", "footprint", "definition", "record"])
+def test_a_record_whose_reused_stage_is_malformed_is_not_reused(
+    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, how: str | None
+) -> None:
+    with open_spec(problem_file) as session:
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    record = summary(tmp_path / "a")
+    _as_reused(simulated(record), record["id"])
+    if how is not None:
+        _malformed(simulated(record), how)
+    (tmp_path / "a" / SUMMARY_NAME).write_text(json.dumps(record))
+    with open_spec(problem_file) as session:
+        assert session.reuse([tmp_path / "a"]) == (how is None)  # well formed, it is a source
+        if how is not None:
+            evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
+    assert len(fake.calls) == (1 if how is None else 2)  # a malformed one runs again
+
+
 def test_two_candidates_at_once_with_one_simulation_simulate_it_once(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

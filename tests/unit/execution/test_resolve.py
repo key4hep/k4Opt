@@ -6,7 +6,6 @@ of another kind."""
 from __future__ import annotations
 
 import hashlib
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -231,57 +230,11 @@ def test_one_attribute_is_set_once(tmp_path: Path, fixed_doc: dict[str, Any]) ->
     [
         ("world_sides", r"geometry\.set: 'world_sides' cannot be resolved in .*unknown target"),
         ("Tracker_cooling_gap", r"geometry\.set: 'Tracker_cooling_gap' matches 2 attributes"),
-        ("world_side", r"geometry\.set: 'world_side' is '6100\*mm'.* '6' "),  # no unit
     ],
 )
-def test_an_unknown_ambiguous_or_unitless_fixed_value_is_refused(
+def test_an_unknown_or_ambiguous_fixed_value_is_refused(
     tmp_path: Path, fixed_doc: dict[str, Any], reference: str, message: str
 ) -> None:
-    fixed_doc["geometry"]["set"] = {reference: "6" if reference == "world_side" else "1*mm"}
+    fixed_doc["geometry"]["set"] = {reference: "1*mm"}
     with pytest.raises(ProblemConfigError, match=message):
         resolved(fixed_doc, tmp_path)
-
-
-@pytest.mark.parametrize(
-    ("target", "text", "message"),
-    [
-        (RADIUS, "5.1", "a length, but '5.1' has no unit, so DD4hep would read it in cm; write "
-         "e.g. '5*mm'"),
-        (RADIUS, "5*GeV", "but '5*GeV' is an energy; write e.g. '5*mm'"),
-        ("SolenoidField", "2", "a magnetic field, but '2' has no unit, so DD4hep would read it in "
-         "a unit of its own; write e.g. '5*tesla'"),
-        ("Study_window", "3", "a time, but '3' has no unit, so DD4hep would read it in s; write "
-         "e.g. '5*ns'"),
-        ("Study_area", "4", "a quantity with a unit, but '4' has no unit, so DD4hep would read it "
-         "in a unit of its own"),
-    ],
-)  # fmt: skip
-def test_a_fixed_value_that_is_no_quantity_of_the_geometry_s_kind_is_refused(
-    tmp_path: Path, problem_doc: dict[str, Any], target: str, text: str, message: str
-) -> None:
-    """``5.1*mm`` became ``6.0``, which is 6 cm, and nothing said so."""
-    problem_doc["parameters"]["radius"]["targets"] = {"geometry": "world_side"}
-    problem_doc["geometry"] = {"file": MINI_COMPACT, "set": {target: text}}
-    with pytest.raises(ProblemConfigError, match=re.escape(message)):
-        resolved(problem_doc, tmp_path)
-
-
-@pytest.mark.parametrize(
-    ("target", "text"),
-    [
-        (RADIUS, "1*cm"),  # another unit of the same kind
-        (RADIUS, "2*Tracker_cooling_gap"),
-        (RADIUS, "0"),  # 0 in any unit
-        ("SolenoidField", "2*tesla"),
-        ("Study_window", "5*ns"),
-        ("Study_area", "4*mm2"),
-        ("Study_layers", "3"),  # a number, of whatever it is one
-        ("Study_layers", "3*mm"),
-    ],
-)
-def test_a_fixed_value_of_the_geometry_s_kind_is_taken(
-    tmp_path: Path, problem_doc: dict[str, Any], target: str, text: str
-) -> None:
-    problem_doc["parameters"]["radius"]["targets"] = {"geometry": "world_side"}
-    problem_doc["geometry"] = {"file": MINI_COMPACT, "set": {target: text}}
-    assert resolved(problem_doc, tmp_path).set_targets

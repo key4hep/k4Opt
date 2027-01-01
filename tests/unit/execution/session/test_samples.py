@@ -205,7 +205,7 @@ def test_a_sample_whose_simulation_fails_blocks_only_what_reads_it(
 def test_a_file_read_by_two_samples_is_hashed_once_and_named_for_each(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hepmc = tmp_path / "zh.hepmc"  # next to the problem file
+    hepmc = tmp_path / "zh.hepmc"  # in the workspace root
     hepmc.write_bytes(b"HepMC::Version 3\n")
     doc = yaml.safe_load(problem_file.read_text())
     doc["samples"]["gamma"]["generation"] = {"file": hepmc.name}

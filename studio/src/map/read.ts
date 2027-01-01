@@ -38,7 +38,7 @@ export interface MapNode {
   name: string | null;
   /** Whether a candidate needs it to succeed; one that does not decides nothing. */
   required: boolean;
-  /** How a stage gets its output when it does not run: a file, or one supplied. */
+  /** `file` for a stage that does not run: its output is a file the study names. */
   given: string | null;
   /** Whether it is a task, which runs: geometry, stage or evaluator. */
   isTask: boolean;

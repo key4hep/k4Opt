@@ -132,8 +132,3 @@ def replace(path: Path, text: str | bytes | Iterable[bytes], private: bool = Fal
         os.replace(staged, path)
     finally:
         _discard(staged)
-
-
-UNSUPPORTED = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS})
-"""What ``fsync`` of a directory gives where the filesystem cannot sync one at all (POSIX:
-``EINVAL`` for a file that does not support synchronization): nothing is lost by it."""

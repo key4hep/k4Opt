@@ -220,8 +220,8 @@ def probing(spec: ProblemSpec) -> Statistics:
 def events_of(sample: Sample) -> object:
     """What the events of ``sample`` are made from, as the problem writes it: the file that holds
     them (without its detours), or the list of several, or the options of its first stage (the
-    particle gun; ``10`` and ``10.0`` alike), without the values a parameter sets: the seeds of all
-    candidates are the same."""
+    particle gun; ``10`` and ``10.0`` alike). It is the problem's, not a candidate's, so every
+    candidate of a study gets the same seed for a stage (:func:`stage_seed`)."""
     if files := _held_in(sample):
         return files if len(files) > 1 else files[0]
     gun = next(iter(sample.stages.values())).options

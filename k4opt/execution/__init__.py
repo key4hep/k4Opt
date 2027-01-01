@@ -1,7 +1,8 @@
-"""Execution component: candidates of a problem, evaluated end to end.
+"""Execution component: the candidates of a study, evaluated end to end.
 
-An :class:`EvaluationSession` opens a problem (:class:`~k4opt.execution.spec.ProblemSpec`, which
-:mod:`k4opt.run` builds of a study) once and binds the measurement classes it names to it, of which
+An :class:`EvaluationSession` opens the engine's model of a study
+(:class:`~k4opt.execution.spec.ProblemSpec`, which :mod:`k4opt.run` builds of a checked study)
+once and binds the measurement classes it names to it, of which
 every evaluation of a candidate gets a new instance. It evaluates candidates (:meth:
 `~EvaluationSession.evaluate_each`, each a :class:`RunRequest`), each into a new run directory: the
 candidate's geometry is materialized, each pipeline stage of each sample runs once (ddsim) and each
@@ -68,6 +69,10 @@ def __getattr__(name: str) -> object:
     if name not in _WHERE:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return getattr(importlib.import_module(f"{__name__}.{_WHERE[name]}"), name)
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_WHERE})
 
 
 __all__ = [

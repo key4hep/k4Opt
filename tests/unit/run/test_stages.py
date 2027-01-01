@@ -148,3 +148,23 @@ def test_a_value_in_a_file_of_the_job(
         assert f"<Cut>{cut}</Cut>" in (job / "job" / SETTINGS).read_text()
         assert f"<Cut>{cut}</Cut>" in (job / "k4run.stdout.log").read_text()
     assert (root / "job" / SETTINGS).read_text() == PANDORA
+
+
+def test_events_of_files_are_read_over_xrootd(root: Path, run: Run) -> None:
+    events = {"events": [[1, 2], [3]], "compact": "/k4geo/CLD_o2_v09.xml", "others": [TRACKER]}
+    (root / "a.root").write_text(json.dumps(events))
+    text = f"k4opt: 1\nseed: 1\nsamples: {{g: {{simulated: 'root://there/{root}/a.root'}}}}\n"
+    [line] = run(text + HITS)
+    assert line["outcome"] == "complete", line["why"]
+    assert simulated(root) == 0
+
+
+def test_generated_events_are_simulated(root: Path, run: Run) -> None:
+    listing = "".join(f"E {i} 1 2\n" for i in range(3))
+    (root / "zh.hepmc").write_text(
+        "HepMC::Version 3.02.05\nHepMC::Asciiv3-START_EVENT_LISTING\n"
+        f"{listing}HepMC::Asciiv3-END_EVENT_LISTING\n"
+    )
+    [line] = run(f"{HEAD}samples:\n  g: {{generated: zh.hepmc}}\n{HITS}")
+    assert line["outcome"] == "complete", line["why"]
+    assert simulated(root) == 1

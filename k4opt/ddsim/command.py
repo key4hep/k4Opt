@@ -19,7 +19,6 @@ from pathlib import Path
 
 from k4opt.ddsim.errors import DdsimError
 from k4opt.frozen import Json
-from k4opt.program import Settable
 
 # ddsim's own --gun.distribution values that are driven by theta and phi ranges
 DIRECTION_DISTRIBUTIONS = ("cos(theta)", "uniform", "eta")
@@ -242,15 +241,10 @@ _PHOTON = "gamma"  # whose energy is its momentum
 _ORIGIN: Json = {"value": (0, 0, 0), "unit": "mm"}
 
 
-def _gun(particle_gun: Json, pending: Collection[str]) -> dict[str, tuple[str, ...]]:
-    """The arguments of each key of ``particle_gun`` that it gives, by key. It must give what a gun
-    needs; a key may be ``pending`` instead (a parameter sets it per candidate), and is then not
-    given."""
+def _gun(particle_gun: Json) -> dict[str, tuple[str, ...]]:
+    """The arguments of each key of ``particle_gun``, by key. It must give what a gun needs."""
     top = _mapping(particle_gun, "generation", tuple(_GUN), ())
-    for key in pending:
-        if key in top:
-            raise _fail(f"generation.{key}", "is given, but a parameter sets it")
-    keys = {*top, *pending}
+    keys = set(top)
     if {"energy", "momentum"} <= keys:
         raise _fail("generation", "needs either energy or momentum, not both")
     missing = [key for key in ("particle", "direction") if key not in keys]
@@ -260,12 +254,6 @@ def _gun(particle_gun: Json, pending: Collection[str]) -> dict[str, tuple[str, .
         raise _fail("generation", f"missing required key(s) {missing}")
     args = {key: read(top[key]) for key, read in _GUN.items() if key in top}
     if "energy" in keys and top.get("particle", _PHOTON) != _PHOTON:
-        if "energy" in pending:
-            raise _fail(
-                "generation.energy",
-                f"is only for photons ({_PHOTON}); ddsim fires a particle by its momentum, so let "
-                f"the parameter set the momentum of {top['particle']}, in place of the energy",
-            )
         raise _fail(
             "generation.energy",
             f"is only for photons ({_PHOTON}); ddsim fires a particle by its momentum, so write "
@@ -284,7 +272,7 @@ def particle_gun_args(particle_gun: Json) -> tuple[str, ...]:
     ``phi`` give the ranges. Unknown keys and other distributions are errors; nothing falls back
     to another distribution.
     """
-    args = _gun(particle_gun, ())
+    args = _gun(particle_gun)
     return (
         "--enableGun",
         *args["particle"],
@@ -556,26 +544,8 @@ def ddsim_arguments(
     return (*managed, *user)
 
 
-_SETTABLE_GUN: Mapping[str, Settable] = {
-    "particle": Settable("text"),
-    "energy": Settable("quantity", _ENERGY_UNITS),
-    "momentum": Settable("quantity", _ENERGY_UNITS),
-}
-
-
-def settable_gun(key: str) -> Settable:
-    """How a parameter sets the key ``key`` of the particle gun; :class:`DdsimError` for one it
-    cannot set."""
-    if key not in _SETTABLE_GUN:
-        raise _fail(
-            f"generation.{key}",
-            "a parameter can set only the particle, energy and momentum of the particle gun",
-        )
-    return _SETTABLE_GUN[key]
-
-
-def settable_option(key: str) -> Settable:
-    """How a parameter sets the ddsim option ``key``; :class:`DdsimError` for one it cannot set:
+def settable_option(key: str) -> None:
+    """Raise :class:`DdsimError` unless a parameter can set the ddsim option ``key``; it cannot set
     an option k4opt sets or refuses, one that names a file (identified once per session, not per
     candidate), ``numberOfThreads`` (how many processors the simulation keeps busy, not what is
     simulated), a flag and an option that takes a list."""
@@ -592,15 +562,11 @@ def settable_option(key: str) -> Settable:
         reason = "it takes a list of values"
     if reason is not None:
         raise _fail(path, f"a parameter cannot set it: {reason}")
-    return Settable("value" if key == CROSSING_ANGLE else "expression")
 
 
-def check_particle_gun(particle_gun: Json, pending: Collection[str] = ()) -> None:
-    """Raise :class:`DdsimError` if ``particle_gun`` does not describe a gun ddsim can fire once
-    the keys in ``pending``, which parameters set, are given; it must not give them itself."""
-    for key in pending:
-        settable_gun(key)
-    _gun(particle_gun, pending)
+def check_particle_gun(particle_gun: Json) -> None:
+    """Raise :class:`DdsimError` if ``particle_gun`` does not describe a gun ddsim can fire."""
+    _gun(particle_gun)
 
 
 def check_options(options: Mapping[str, Json], pending: Collection[str] = ()) -> None:
@@ -621,17 +587,15 @@ def check_arguments(
     particle_gun: Json = None,
     input_file: Path | None = None,
     options: Mapping[str, Json],
-    pending_gun: Collection[str] = (),
     pending_options: Collection[str] = (),
 ) -> None:
     """Raise :class:`DdsimError` if these settings cannot be turned into a ``ddsim`` command
-    once the keys of the gun and the options that parameters set (``pending_gun``,
-    ``pending_options``) are given.
+    once the options that parameters set (``pending_options``) are given.
 
     Needs no files and starts nothing, so it can run before anything is prepared.
     """
     _check_run(events, seed, particle_gun, input_file)
     check_options(options, pending_options)
     if input_file is None:
-        check_particle_gun(particle_gun, pending_gun)
+        check_particle_gun(particle_gun)
         check_gun_is_not_boosted(options, pending_options)

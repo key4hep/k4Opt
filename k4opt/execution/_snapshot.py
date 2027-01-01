@@ -1,6 +1,6 @@
 """Internal: a copy of what a study runs, beside its output.
 
-A study runs from copies of its workspace (its problem, its evaluators' files) and, unless a profile
+A study runs from copies of its workspace (its study file, its classes' files) and, unless a profile
 sets them up, of k4opt and the Python packages, programs and local builds of its environment. They
 are a *snapshot*, made of parts, each a directory named by what it holds (``workspace-<digest>``,
 ``python-<digest>``), so that the same files are copied once however many studies run them, and a

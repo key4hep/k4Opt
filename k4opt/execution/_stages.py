@@ -86,7 +86,7 @@ def _check_generation(context: StageContext, provided: Collection[str]) -> None:
             "particles come from"
         )
     if stage.executor is not None:
-        check_particle_gun(stage.options, context.pending.get("generation", ()))
+        check_particle_gun(stage.options)
 
 
 def _run_generation(
@@ -121,7 +121,6 @@ def _check_simulation(context: StageContext, provided: Collection[str]) -> None:
             particle_gun=particle_gun,
             input_file=input_file,
             options=stage.options,
-            pending_gun=context.pending.get("generation", ()),
             pending_options=context.pending.get("simulation", ()),
         )
     except DdsimError as exc:
@@ -197,8 +196,7 @@ def _inspect_simulation(
 ) -> tuple[dict[str, Json], str | None]:
     """``(observations, error)`` for the EDM4hep file of the simulation stage."""
     try:
-        # k4opt's own look: an unread file is no verdict, and one given to it (identified
-        # just before) is known to be there
+        # k4opt's own look: an unread file is no verdict
         count = inspected(path, count_events)
         expected, _ = context.conditions("simulation")
         # ddsim ends well where its input file does, after one more event without particles: the

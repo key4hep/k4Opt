@@ -44,7 +44,7 @@ def test_a_generation_file_is_simulated_and_its_hash_recorded(
     hepmc = tmp_path / "zh.hepmc"
     hepmc.write_bytes(b"HepMC::Version 3\n")
     doc = yaml.safe_load(problem_file.read_text(encoding="utf-8"))
-    doc["samples"]["gamma"]["generation"] = {"file": "zh.hepmc"}  # next to the problem file
+    doc["samples"]["gamma"]["generation"] = {"file": "zh.hepmc"}  # in the workspace root
     problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
 
     outcome = run_candidate(problem_file, {RADIUS: 450.0}, tmp_path / "runs" / "s")

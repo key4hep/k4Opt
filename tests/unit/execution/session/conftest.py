@@ -28,7 +28,7 @@ RADIUS = "radius"
 def run_candidate(
     problem: Path, candidate: Mapping[str, Scalar], output: Path, **changes: Any
 ) -> RunOutcome:
-    """``candidate`` of the problem file ``problem``
+    """``candidate`` of the problem the YAML file ``problem`` describes
     (:func:`~tests.support.alone.evaluate_alone`)."""
     return evaluate_alone(problem, candidate, output, **changes)
 

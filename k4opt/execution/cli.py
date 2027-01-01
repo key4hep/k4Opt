@@ -119,7 +119,7 @@ def placed(
             raise RunError(f"{told}, which says what this k4opt was started with, is gone")
         profile = _placement.profile_of(launch)
         _restart.under(profile)  # the recipe it says, or this is another's launch
-        # this process's alone: a k4opt that an evaluator runs is started as any other
+        # this process's alone: a k4opt that a measurement class runs is started as any other
         del os.environ[_placement.LAUNCH], os.environ[_restart.UNDER]
         _where.launched(launch)
         _from_copies(launch)

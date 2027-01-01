@@ -55,7 +55,6 @@ from pathlib import Path, PurePosixPath
 
 from k4opt.frozen import Json
 from k4opt.k4run.errors import K4runError
-from k4opt.program import Settable
 
 STAGE = "reconstruction"
 """The stage type k4run runs; the messages here name the options by it
@@ -253,7 +252,7 @@ def _text(value: Json, path: str) -> str:
 def options_files(options: Mapping[str, Json]) -> tuple[str, ...]:
     """The job's options files as the stage names them, in the order k4run loads them: ``options``
     is one file or a list of them. Relative to ``directory`` if the stage has one (then they must
-    lie inside it), otherwise to the problem file."""
+    lie inside it), otherwise to the study's workspace."""
     if OPTIONS not in options:
         raise _fail(
             "",
@@ -328,9 +327,9 @@ def data_arguments(options: Mapping[str, Json]) -> dict[str, str]:
     return named
 
 
-def settable_option(key: str) -> Settable:
-    """How a parameter sets the job argument ``key``: as its value itself, whose unit the job
-    decides; :class:`K4runError` for one it cannot set: what k4opt reads itself (the options
+def settable_option(key: str) -> None:
+    """Raise :class:`K4runError` unless a parameter can set the job argument ``key``, whose unit the
+    job decides; it cannot set what k4opt reads itself (the options
     files, the directory, the arguments that take the geometry, the input and data) and what k4opt
     manages."""
     if key in EXECUTOR_KEYS:
@@ -340,19 +339,6 @@ def settable_option(key: str) -> Settable:
             "session, not per candidate",
         )
     _check_name(key, key)
-    return Settable("value")
-
-
-def editable_files(options: Mapping[str, Json]) -> None:
-    """Raise :class:`K4runError` unless a parameter can set a value in a file of the job: k4opt
-    edits only the private copy it makes of the job's ``directory`` for each candidate, so the job
-    must run from one."""
-    if DIRECTORY not in options:
-        raise _fail(
-            DIRECTORY,
-            "a parameter sets a value in a file of the job's directory, which k4opt copies for "
-            "each candidate and edits there: name that directory with directory:",
-        )
 
 
 def check_options(options: Mapping[str, Json], pending: Collection[str] = ()) -> None:

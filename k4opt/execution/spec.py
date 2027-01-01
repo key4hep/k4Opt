@@ -1,6 +1,7 @@
 """Immutable models of the problem the engine evaluates candidates of.
 
-A study's run builds its :class:`ProblemSpec` (:mod:`k4opt.run.spec`). :class:`ProblemSpec` and
+A study's run builds its :class:`ProblemSpec` of the checked study (:mod:`k4opt.run.spec`); no
+one writes it by hand, and no file holds it. :class:`ProblemSpec` and
 its parts hold declarative data only: nothing here looks up an evaluator or metric or touches the
 Key4hep stack. A problem with its geometry discovered and every geometry destination resolved is
 a :class:`ResolvedProblem` (:func:`k4opt.execution.resolve.resolve`). Executor- and
@@ -74,8 +75,7 @@ class GeometryDestination:
 @dataclass(frozen=True, slots=True)
 class StageDestination:
     """The option ``option`` of the stage ``stage`` of each of ``samples`` that a parameter sets:
-    a key of the particle gun (``energy``) or a ddsim option (``physics.rangecut``), run by an
-    executor that lets a parameter set it (:attr:`~k4opt.execution.stages.Executor.settable`)."""
+    a ddsim option (``physics.rangecut``) or an argument of a reconstruction job."""
 
     stage: str
     option: str

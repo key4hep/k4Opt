@@ -1,5 +1,5 @@
 """One candidate evaluated without a session, in this thread: the semantics of stages and
-evaluators, tested on a problem document, without a problem file or a materialized geometry.
+evaluators, tested on a problem document, without a YAML file or a materialized geometry.
 
 :func:`evaluate_candidate` binds the implementations to the problem, prepares the candidate and
 runs its tasks through the scheduler and the inline backend, as a session with one worker-less

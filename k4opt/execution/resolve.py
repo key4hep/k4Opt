@@ -1,10 +1,10 @@
-"""A problem's geometry, resolved once: the geometry it starts from discovered, and the attribute
-every value it writes there for every candidate (each checked to hold a quantity of the kind
-written there) and every geometry destination of its parameters sets."""
+"""The geometry of the engine's model, resolved once: the geometry it starts from discovered, and
+the attribute that every value written there for every candidate and every geometry destination of
+its parameters sets. Whether each value is a quantity of the kind the detector holds there is the
+study check's (:mod:`k4opt.plan.check`)."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from k4opt.execution.errors import ProblemConfigError
@@ -20,7 +20,6 @@ from k4opt.geometry import (
     TargetError,
 )
 from k4opt.geometry import Parameter as GeometryParameter
-from k4opt.geometry.dimensions import described, read_in
 
 
 def resolve(spec: ProblemSpec, root: Path) -> ResolvedProblem:
@@ -33,7 +32,7 @@ def resolve(spec: ProblemSpec, root: Path) -> ResolvedProblem:
     catalog = source.discover()
     fixed: dict[tuple[str, str, str], str] = {}  # each attribute: where the problem writes it
     set_targets: list[GeometryParameter] = []
-    for reference, text in spec.geometry_set.items():
+    for reference in spec.geometry_set:
         where = f"geometry.set: {reference!r}"
         target = _lookup(catalog, source, canonical_reference(reference), where)
         attribute = (target.file, target.locator, target.attribute)
@@ -44,7 +43,6 @@ def resolve(spec: ProblemSpec, root: Path) -> ResolvedProblem:
                 "keep one of them"
             )
         fixed[attribute] = f"geometry.set {reference!r}"
-        _check_unit(catalog, target, text, where)
         set_targets.append(target)
     owner: dict[tuple[str, str, str], str] = {}  # each attribute: the parameter that sets it
     targets: list[GeometryParameter] = []
@@ -70,47 +68,6 @@ def resolve(spec: ProblemSpec, root: Path) -> ResolvedProblem:
         owner[attribute] = parameter.name
         targets.append(target)
     return ResolvedProblem(spec, root, source, catalog, tuple(targets), tuple(set_targets))
-
-
-_UNITS = (
-    "um",
-    "mm",
-    "cm",
-    "m",
-    "mrad",
-    "rad",
-    "deg",
-    "MeV",
-    "GeV",
-    "TeV",
-    "ns",
-    "ms",
-    "s",
-    "tesla",
-)
-"""The units a fix may suggest."""
-
-
-def _check_unit(catalog: Catalog, target: GeometryParameter, text: str, where: str) -> None:
-    """Raise :class:`ProblemConfigError` if the expression ``text`` the problem writes at
-    ``target`` is no quantity of the kind the geometry holds there: a number without a unit for
-    ``5.1*mm``, which DD4hep would read as cm, or an energy for a length."""
-    held = catalog.dimension(target.value)
-    if not held:  # not known, or a number, which may stand for anything
-        return
-    dimension = catalog.dimension(text)
-    if dimension is None or dimension == held or not text.strip("+-0. "):  # 0 is 0 in any unit
-        return
-    named = [*re.findall(r"[A-Za-z]+", target.value), "mm", "GeV", "deg", "ns", "tesla"]
-    unit = next((u for u in named if u in _UNITS and catalog.dimension(u) == held), None)
-    if not dimension:
-        what = f"{text!r} has no unit, so DD4hep would read it in {read_in(held)}"
-    else:
-        what = f"{text!r} is {described(dimension)}"
-    fix = "" if unit is None else f"; write e.g. '5*{unit}'"
-    raise ProblemConfigError(
-        f"{where} is {target.value!r} in {target.file}, {described(held)}, but {what}" + fix
-    )
 
 
 def _lookup(

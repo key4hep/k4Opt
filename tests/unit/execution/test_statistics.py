@@ -175,22 +175,6 @@ def test_a_seed_follows_the_events_of_a_sample_and_nothing_else_of_it() -> None:
     assert read(["a.root", "b.root"]) != read(["b.root", "a.root"])
 
 
-def test_the_candidates_that_vary_the_energy_of_the_gun_have_one_seed() -> None:
-    doc = measured(description())
-    del doc["samples"]["gamma"]["generation"]["energy"]
-    doc["parameters"]["energy"] = {
-        "targets": {"generation": "energy"},
-    }
-    given = spec(doc)
-    statistics = Statistics(42, {"gamma": 3})
-    made = [
-        configure(given, {"ecal_cell_size": 6.0, "energy": energy}, statistics).samples["gamma"]
-        for energy in (5.0, 50.0)
-    ]
-    assert made[0].stages["generation"] != made[1].stages["generation"]
-    assert made[0].stages["simulation"] == made[1].stages["simulation"]
-
-
 def test_a_dry_run_is_given_statistics_that_seed_every_stage_that_draws() -> None:
     given = spec()
     assert probing(given) == Statistics(0, {"gamma": 1})

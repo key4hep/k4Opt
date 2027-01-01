@@ -6,11 +6,13 @@ k4opt is organized in components, each a subpackage with its own public API (`__
 errors, command group and tests. Imports go one way, which a unit test enforces:
 
 ```text
+init, auth                           a new workspace, and a Kerberos ticket kept valid
 geometry, ddsim, k4run, software     the tools: copies of a detector, programs, the software they run on
 study, measurement, strategy ─ plan  what a study file and its classes say, and what follows from it
 execution model ─ record             what the tasks of candidates are, and what they did
 execution                            the simulations, reconstructions and measurements of candidates
 run                                  a study from beginning to end, and the commands
+hub                                  what k4OptHub holds, for k4Opt Studio
 ```
 
 | Component | Responsibility |
@@ -27,10 +29,11 @@ run                                  a study from beginning to end, and the comm
 | `record` | What a candidate ran and measured (`summary.json`), written from the results of its tasks. |
 | `execution` | Run the tasks of candidates on workers or as batch jobs, each once. Its model (`spec`, `stages`, `statistics`, `tasks`, `results`, `errors`, `candidate`, `contract`, `resolve`) uses nothing of the rest of the engine, and `record` uses it. `run` builds the model's `ProblemSpec` of a checked study (`run/spec.py`) and opens a session on it. |
 | `run` | Run a study (`k4opt run`): its candidates, the keys of its results, and going on. |
+| `hub` | Write what a k4OptHub checkout holds as one file for k4Opt Studio (`k4opt hub export`). |
 
 Shared modules at the top level (`errors`, `fields`, `frozen`, `yamlio`, `xmlio`, `jsonio`,
-`hashing`, `revision`, `workspace`, `usercode`, `credentials`, `program`, `terminal`) serve all
-components. A component uses another only through its public API or its non-underscore modules.
+`hashing`, `revision`, `workspace`, `usercode`, `credentials`, `program`, `terminal`, `edm4hep`,
+`event_files`, `xrootd`) serve all components. A component uses another only through its public API or its non-underscore modules.
 [k4Opt Studio](studio.md) (`studio/`) is not a component.
 
 ## Design decisions

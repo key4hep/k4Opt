@@ -172,6 +172,9 @@ def _quantity(text: str):  # type: ignore[no-untyped-def]
         (R0, "1 GeV", "is a length in the detector, 127*mm, got 1*GeV"),
         (R0, "5", "is a length in the detector, 127*mm, got 5, which would be read in cm"),
         ("Study_window", "1 mm", "Study_window is a time in the detector"),
+        ("Study_window", "3", "got 3, which would be read in s"),
+        ("SolenoidField", "2", "is a magnetic field in the detector, 2*tesla, got 2, which would"),
+        ("Study_area", "4", "25*mm2, got 4, which would be read in a unit of its own"),
         ("constants.nothing", "1 mm", "constants.nothing"),
     ],
 )
@@ -263,6 +266,17 @@ def test_an_expression_of_other_constants(checked: Make) -> None:
     assert settings["radius"] == "402 mm"
 
 
+@pytest.mark.parametrize(
+    ("text", "length"),
+    [("1*cm", "10 mm"), ("0", "0 mm"), ("2*SharedThickness", "2 mm"), ("0.5*cm + 1*mm", "6 mm")],
+)
+def test_a_length_written_as_the_detector_writes_one(checked: Make, text: str, length: str) -> None:
+    found = checked(detector(f"{R1}: {text}", hits=f"events: g, radius: {{geometry: {R1}}}"))
+    [measured] = found.plan.measurements.values()
+    settings = settings_with(measured, candidate_of(found.plan, {}), found.catalog)
+    assert settings["radius"] == length
+
+
 def test_an_expression_of_a_constant_that_is_defined_later(refused) -> None:  # type: ignore[no-untyped-def]
     error = refused(detector(f"{R0}: {R1}/4"))
     assert error.message.endswith(f"uses {R1}, which the detector defines only after it")
@@ -279,13 +293,6 @@ def test_a_material(checked: Make, refused) -> None:  # type: ignore[no-untyped-
     error = refused(study(scan("[Air, Silicium]", place)))
     assert error.message == f"the detector has no material Silicium, which {place} would be"
     assert "Silicon" in error.hint
-
-
-def test_a_zero_is_a_length(checked: Make) -> None:
-    found = checked(detector(f"{R0}: 0", hits=f"events: g, radius: {{geometry: {R0}}}"))
-    [measured] = found.plan.measurements.values()
-    settings = settings_with(measured, candidate_of(found.plan, {}), found.catalog)
-    assert settings["radius"] == "0 mm"
 
 
 def test_a_quantity_beside_a_unit_of_the_detector(
@@ -789,7 +796,7 @@ def test_the_files_that_are_needed_are_kept(checked: Make, files: Files) -> None
         ("b.root, events_per_point: 50, skip: 60", "hold 20 events after the first 60, and the st"),
         ("none.root", "none.root"),
         ("'none*.root'", "none*.root"),
-        ("b.txt", "b.txt"),
+        ("b.txt", "samples.a.reconstructed: 'b.txt' is no EDM4hep file"),
     ],
 )
 def test_files_that_do_not_hold_enough(  # type: ignore[no-untyped-def]

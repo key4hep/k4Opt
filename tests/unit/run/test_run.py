@@ -595,3 +595,28 @@ def test_a_detector_file_the_compact_includes_that_changed_is_named(
         "a new study that takes over what is still the same: "
         "k4opt run space/a.yaml --output space/runs/a-2 --reuse space/runs/a"
     )
+
+
+def test_a_scan_of_a_simulation_option(root: Path, run: Run) -> None:
+    text = f"{ONE}parameters: {{c: {{sets: simulation.physics.rangecut}}}}\n"
+    lines = run(text + "scan: {c: [0.5 mm, 1 mm]}\n")
+    assert outcomes(lines) == ["complete", "complete"]
+    assert simulated(root) == 4
+    commands = [path.read_text() for path in (root / "runs" / "a").rglob("ddsim.json")]
+    assert sum("--physics.rangecut=0.5*mm" in each for each in commands) == 2
+
+
+def test_an_angle_of_the_detector_written_with_pi(
+    tmp_path: Path, root: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    geometry = tmp_path / "geo"
+    shutil.copytree(MINI_GEO, geometry)
+    compact = geometry / MINI_COMPACT
+    text = compact.read_text().replace(
+        '<constant name="world_side"',
+        '<constant name="tilt" value="45*deg"/><constant name="world_side"',
+    )
+    compact.write_text(text)
+    monkeypatch.setenv("K4GEO", str(geometry))
+    [line] = run(f"{ONE}parameters:\n  t: {{sets: geometry.tilt, value: pi/4}}\n")
+    assert line["outcome"] == "complete", line["why"]
