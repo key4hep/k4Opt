@@ -113,3 +113,20 @@ def test_a_command_starts_again_as_it_was_given(given: list[str]) -> None:
     args = parser.parse_args(["run", *given])
     again = parser.parse_args(argv_of(args))
     assert vars(again) == vars(args)
+
+
+@pytest.mark.parametrize("damage", ["{", '{"schema": 3}', "[]", "", "\xff"])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["run", "a.yaml", "--workers", "inline"],
+        ["publish", "runs/a", "--to", "p"],
+    ],
+)
+def test_a_damaged_study_json_is_said_in_a_line(damage: str, argv: list[str]) -> None:
+    assert command("run", "a.yaml", "--workers", "inline")[0] == 0
+    Path("runs/a/study.json").write_bytes(damage.encode("latin-1"))  # "\xff" is no UTF-8
+    code, out, err = command(*argv)
+    assert code == 1 and "Traceback" not in out + err, err
+    [line] = err.splitlines()
+    assert "runs/a/study.json" in line or "runs/a was not run by this k4opt" in line, line

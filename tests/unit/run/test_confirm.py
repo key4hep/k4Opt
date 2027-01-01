@@ -300,3 +300,25 @@ def test_events_of_files_for_a_confirmation(root: Path) -> None:
     [again] = confirmed(root)
     then = read_results(root / "runs/a")[again["candidate"]]["measured"]["n"]["key"]["events"]
     assert again["measured"]["n"]["key"]["events"] != then
+
+
+def test_a_confirmation_past_the_end_of_the_files_fails_and_says_why(root: Path) -> None:
+    events = {"events": [[1, 2]] * 8, "others": ["InnerTrackerBarrelCollection"]}
+    (root / "a.root").write_text(json.dumps(events))
+    text = study("trials: 2", objectives="[{maximize: n.size}]").replace(
+        "samples:\n  g: {particle: gamma, energy: 1 GeV, theta: 90 deg}\n",
+        "samples:\n  g: {simulated: a.root}\n",
+    )
+    (root / "a.yaml").write_text(text.replace("events_per_point: 3", "events_per_point: 4"))
+    code, _, err = command("run", root / "a.yaml", "--workers", "inline")
+    assert code == 0, err
+    # one more trial is the best: it is confirmed on the events after those of the first
+    (root / "a.yaml").write_text((root / "a.yaml").read_text().replace("trials: 2", "trials: 3"))
+    code, _, err = command("run", root / "a.yaml", "--workers", "inline")
+    assert code == 0 and "Traceback" not in err, err
+    first, second = sorted(confirmed(root), key=lambda line: line["round"])
+    assert first["outcome"] == "complete" and second["candidate"] == 3
+    assert (second["outcome"], second["why"]) == (
+        "failed",
+        "the files of g hold 8 events, and confirm 2 reads 12",
+    )

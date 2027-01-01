@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -16,7 +17,7 @@ import pytest
 
 from k4opt import jsonio
 from k4opt.execution import RunError
-from k4opt.run.lock import Lock
+from k4opt.run.lock import Lock, terminate_as_interrupt
 from tests.support.common import tree_digest
 from tests.support.geometry import MINI_COMPACT
 from tests.support.in_place import K4OPT
@@ -94,3 +95,28 @@ def test_of_processes_that_start_one_study_at_once_one_runs_it(
     assert 0 in [code for _, code in said], said
     assert all(b"the study is in use: " in err for err, code in said if code), said
     assert len((root / "runs" / "a" / "results.jsonl").read_text().splitlines()) == 2
+
+
+def signaled(signum: int) -> None:
+    os.kill(os.getpid(), signum)
+    signal.pause()  # what the kernel delivers at once: not reached once it stops
+
+
+@pytest.mark.parametrize("ignored", [False, True])
+def test_a_hangup_stops_as_ctrl_c_does_unless_it_is_ignored(ignored: bool) -> None:
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN if ignored else signal.SIG_DFL)
+    try:
+        with terminate_as_interrupt():
+            if ignored:  # nohup: it goes on
+                os.kill(os.getpid(), signal.SIGHUP)
+            else:
+                with pytest.raises(KeyboardInterrupt, match=f"signal {signal.SIGHUP}"):
+                    signaled(signal.SIGHUP)
+                # a second one, as the shell and the kernel may each send, is not a second stop
+                os.kill(os.getpid(), signal.SIGHUP)
+            assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+            with pytest.raises(KeyboardInterrupt, match=f"signal {signal.SIGTERM}"):
+                signaled(signal.SIGTERM)
+        assert signal.getsignal(signal.SIGHUP) is (signal.SIG_IGN if ignored else signal.SIG_DFL)
+    finally:
+        signal.signal(signal.SIGHUP, before)

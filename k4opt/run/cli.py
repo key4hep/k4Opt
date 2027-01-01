@@ -45,7 +45,7 @@ from k4opt.run.running import RUNS, Told
 from k4opt.run.search import best_of, strategy_of
 from k4opt.run.sheet import LARGEST
 from k4opt.run.show import candidate_shown, place_of, study_shown, told_candidate, told_study
-from k4opt.run.study import is_study, recorded, refuse_changed, refuse_used, run
+from k4opt.run.study import changed, is_study, recorded, refuse_changed, refuse_used, run
 from k4opt.strategy import Strategy
 from k4opt.study import Document, StudyError, json_schema, load
 from k4opt.study.reading import Map
@@ -444,7 +444,12 @@ def _allowed(args: argparse.Namespace, output: Path, workers: Workers | None) ->
             sample: [InputFile(_place(f["path"]), f["events"], f["stat"]) for f in files]
             for sample, files in recorded(output)["files"].items()
         }
-    return check(plan, listed)
+    try:
+        return check(plan, listed)
+    except StudyError as exc:
+        if exc.code != "file-changed":
+            raise
+        raise changed([exc.message], document, output, args.argv) from None
 
 
 def _limited(document: Document) -> list[str]:

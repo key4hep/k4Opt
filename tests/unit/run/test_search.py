@@ -317,3 +317,26 @@ def test_proposals_that_are_lost(root: Path, run: Run) -> None:
     (root / "runs" / "a" / "proposals.jsonl").unlink()
     code, _, err = command_again(root, radius(trials=2))
     assert code == 1 and "does not hold all candidates of results.jsonl" in err
+
+
+@pytest.mark.parametrize(
+    ("minimize", "best", "confirmed"),
+    [([True, False], [1, 2], [1, 2]), ([False, True], [1, 3], [1, 3]), ([False], [3], [3, 2, 1])],
+)
+def test_the_best_in_mixed_directions_are_of_feasible_candidates_alone(
+    minimize: list[bool], best: list[int], confirmed: list[int]
+) -> None:
+    from k4opt.run.search import best_of, to_confirm
+
+    values = [(2, 1), (3, 5), (4, 4), (0, 9), (9, 0)]  # 4 and 5 would beat the others
+    outcomes = ["complete"] * 3 + ["infeasible", "failed"]
+    lines = [
+        {
+            "candidate": number,
+            "outcome": outcome,
+            "objectives": [{"value": value} for value in pair[: len(minimize)]],
+        }
+        for number, (outcome, pair) in enumerate(zip(outcomes, values, strict=True), start=1)
+    ]
+    assert best_of(minimize, lines) == best
+    assert to_confirm(minimize, lines, 5) == confirmed

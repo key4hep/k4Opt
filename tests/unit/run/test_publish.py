@@ -159,10 +159,13 @@ def test_what_is_no_study_or_no_catalog_is_refused(root: Path, run: Run, tmp_pat
                 {"id": "a", "published": "2027", "snapshot": {}},
             )
         ),
+        ('{"format": "k4opt.catalog/1", "studies": [1]}', "is damaged"),
+        ("{", "catalog.json cannot be read: Expecting property name"),
+        ("[]", "is no catalog of k4opt"),
     ):
         (tmp_path / "q" / "catalog.json").write_text(text)
         code, _, err = command("publish", root / "runs/scan", "--to", tmp_path / "q")
-        assert code == 1 and said in err and "Traceback" not in err
+        assert code == 1 and said in err and len(err.splitlines()) == 1, err
 
 
 def test_every_study_is_checked_before_the_effects_of_one_are_made(

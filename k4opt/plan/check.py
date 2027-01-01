@@ -150,7 +150,7 @@ def check(
             new = {as_given(str(each)) for each in paths} - known
             if new and sample.events is None:  # else it never read all of them
                 notes.append(f"{name} has {len(new):,} new files, which are not used")
-            paths = _unchanged(sample, listed[name])
+            paths = _unchanged(sample, listed[name], plan.document.root)
         if sample.source == "generated":
             files[name] = _generated(sample, paths, _needed(plan, sample))
         else:
@@ -878,13 +878,16 @@ def _in_workspace(written: tuple[str, ...], root: Path) -> list[xrootd.Place]:
     return found
 
 
-def _unchanged(sample: Sample, files: Sequence[InputFile]) -> list[xrootd.Place]:
-    """The paths of ``files``, which are those that they were."""
+def _unchanged(sample: Sample, files: Sequence[InputFile], root: Path) -> list[xrootd.Place]:
+    """The paths of ``files``, which are those that they were; those in the workspace ``root``
+    are named from it."""
     for file in files:
         there = None if xrootd.is_url(str(file.path)) else stat_of(file.path)
         if there is not None and file.stat is not None and there[:2] != tuple(file.stat[:2]):
-            message = f"{file.path}, a file of {sample.name}, changed since the study was started"
-            raise _error("file-missing", message, sample.place)
+            inside = Path(file.path).is_relative_to(root)
+            shown = os.path.relpath(file.path, root) if inside else file.path
+            message = f"{shown}, a file of {sample.name}, was edited"
+            raise _error("file-changed", message, sample.place)
     return [file.path for file in files]
 
 

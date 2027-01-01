@@ -327,7 +327,7 @@ def _same_study(
     document = checked.plan.document
     edited = refuse_changed(study, document, output, repeat_failed=repeat_failed, command=command)
     if study["definition"] != _definition(problem, rows):
-        raise _changed(["what its files or its detector make of it"], document, output, command)
+        raise changed(["what its files or its detector make of it"], document, output, command)
     return edited
 
 
@@ -361,7 +361,7 @@ def refuse_changed(
     if not changes and _varied(study["document"]) != _varied(document.data):
         changes = ["the order of what is varied"]  # which that of its candidates follows
     if changes:
-        raise _changed(list(dict.fromkeys(changes + edited)), document, output, command)
+        raise changed(list(dict.fromkeys(changes + edited)), document, output, command)
     if edited and not repeat_failed:
         files = " and ".join(each.removesuffix(" was edited") for each in edited)
         raise RunError(
@@ -395,9 +395,11 @@ def _varied(document: Mapping[str, Any]) -> list[list[str]]:
     return [list(each or ()) for each in (*blocks, (search.get("inner") or {}).get("parameters"))]
 
 
-def _changed(
+def changed(
     changes: Sequence[str], document: Document, output: Path, command: Sequence[str]
 ) -> RunError:
+    """The error that the study of ``document`` in ``output`` does not go on: ``changes``, with
+    the commands that follow from ``command``, the one given."""
     more = f", and {len(changes) - 3} more" if len(changes) > 3 else ""
     return RunError(
         f"the study changed since it was started: {'; '.join(changes[:3])}{more}. A study is "
@@ -493,4 +495,4 @@ def _short(data: object) -> str:
     return text if len(text) <= 60 else f"{text[:57]}..."
 
 
-__all__: Sequence[str] = ("is_study", "recorded", "refuse_changed", "refuse_used", "run")
+__all__: Sequence[str] = ("changed", "is_study", "recorded", "refuse_changed", "refuse_used", "run")

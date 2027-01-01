@@ -46,6 +46,7 @@ Code = Literal[
     "class-invalid",  # a class that cannot be loaded, or is no measurement
     "check-failed",  # what the check of a class refuses
     "file-missing",  # a file, or a variable of its path, that is not there
+    "file-changed",  # a file of events that changed since the study was started
     "detector-invalid",  # a detector that cannot be read
     "collection-missing",  # what the events do not hold, or hold as another type
 ]

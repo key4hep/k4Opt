@@ -4,16 +4,21 @@ was started from: the whole command, on this machine and with jobs of the fake S
 
 from __future__ import annotations
 
+import argparse
 import hashlib
+import io
 import json
 import os
+import re
 import subprocess
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from k4opt.errors import K4OptError
 from tests.support.fake_slurm import FakeSlurm
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.shell import Shell, write
@@ -258,3 +263,100 @@ def test_a_fixed_class_measures_with_the_other_files_as_they_were(
     workspace = Path(copy["root"]) / copy["workspace"]
     assert (workspace / "calibration.txt").read_text() == "1\n"
     assert not (workspace / "studies" / "debug.yaml").exists()
+
+
+@pytest.mark.parametrize(
+    ("on", "options", "said"),
+    [
+        ("big", {}, "Slurm would not take a job of this profile: sbatch: error: Memory spec"),
+        ("slurm", {"workers": 2}, "--workers is for this machine; 'slurm' runs batch jobs"),
+        ("slurm", {"jobs": None}, "profile 'slurm' does not say how many jobs to submit at once"),
+        ("local", {"runtime": 60}, "--runtime is for a batch profile; 'local' runs on this"),
+    ],
+)
+def test_what_jobs_cannot_do_is_refused_before_anything_is_copied(
+    tmp_path: Path,
+    slurm: FakeSlurm,
+    monkeypatch: pytest.MonkeyPatch,
+    on: str,
+    options: dict[str, Any],
+    said: str,
+) -> None:
+    from k4opt.execution import cli
+    from k4opt.execution.batch import _mounts
+
+    monkeypatch.setattr(_mounts, "local_paths", lambda paths, mountinfo=None: [])
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PATH", f"{slurm.bin}:{os.environ['PATH']}")
+    profiles = tmp_path / "profiles.yaml"
+    jobs = "" if options.get("jobs", 1) is None else "jobs: 1, "
+    profiles.write_text(
+        "schema_version: k4opt.profiles/v1alpha1\nprofiles:\n"
+        f"  slurm: {{backend: slurm, {jobs}runtime: 1h, resources: {{memory: 1GB}}}}\n"
+        "  big: {backend: slurm, jobs: 1, runtime: 1h, resources: {memory: 900GB}}\n"
+    )
+    monkeypatch.setenv("K4OPT_PROFILES", str(profiles))
+    slurm.configure(max_memory=4096)
+    study = tmp_path / "study.yaml"
+    study.write_text("a study\n")
+    given = {"workers": None, "jobs": None, "runtime": None, "memory": None} | options
+    args = argparse.Namespace(study=str(study), on=on, output=str(tmp_path / "runs/s"), **given)
+    with pytest.raises(K4OptError, match=re.escape(said)):
+        cli.placed(args, "inline", io.StringIO(), check=lambda workers: None)
+    assert not (tmp_path / "runs").exists()
+
+
+@pytest.mark.parametrize(
+    ("python", "probed", "variables", "said"),
+    [
+        (None, None, {}, "HTCondor jobs cannot be submitted from here: no Python here has"),
+        (None, None, {"APPTAINER_CONTAINER": "x"}, "this shell runs inside a container (Apptaine"),
+        ("py", (None, ["not found"]), {}, "py, which runs HTCondor's helper, does not run here"),
+        (
+            "py",
+            (1, ["ERROR: Unauthorized 401"]),
+            {},
+            "You have no valid Kerberos ticket, which HTCondor, EOS and AFS need",
+        ),
+    ],
+)
+def test_where_htcondor_jobs_cannot_be_submitted_from_it_is_said(
+    monkeypatch: pytest.MonkeyPatch,
+    python: str | None,
+    probed: tuple[int | None, list[str]] | None,
+    variables: dict[str, str],
+    said: str,
+) -> None:
+    from k4opt.execution import _placement
+
+    for name in ("APPTAINER_CONTAINER", "SINGULARITY_CONTAINER"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(_placement, "_probed", lambda _: probed)
+    monkeypatch.setattr(_placement, "_no_ticket", lambda: True)
+    with pytest.raises(K4OptError, match=re.escape(said)):
+        _placement.check_submitter(python)
+
+
+def test_a_coordinator_that_is_killed_leaves_no_job_and_the_study_goes_on(
+    tmp_path: Path, slurm: FakeSlurm
+) -> None:
+    scan = Scan(tmp_path, slurm)
+    study = scan.start("slurm")
+    deadline = time.monotonic() + 120
+    while not slurm.jobs.live():
+        assert study.poll() is None and time.monotonic() < deadline, study.communicate()[0]
+        time.sleep(0.05)
+    study.terminate()
+    said, _ = study.communicate(timeout=60)
+    assert study.returncode != 0 and not slurm.jobs.live(), said
+    said, _ = (goes_on := scan.start("slurm")).communicate(timeout=120)
+    assert goes_on.returncode == 0, said
+    lines = [json.loads(line) for line in (scan.output / "results.jsonl").read_text().splitlines()]
+    found = {
+        line["values"]["x"]: line["measured"]["it"]["metrics"]["a"]["values"][0]["value"]
+        for line in lines
+        if line["outcome"] == "complete"
+    }
+    assert found == {"1 mm": 1, "2 mm": 2, "3 mm": 3}

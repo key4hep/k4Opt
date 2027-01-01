@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 from collections.abc import Callable
@@ -19,6 +20,7 @@ from k4opt.run.running import again, elsewhere
 from k4opt.study import load
 from k4opt.workspace import copied
 from tests.support import stack
+from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.in_place import K4OPT
 from tests.support.stack import alive, eventually
 from tests.unit.run.conftest import (
@@ -576,3 +578,20 @@ def test_a_curve_is_keyed_by_the_samples_the_class_holds(root: Path) -> None:
         ("2 GeV", 1.0),
         ("3 GeV", 1.0),
     ]
+
+
+@pytest.mark.parametrize("name", ["tracker.xml", "../common/common_extra.xml"])
+def test_a_detector_file_the_compact_includes_that_changed_is_named(
+    tmp_path: Path, root: Path, run: Run, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    geometry = tmp_path / "geo"
+    shutil.copytree(MINI_GEO, geometry)
+    monkeypatch.setenv("K4GEO", str(geometry))
+    run(ONE)
+    edited = (geometry / MINI_COMPACT).parent / name
+    edited.write_text(edited.read_text() + "<!-- edited -->\n")
+    assert refused(root, ONE) == (
+        "the detector changed since hits was measured for candidate 1. Undo the change, or start "
+        "a new study that takes over what is still the same: "
+        "k4opt run space/a.yaml --output space/runs/a-2 --reuse space/runs/a"
+    )

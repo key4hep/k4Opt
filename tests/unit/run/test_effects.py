@@ -95,6 +95,53 @@ def test_a_search_of_a_part_of_the_combinations_is_predicted_with_a_band() -> No
     assert curve["high"][middle] - curve["low"][middle] == pytest.approx(0.68 * a, abs=0.05)
 
 
+def test_the_same_value_everywhere_is_flat_or_says_so() -> None:
+    axes = (Axis("a", (1, 2)), Axis("b", ("x", "y"), choices=True))
+    found, _ = analyzed(of(axes, list(itertools.product((1, 2), ("x", "y"))), lambda *_: 5.0))
+    assert found["status"] == "exact" and [c["mean"] for c in found["one"]] == [[5.0, 5.0]] * 2
+    points = [(random.Random(n).random(), n / 20) for n in range(20)]
+    found, problem = analyzed(of(unit(2), points, lambda *_: 5.0))
+    assert (found["status"], found["reason"], found["one"], problem) == (
+        "measured",
+        "constant",
+        [],
+        None,
+    )
+
+
+def test_a_choice_in_a_search_has_the_average_of_each_of_its_values() -> None:
+    pytest.importorskip("sklearn")
+    rng = random.Random(2)
+    axes = (Axis("x", range=(0.0, 1.0)), Axis("c", ("a", "b", "c"), choices=True))
+    points = [(rng.random(), rng.choice("abc")) for _ in range(90)]
+    offset = {"a": 0.0, "b": 3.0, "c": 1.0}
+    found, problem = analyzed(of(axes, points, lambda x, c: x + offset[c]))
+    assert problem is None and found["status"] == "predicted"
+    curve = found["one"][1]
+    assert curve["grid"] == ["a", "b", "c"]
+    assert [m - curve["mean"][0] for m in curve["mean"]] == pytest.approx([0, 3, 1], abs=0.1)
+
+
+def test_a_model_that_predicts_too_little_is_not_shown_and_says_why() -> None:
+    pytest.importorskip("sklearn")
+    rng = random.Random(3)
+    points = [(rng.random(), rng.random()) for _ in range(60)]
+    noise = {point: rng.gauss(0, 1) for point in points}
+    found, problem = analyzed(of(unit(2), points, lambda *p: noise[p]))
+    assert problem is None and (found["status"], found["reason"]) == ("measured", "skill")
+    assert found["skill"] is None or found["skill"] < effects.SHOWN
+    assert found["one"] == [] and found["used"] == 60
+
+
+def test_a_model_is_fitted_to_at_most_so_many_trials(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("sklearn")
+    monkeypatch.setattr(effects, "MOST_TRIALS", 40)
+    rng = random.Random(4)
+    points = [(rng.random(), rng.random()) for _ in range(100)]
+    found, _ = analyzed(of(unit(2), points, lambda a, b: a + 2 * b))
+    assert (found["status"], found["used"], found["configurations"]) == ("predicted", 40, 100)
+
+
 def test_without_scikit_learn_a_search_has_its_measurements_and_says_so(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

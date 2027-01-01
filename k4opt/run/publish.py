@@ -186,6 +186,11 @@ def _study(directory: Path) -> dict[str, Any]:
         )
     try:
         study: dict[str, Any] = json.loads((directory / "study.json").read_text(encoding="utf-8"))
+    except ValueError as exc:  # no JSON, or no UTF-8: a write cut off
+        raise PublicationError(f"{directory / 'study.json'} is damaged: {exc}") from None
+    except OSError as exc:
+        raise PublicationError(f"{directory} cannot be read: {exc.strerror or exc}") from None
+    try:
         if study.get(AGAIN):
             raise PublicationError(
                 f"{directory} is being measured again with a fixed class: finish it with the same "
@@ -200,8 +205,6 @@ def _study(directory: Path) -> dict[str, Any]:
             raise PublicationError(
                 f"{directory}: give the study a title and a description to publish it"
             )
-    except OSError as exc:
-        raise PublicationError(f"{directory} cannot be read: {exc.strerror or exc}") from None
     except (KeyError, TypeError, ValueError, AttributeError):
         raise PublicationError(f"{directory} was not run by this k4opt: run it again") from None
     return study
@@ -223,12 +226,6 @@ def _export(
         why.append(f"{where}: published as a note saying so")
 
     try:
-        study = json.loads((directory / "study.json").read_text(encoding="utf-8"))
-        if isinstance(study, dict) and study.get(AGAIN):
-            raise PublicationError(
-                f"{directory} is being measured again with a fixed class: finish it with the same "
-                "k4opt run command first"
-            )
         written = exported(directory, warn, status=status)
         commands = written.pop("commands", None)
         data: dict[str, Any] = cleaned(written, "results", hold)  # type: ignore[assignment]

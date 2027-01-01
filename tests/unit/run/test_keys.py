@@ -12,7 +12,8 @@ import pytest
 from k4opt.run.compare import _study, compared
 from tests.support.geometry import MINI_COMPACT
 from tests.unit.run.conftest import HEAD, RADIUS, command, results, workspace
-from tests.unit.run.test_files import from_copies
+from tests.unit.run.test_files import EVENTS as HITS_OF
+from tests.unit.run.test_files import FILES, from_copies
 
 type Run = Callable[..., list[dict[str, Any]]]
 
@@ -300,6 +301,34 @@ def test_another_study_serves_where_everything_is_the_same(
     [line] = run(text, "--reuse", root / "runs/first", name="second")
     assert line["outcome"] == "complete", line["why"]
     assert made_here(root / "runs/second") == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "name", "sample", "old", "new", "measurement"),
+    [
+        (STUDY, "zh.hepmc", "zh", "E 1 0 0", "E 1 2 0", "yield"),
+        (FILES, "a.root", "g", "[3]", "[3, 4]", "hits"),
+    ],
+)
+def test_an_edited_file_of_events_changes_their_key_and_the_study_does_not_go_on(
+    root: Path, run: Run, text: str, name: str, sample: str, old: str, new: str, measurement: str
+) -> None:
+    if name == "a.root":
+        (root / name).write_text(HITS_OF)
+    [then] = run(text)
+    (root / name).write_text((root / name).read_text().replace(old, new))
+    [now] = run(text, name="second")
+    assert changes(then, now) == {measurement: {"events"}}
+    (root / "a.yaml").write_text(text)
+    code, out, _ = command("run", root / "a.yaml", "--workers", "inline", "--json")
+    message = json.loads(out)["error"]["message"]
+    assert (
+        code == 1
+        and message.startswith(
+            f"the study changed since it was started: {name}, a file of {sample}, was edited. "
+        )
+        and message.endswith("--reuse space/runs/a")
+    )
 
 
 def test_the_content_of_a_file_of_the_simulation_counts_for_reuse(root: Path, run: Run) -> None:
