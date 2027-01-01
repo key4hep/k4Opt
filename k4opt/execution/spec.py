@@ -25,7 +25,6 @@ from k4opt.frozen import freeze as _freeze_json
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.xmlio import Edit
-from k4opt.yamlio import Source
 
 SCHEMA_VERSION = "k4opt.problem/v1alpha1"
 
@@ -341,7 +340,7 @@ class Stage:
     first one) and ``seed`` (of ddsim's or the job's random numbers), and
     ``edits`` (what one candidate writes into the files of the directory such a stage runs a private
     copy of, :class:`~k4opt.xmlio.Edit`, in the order of the parameters' destinations), are only a
-    candidate's stage's (:func:`~k4opt.problem.candidate.configure`, from a study's
+    candidate's stage's (:func:`~k4opt.execution.candidate.configure`, from a study's
     :class:`~k4opt.execution.statistics.Statistics`), never the problem's. A generation given as a
     ``file`` (a path; a relative one is read from the problem file's directory) is not run: the file
     is its output. Which executors and options are valid is checked by
@@ -790,20 +789,17 @@ def pending(parameters: tuple[Parameter, ...], sample: str) -> dict[str, frozens
 
 @dataclass(frozen=True, slots=True)
 class ResolvedProblem:
-    """A problem as loaded from its file: its definition (``spec``), the file (``path``,
-    absolute), the root of its workspace (``root``, :mod:`k4opt.workspace`), against which every
-    relative path it names is read, the files it was composed of (``sources``,
-    :func:`k4opt.yamlio.compose`), the geometry it starts from, discovered once (``source``,
-    ``catalog``), and the attribute each geometry destination sets, in the order of
+    """A problem with its geometry resolved (:func:`k4opt.execution.resolve.resolve`): its
+    definition (``spec``), the root of its workspace (``root``, :mod:`k4opt.workspace`), against
+    which every relative path it names is read, the geometry it starts from, discovered once
+    (``source``, ``catalog``), and the attribute each geometry destination sets, in the order of
     :attr:`ProblemSpec.geometry_destinations` (``targets``)."""
 
     spec: ProblemSpec
-    path: Path
     root: Path
     source: GeometrySource
     catalog: Catalog
     targets: tuple[GeometryParameter, ...]
-    sources: tuple[Source, ...] = ()
     # the reference value of each parameter that has one, by name, in problem order: its
     # ``default``, or what the geometry holds for one whose default is the geometry's
     defaults: Mapping[str, str | bool | Number] = field(default_factory=lambda: FrozenMap({}))

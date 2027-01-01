@@ -22,13 +22,13 @@ from k4opt.execution._baseline import Baseline
 from k4opt.execution._kept import read_stage, stage_files
 from k4opt.execution._reuse import Reuse, run_directories
 from k4opt.execution.errors import InfrastructureLossError
-from k4opt.problem import load_problem
 from k4opt.program import Observation
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.record.signature import digest
 from tests.support import simulation, stack
 from tests.support.alone import evaluate_in
 from tests.support.problems import statistics
+from tests.support.specs import open_spec, spec_of
 from tests.support.tracing import needs_tracing
 from tests.unit.execution.session.conftest import RADIUS
 from tests.unit.execution.session.test_reconstruction import fake, job, reco_file
@@ -80,7 +80,7 @@ def interrupt(monkeypatch: pytest.MonkeyPatch) -> Interrupt:
 
         with monkeypatch.context() as patched:
             patched.setattr(_session, "publish", stopped)
-            with EvaluationSession.open(problem, observe=observe) as session:
+            with open_spec(problem, observe=observe) as session:
                 session.recover({output: request.get("run", TRIAL)})
                 with pytest.raises(KeyboardInterrupt):
                     evaluated(session, output, **request)
@@ -95,7 +95,7 @@ def events_of(run: Path, stage: str = SIMULATION) -> Path:
 
 
 def checked(problem: Path, run: Path) -> None:
-    CheckedRecord.from_summary(load_problem(problem), json.loads((run / SUMMARY_NAME).read_text()))
+    CheckedRecord.from_summary(spec_of(problem), json.loads((run / SUMMARY_NAME).read_text()))
 
 
 # what serves again
@@ -109,7 +109,7 @@ def test_the_simulation_of_an_interrupted_candidate_serves_another(
     (kept,) = stage_files(a)
     stage = read_stage(kept)
     assert stage is not None and stage.run == TRIAL
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         assert session.recover({a: TRIAL}) == 1
         assert session.recover({a: TRIAL}) == 0  # known already
         outcome = evaluated(session, b)
@@ -147,7 +147,7 @@ def test_a_candidate_interrupted_again_and_again_runs_each_stage_once(
 
     monkeypatch.setattr(program, "execute", stopping)
     with (
-        EvaluationSession.open(reco_file) as session,
+        open_spec(reco_file) as session,
         pytest.raises(KeyboardInterrupt),
     ):
         evaluated(session, run)
@@ -157,7 +157,7 @@ def test_a_candidate_interrupted_again_and_again_runs_each_stage_once(
     assert (len(fake.calls), len(ran)) == (1, 2)
     assert reuse.index([run], across=False) == 1  # the reconstruction, made since
 
-    with EvaluationSession.open(reco_file) as session:
+    with open_spec(reco_file) as session:
         assert session.recover({run: TRIAL}) == 2
         assert evaluated(session, run).candidate.status == "valid"
     assert (len(fake.calls), len(ran)) == (1, 2)
@@ -166,7 +166,7 @@ def test_a_candidate_interrupted_again_and_again_runs_each_stage_once(
     checked(reco_file, run)
 
     for across, resumed in ((tmp_path / "b", True), (tmp_path / "c", False)):
-        with EvaluationSession.open(reco_file) as session:
+        with open_spec(reco_file) as session:
             assert session.reuse([run], resumed=resumed) == 2  # from the record alone
             assert evaluated(session, across).candidate.status == "valid"
         assert (len(fake.calls), len(ran)) == (1, 2)
@@ -181,7 +181,7 @@ def test_runs_without_a_record_are_found_below_a_directory(
     interrupt(problem_file, study / "trial-000000")
     interrupt(problem_file, study / "inner" / "trial-000001" / "trial-000000", radius=500.0)
     (study / "trial-000002" / "geometry").mkdir(parents=True)  # nothing finished there
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         evaluated(session, study / "trial-000003", radius=550.0)
     (study / "elsewhere").symlink_to(study / "trial-000000")
     (study / "loop").symlink_to(study)
@@ -189,7 +189,7 @@ def test_runs_without_a_record_are_found_below_a_directory(
     assert runs[-1] == "trial-000003" and "inner/trial-000001/trial-000000" in runs
     assert len(runs) == 3 and {"elsewhere", "trial-000000"} & set(runs)  # once, by either name
     made = len(fake.calls)
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         assert session.reuse([study]) == 3
         for n, radius in enumerate((450.0, 500.0, 550.0)):
             evaluated(session, tmp_path / f"b{n}", radius=radius)
@@ -228,7 +228,7 @@ def test_a_lost_candidate_is_evaluated_again_without_simulating_again(
         return publish(run, *args)
 
     monkeypatch.setattr(_session, "publish", losing)
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         with pytest.raises(InfrastructureLossError):
             evaluated(session, tmp_path / "a")
         evaluated(session, tmp_path / "a")
@@ -263,7 +263,7 @@ def test_candidates_lost_with_the_one_they_relied_on_keep_their_own_stages(
             for s in (SIMULATION, RECONSTRUCTION)
         ]
 
-    with EvaluationSession.open(reco_file, workers=2) as session:
+    with open_spec(reco_file, workers=2) as session:
 
         def both(*names: str) -> list[Any]:
             asked = [
@@ -311,7 +311,7 @@ def test_an_output_that_is_not_what_was_accepted_is_made_again(
     run = tmp_path / "a"
     interrupt(problem_file, run)
     spoiled(run, how)
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         session.recover({run: TRIAL})
         evaluated(session, run)
     assert len(fake.calls) == 2 and "reused" not in stages(run)["simulation"]
@@ -319,7 +319,7 @@ def test_an_output_that_is_not_what_was_accepted_is_made_again(
     first, second = stage_files(run)
     assert first.stat().st_mtime_ns > second.stat().st_mtime_ns
     (run / SUMMARY_NAME).unlink()
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         assert session.recover({run: TRIAL}) == 1  # one stage, made twice
         evaluated(session, tmp_path / "b")
     assert len(fake.calls) == 2
@@ -339,7 +339,7 @@ def test_a_stage_made_from_something_else_is_made_again(
     if change == "variable":
         monkeypatch.setenv("DD4HEP_TEST_OPTION", "1")  # compared: part of the software
     asked: dict[str, Any] = {"radius": {"radius": 500.0}}.get(change, {})
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         assert session.recover({tmp_path / "a": TRIAL}) == 1
         if change in ("events", "seed"):
             more = statistics(session.spec)
@@ -369,7 +369,7 @@ def test_an_input_that_changed_since_keeps_the_stage_from_serving_and_is_said(
 ) -> None:
     interrupt(problem_file, tmp_path / "a")
     calibration.write_text('{"scale": 1.10}\n')
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         session.recover({tmp_path / "a": TRIAL})
         evaluated(session, tmp_path / "b")
     simulated = stages(tmp_path / "b")["simulation"]
@@ -427,7 +427,7 @@ def test_a_reconstruction_of_a_simulation_that_changed_is_not_kept(
     else:
         monkeypatch.setattr(_session.InlineBackend, "submit", submit_then)
     with (
-        EvaluationSession.open(reco_file) as session,
+        open_spec(reco_file) as session,
         pytest.raises(ProvenanceError, match="simulation#events changed after it was made"),
     ):
         evaluated(session, run)
@@ -436,7 +436,7 @@ def test_a_reconstruction_of_a_simulation_that_changed_is_not_kept(
     assert [said in each["outcome"]["message"] for each in outcomes] == [True]
     assert [path.parents[1].name for path in stage_files(run)] == ["simulation"]
     # nor does the simulation serve: it is not what it was
-    with EvaluationSession.open(reco_file) as session:
+    with open_spec(reco_file) as session:
         session.recover({run: TRIAL})
         monkeypatch.setattr(program, "execute", execute)
         monkeypatch.setattr(_session.InlineBackend, "submit", submit)
@@ -456,7 +456,7 @@ def test_a_stage_that_ended_after_the_software_changed_is_not_kept(
     monkeypatch.setenv("DD4HEP_TEST_OPTION", "0")
     monkeypatch.setattr(program, "execute", changing)
     with (
-        EvaluationSession.open(problem_file) as session,
+        open_spec(problem_file) as session,
         pytest.raises(ProvenanceError, match="DD4HEP_TEST_OPTION"),
     ):
         evaluated(session, tmp_path / "a")
@@ -469,7 +469,7 @@ def test_what_a_stage_is_kept_for_does_not_look_at_the_candidates_before_it(
     def looked(*args: Any) -> None:
         raise AssertionError("what earlier candidates read was looked at")
 
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         monkeypatch.setattr(Baseline, "_verify_observed", looked)
         session._baseline.verify_stages()
 
@@ -481,7 +481,7 @@ def test_a_stage_that_cannot_be_kept_does_not_stop_its_candidate(
         raise OSError("No space left on device")
 
     monkeypatch.setattr(_session, "keep_stage", full)
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         assert evaluated(session, tmp_path / "a").candidate.status == "valid"
     assert stage_files(tmp_path / "a") == []
     checked(problem_file, tmp_path / "a")
@@ -495,7 +495,7 @@ def test_a_stage_of_another_study_is_not_taken_for_one_of_the_study(
     interrupt(problem_file, other, run={"study": "other", "trial": 0})
     (tmp_path / "linked").symlink_to(other)
     shutil.copytree(other, tmp_path / "copied")
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         for name in ("linked", "copied"):
             assert session.recover({tmp_path / name: TRIAL}) == 0
         assert session.reuse([tmp_path / "linked"]) == 1
@@ -505,11 +505,11 @@ def test_a_study_s_records_are_not_read_as_interrupted_runs(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     # a record is the resume's to check with every other (reuse, resumed): recover takes none
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         evaluated(session, tmp_path / "a")
     for kept in stage_files(tmp_path / "a"):
         kept.unlink()
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         assert session.recover({tmp_path / "a": TRIAL}) == 0
 
 
@@ -530,14 +530,14 @@ def test_a_stage_of_the_study_is_its_own_though_reuse_names_it_too(
     # so that the study can be moved
     run, named = tmp_path / "runs" / "s", tmp_path / "runs"
     if recorded:
-        with EvaluationSession.open(problem_file, observe=observe) as session:
+        with open_spec(problem_file, observe=observe) as session:
             evaluated(session, run)
     else:
         interrupt(problem_file, run, observe=observe)
     if through == "a link":
         named = tmp_path / "linked"
         named.symlink_to(tmp_path / "runs")
-    with EvaluationSession.open(problem_file, observe=observe) as session:
+    with open_spec(problem_file, observe=observe) as session:
         assert session.reuse([named]) == 1
         own = session.reuse([run], resumed=True) if recorded else session.recover({run: TRIAL})
         assert own == 1
@@ -552,12 +552,12 @@ def test_a_record_that_says_it_reused_nothing_is_one_of_a_stage_that_ran(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     run = tmp_path / "a"
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         evaluated(session, run)
     record = json.loads((run / SUMMARY_NAME).read_text())
     record["samples"]["gamma"]["stages"]["simulation"]["reused"] = None
     (run / SUMMARY_NAME).write_text(json.dumps(record))
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         assert session.reuse([run]) == 1
         evaluated(session, tmp_path / "b")
     assert len(fake.calls) == 1
@@ -694,13 +694,13 @@ def test_a_record_whose_recovered_stage_does_not_hold_up_is_refused(
 ) -> None:
     run = tmp_path / "a"
     interrupt(problem_file, run)
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         session.recover({run: TRIAL})
         evaluated(session, run)
     record = json.loads((run / SUMMARY_NAME).read_text())
     record["samples"]["gamma"]["stages"]["simulation"]["reused"][key] = value
     with pytest.raises(RecordError, match=said):
-        CheckedRecord.from_summary(load_problem(problem_file), record)
+        CheckedRecord.from_summary(spec_of(problem_file), record)
     (run / SUMMARY_NAME).write_text(json.dumps(record))
     assert Reuse().index([run]) == 0  # no source, and no error
 
@@ -710,7 +710,7 @@ def test_a_recovered_stage_is_held_to_its_footprint_whatever_its_record_leaves_o
 ) -> None:
     run = tmp_path / "a"
     interrupt(problem_file, run)
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         session.recover({run: TRIAL})
         evaluated(session, run)
     record = json.loads((run / SUMMARY_NAME).read_text())
@@ -750,7 +750,7 @@ def test_a_stage_file_that_cannot_be_looked_at_hides_no_other(
 
         monkeypatch.setattr(Path, "stat", failing)
     assert kept in stage_files(run)
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         assert session.recover({run: TRIAL}) == 1
         evaluated(session, tmp_path / "b")
     assert len(fake.calls) == 1

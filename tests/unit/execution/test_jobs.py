@@ -35,6 +35,7 @@ from tests.support import stack
 from tests.support.common import accepted, scientific, tree_digest
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated
+from tests.support.specs import open_spec
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
@@ -118,7 +119,7 @@ def sessions(problem: Path) -> Iterator[list[EvaluationSession]]:
 
 
 def opened(problem: Path, sessions: list[EvaluationSession]) -> EvaluationSession:
-    session = EvaluationSession.open(problem, judgings=[GAMMA_CELLS], workers=1, observe="none")
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers=1, observe="none")
     sessions.append(session)
     return session
 

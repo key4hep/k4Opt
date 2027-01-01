@@ -13,17 +13,19 @@ from typing import Any
 
 import pytest
 
+from k4opt.execution.candidate import configure, validate_candidate
+from k4opt.execution.errors import ProblemConfigError
 from k4opt.execution.spec import Sample, Stage
 from k4opt.execution.statistics import (
     SEEDS,
+    Statistics,
     check_statistics,
     probing,
     stage_seed,
 )
 from k4opt.frozen import thaw
-from k4opt.problem import ProblemConfigError, Statistics, parse_problem
-from k4opt.problem.candidate import configure, validate_candidate
 from tests.support.problems import GAMMA, PION, document, two_samples
+from tests.support.specs import spec_of
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 
@@ -32,7 +34,7 @@ SETTING = {"evaluators": {"calo.single_particle_shower": "size"}}
 
 
 def spec(doc: dict[str, Any] | None = None) -> Any:
-    return parse_problem(document() if doc is None else doc)
+    return spec_of(document() if doc is None else doc)
 
 
 def measured(doc: dict[str, Any]) -> dict[str, Any]:

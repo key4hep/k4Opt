@@ -1,4 +1,5 @@
-"""What a session evaluates for a plan: a problem in the terms of :mod:`k4opt.problem`.
+"""What a session evaluates for a plan: the engine's problem (:class:`ProblemSpec`), built of the
+checked plan.
 
 A session knows samples of one point, evaluators that read some of them, and parameters. So each
 point of a sample becomes a sample, each run of a measurement an evaluator, and each place that is
@@ -14,10 +15,24 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Any, cast
 
 from k4opt.event_files import EventFile
-from k4opt.execution.spec import SCHEMA_VERSION
+from k4opt.execution.spec import (
+    Criteria,
+    Destination,
+    EvaluatorSpec,
+    FileDestination,
+    GeometryDestination,
+    Parameter,
+    ProblemSpec,
+    Reference,
+    SettingDestination,
+    StageDestination,
+)
+from k4opt.execution.spec import Sample as SpecSample
+from k4opt.execution.spec import Stage as SpecStage
+from k4opt.execution.statistics import Statistics
 from k4opt.execution.tasks import RESERVED_NAMES, Judging
 from k4opt.frozen import Json
 from k4opt.measurement.declarations import Events
@@ -27,7 +42,6 @@ from k4opt.plan.inputs import Run, places_of
 from k4opt.plan.plan import Plan, makes_of
 from k4opt.plan.search import SEARCH, Search, Use
 from k4opt.plan.settings import written
-from k4opt.problem import Criteria, Statistics
 from k4opt.run.keys import (
     digest,
     events_part,
@@ -50,7 +64,7 @@ from k4opt.study.schema import seconds
 from k4opt.study.values import Interval, Quantity
 
 NO_DETECTOR = "no-detector/none.xml"
-"""The compact file of a study that has no detector, beside the problem."""
+"""The compact file of a study that has no detector, in its directory."""
 
 type Scalar = str | bool | int | float
 type Source = tuple[str, str, int]
@@ -75,11 +89,11 @@ class Task:
 
 @dataclass(slots=True)
 class Problem:
-    """What a session needs: the ``definition``, as its file holds it, the ``samples`` of the
-    points and the ``tasks`` of the measurements, who measures each of the ``values`` (which
-    evaluator, as which entry of which metric), and the files of the samples that read some."""
+    """What a session needs: the problem (``spec``), the ``samples`` of the points and the
+    ``tasks`` of the measurements, who measures each of the ``values`` (which evaluator, as which
+    entry of which metric), and the files of the samples that read some."""
 
-    definition: dict[str, object]
+    spec: ProblemSpec
     samples: dict[Point, str]
     tasks: tuple[Task, ...]
     values: dict[Point, Source]
@@ -139,11 +153,10 @@ def problem_of(checked: Checked, example: Candidate) -> Problem:
                 points.append(name)
     tasks, values = _tasks(plan)
     made = _Making(checked, tasks, values, example)
-    geometry: dict[str, object] = {"file": NO_DETECTOR}
+    geometry, fixed = NO_DETECTOR, dict[str, str]()
     if checked.detector is not None:
-        geometry = {"file": str(_section(plan.document.data, "geometry")["use"])}
-        if fixed := made.fixed("geometry", "", None):
-            geometry["set"] = fixed
+        geometry = str(_section(plan.document.data, "geometry")["use"])
+        fixed = {key: str(text) for key, text in made.fixed("geometry", "", None).items()}
     stages = {
         name: {kind: made.fixed(kind, name, points) for kind, points in makes.items()}
         for name, makes in of.items()
@@ -154,15 +167,16 @@ def problem_of(checked: Checked, example: Candidate) -> Problem:
     entries = {}
     for point, name in samples.items():
         sample = plan.samples[point.sample]
-        entries[name] = _stages(checked, sample, point, plan.jobs[point], stages[point.sample])
+        made_of = _stages(checked, sample, point, plan.jobs[point], stages[point.sample])
+        entries[name] = SpecSample(name, made_of)
         if sample.source in ("simulated", "reconstructed"):
             files[name] = checked.opened[point.sample]
     given: dict[str, dict[str, Json]] = {}
     for name in plan.measurements:
         bindings = [task.binding for task in tasks if task.name == name]
         given |= dict.fromkeys(bindings, made.fixed("given", name, bindings))
-    evaluators = {
-        task.binding: _evaluator(
+    evaluators = tuple(
+        _evaluator(
             checked,
             task,
             samples,
@@ -170,16 +184,16 @@ def problem_of(checked: Checked, example: Candidate) -> Problem:
             {**given[task.binding], **made.fixed("random", task.binding, [task.binding])},
         )
         for task in tasks
-    }
-    definition: dict[str, object] = {
-        "schema_version": SCHEMA_VERSION,
-        "name": _plain(plan.document.name.removesuffix(".yaml").replace("/", "_")),
-        "geometry": geometry,
-        "parameters": made.parameters,
-        **({"samples": entries} if entries else {}),
-        "evaluators": evaluators,
-    }
-    return Problem(definition, samples, tasks, values, files, checked, made)
+    )
+    spec = ProblemSpec(
+        name=_plain(plan.document.name.removesuffix(".yaml").replace("/", "_")),
+        geometry=geometry,
+        geometry_set=fixed,
+        parameters=tuple(made.parameters.values()),
+        samples=entries,
+        evaluators=evaluators,
+    )
+    return Problem(spec, samples, tasks, values, files, checked, made)
 
 
 def _section(data: Raw, *keys: str) -> Map:
@@ -202,7 +216,7 @@ class _Making:
         values: Mapping[Point, Source],
         example: Candidate,
     ) -> None:
-        self.parameters: dict[str, object] = {}
+        self.parameters: dict[str, Parameter] = {}
         self._reads: dict[str, tuple[str, str, str]] = {}  # which place each parameter is
         self._files: dict[str, tuple[str, tuple[str, str]]] = {}  # which value in which file
         self._example_files = example.files
@@ -285,21 +299,18 @@ class _Making:
                 continue
             if targets is not None and not targets:  # no events of the sample are made this way
                 continue
-            target: object = {"option": option, "samples": list(targets or ())}
+            destinations: tuple[Destination, ...]
             if kind == "geometry":
-                target = option
+                destinations = (GeometryDestination(option),)
             elif kind in ("given", "random"):
-                target = dict.fromkeys(targets or (), option)
+                destinations = tuple(SettingDestination(each, option) for each in targets or ())
+            else:
+                destinations = (StageDestination(kind, option, tuple(targets or ())),)
             name = _plain(f"{kind}_{of}_{option}")[:50]
             name = _free(name, dict.fromkeys(self.parameters), False)
             assert isinstance(value, str | bool | int | float)  # what a parameter sets
             self._reads[name] = kind, of, option
-            self.parameters[name] = {
-                "type": "categorical",
-                "choices": [value],
-                "open": True,
-                "targets": {"evaluators" if kind in ("given", "random") else kind: target},
-            }
+            self.parameters[name] = _any(name, destinations, value)
         return same
 
     def in_files(self, of: str, targets: Sequence[str]) -> None:
@@ -310,13 +321,8 @@ class _Making:
             name = _plain(f"reconstruction_{of}_{file}")[:50]
             name = _free(name, dict.fromkeys(self.parameters), True)
             self._files[name] = of, (file, xpath)
-            target = {"file": file, "xpath": xpath, "samples": list(targets)}
-            self.parameters[name] = {
-                "type": "categorical",
-                "choices": [value],
-                "open": True,
-                "targets": {"reconstruction": target},
-            }
+            target = FileDestination("reconstruction", file, xpath, tuple(targets))
+            self.parameters[name] = _any(name, (target,), value)
 
     def chosen(self, candidate: Candidate, use: Use) -> dict[str, Scalar]:
         written = self._of(candidate, use)
@@ -327,6 +333,11 @@ class _Making:
         return found | {
             name: candidate.files[of][place] for name, (of, place) in self._files.items()
         }
+
+
+def _any(name: str, targets: tuple[Destination, ...], example: Scalar) -> Parameter:
+    """The parameter ``name`` that writes any value of the type of ``example`` to ``targets``."""
+    return Parameter(name, "categorical", targets, choices=(example,), open=True)
 
 
 def _plain(name: str) -> str:
@@ -356,30 +367,32 @@ def _stages(
     point: Point,
     jobs: Sequence[str],
     options: Mapping[str, Mapping[str, Json]],
-) -> dict[str, object]:
-    """How the events of ``point`` are made."""
-    stages: dict[str, object] = {}
+) -> dict[str, SpecStage]:
+    """How the events of ``point`` are made, stage by stage."""
+    stages: dict[str, SpecStage] = {}
     if sample.source == "particle":
-        stages["generation"] = {"executor": "gun", **_gun(point)}
+        stages["generation"] = SpecStage("generation", executor="gun", options=_gun(point))
     elif sample.source == "generated":
         files = checked.files[sample.name]
-        stages["generation"] = {"file": str(files[0].path)}
+        stages["generation"] = SpecStage("generation", file=str(files[0].path))
     else:
         name = "simulation" if sample.source == "simulated" else "reconstruction"
-        paths = [str(each.path) for each in checked.files[sample.name]]
-        stages[name] = {"executor": "files", "files": paths}
+        paths = tuple(str(each.path) for each in checked.files[sample.name])
+        stages[name] = SpecStage(name, executor="files", options={"files": paths})
     made: tuple[tuple[Stage, str], ...] = (("simulation", "ddsim"), ("reconstruction", "k4run"))
     for stage, executor in made:
         if stage in jobs:
-            limit = {"timeout": sample.timeouts[stage]} if stage in sample.timeouts else {}
-            stages[stage] = {"executor": executor, **limit, **options[stage]}
+            limit = sample.timeouts.get(stage)
+            stages[stage] = SpecStage(
+                stage, executor=executor, options=options[stage], timeout=limit
+            )
     return stages
 
 
-def _gun(point: Point) -> dict[str, object]:
+def _gun(point: Point) -> dict[str, Any]:
     """The options of the gun that fires the particles of ``point``."""
     at = dict(point.coordinates)
-    gun: dict[str, object] = {"particle": str(at["particle"])}
+    gun: dict[str, Any] = {"particle": str(at["particle"])}
     if "energy" in at:  # ddsim takes what it calls energy as the momentum
         mass = MASSES[str(at["particle"])]
         momenta = [math.sqrt(each**2 - mass**2) for each in _ends(at["energy"], "GeV")]
@@ -450,27 +463,27 @@ def _evaluator(
     samples: Mapping[Point, str],
     values: Mapping[Point, Source],
     settings: Mapping[str, Json],
-) -> dict[str, object]:
+) -> EvaluatorSpec:
     """The evaluator that makes the ``task``: what it reads, and which points these are
     (:mod:`k4opt.execution._measure`)."""
     measured, run = checked.plan.measurements[task.name], task.run
-    inputs: dict[str, object] = {}
+    inputs: dict[str, tuple[Reference, ...]] = {}
     points: dict[str, object] = {}
     for key, given in run.inputs.items():
         part = measured.cls.k4opt.inputs[key]
-        reads: dict[str, dict[str, str]] = {}
+        reads: dict[str, Reference] = {}
         there: list[dict[str, object]] = []
         places = places_of(measured.cls.k4opt, run, key)
         for i in order_of(checked, measured, run, key):
             point = given[i]
             if isinstance(part, Events):
                 name = samples[point]
-                reads[name] = {"sample": name, "stage": part.stage}
+                reads[name] = Reference(name, stage=part.stage)
                 at = written_at(point)
                 there.append({"place": places[i], "of": name, "sample": point.sample, "at": at})
                 continue
             binding, metric, entry = values[point]
-            reads[binding] = {"evaluator": binding}
+            reads[binding] = Reference(evaluator=binding)
             unit = checked.plan.outputs[point.sample].unit
             there.append(
                 {
@@ -483,16 +496,16 @@ def _evaluator(
                     "at": written_at(point),
                 }
             )
-        inputs[key] = list(reads.values())
+        inputs[key] = tuple(reads.values())
         points[key] = there
     own = _section(checked.plan.document.data, "measurements", measured.name)
-    limit = seconds(own.get("timeout"))
-    return {
-        "implementation": os.path.expandvars(str(own["use"])),
-        **({"timeout": limit} if limit is not None else {}),
-        **({"inputs": inputs} if inputs else {"stage": None}),
-        "settings": {"points": json.dumps(points), **settings},
-    }
+    return EvaluatorSpec(
+        task.binding,
+        settings={"points": json.dumps(points), **settings},
+        roles=inputs,
+        timeout=seconds(own.get("timeout")),
+        implementation=os.path.expandvars(str(own["use"])),
+    )
 
 
 def places(named: Mapping[str, tuple[str, Point]]) -> dict[str, str]:

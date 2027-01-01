@@ -1,5 +1,5 @@
 """What a problem asks of the measurements that measure it, refused with the same words live and
-from a record (:mod:`k4opt.problem.contract`)."""
+from a record (:mod:`k4opt.execution.contract`)."""
 
 from __future__ import annotations
 
@@ -14,17 +14,18 @@ import pytest
 import yaml
 
 from k4opt.errors import EvaluationContractError
-from k4opt.execution import RESULT, EvaluationSession
+from k4opt.execution import RESULT
 from k4opt.execution._measure import declaration_of
+from k4opt.execution.contract import check_entries
+from k4opt.execution.spec import Criteria, EvaluatorSpec, Reference
 from k4opt.execution.tasks import Judging
 from k4opt.measurement import Events, Measurement, Results
-from k4opt.problem import Criteria, EvaluatorSpec, Reference, parse_problem
-from k4opt.problem.contract import check_entries
 from k4opt.record import CheckedRecord, RecordError
 from tests.support.alone import evaluate_in
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.measurements import beside, entry
 from tests.support.problems import statistics
+from tests.support.specs import open_spec, spec_of
 
 RADIUS = "radius"
 JUDGING = Judging(Criteria(("test.echo",)))  # the echo, required
@@ -39,7 +40,6 @@ def mini_k4geo(monkeypatch: pytest.MonkeyPatch) -> None:
 def problem(tmp_path: Path, echo: dict[str, Any]) -> Path:
     """The radius as the parameter, ``echo`` the entry of ``test.echo``, its only evaluation."""
     data = {
-        "schema_version": "k4opt.problem/v1alpha1",
         "name": "contract",
         "geometry": MINI_COMPACT,
         "parameters": {
@@ -59,7 +59,7 @@ def problem(tmp_path: Path, echo: dict[str, Any]) -> Path:
 
 def test_a_valid_record_without_the_result_of_a_measurement_is_refused(tmp_path: Path) -> None:
     path = problem(tmp_path, entry("Echo"))
-    with EvaluationSession.open(path, judgings=[JUDGING]) as session:
+    with open_spec(path, judgings=[JUDGING]) as session:
         outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     summary = json.loads(outcome.summary_path.read_text())
     CheckedRecord.from_summary(session.spec, summary)  # as it was made, it holds up
@@ -82,7 +82,7 @@ def test_a_record_is_read_back_without_its_measurement(
         "        return {'x': 1.0}\n"
     )
     path = problem(tmp_path, {**entry("Echo"), "implementation": "echo_gone.py:Echo"})
-    with EvaluationSession.open(path, judgings=[JUDGING]) as session:
+    with open_spec(path, judgings=[JUDGING]) as session:
         outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         spec = session.spec
     for name in [name for name in sys.modules if name.startswith("k4opt_user_echo_gone")]:
@@ -123,6 +123,6 @@ def test_inputs_the_problem_names_otherwise_than_the_class_reads_them(
     doc: dict[str, Any], cls: type[Measurement], given: dict[str, Any], message: str
 ) -> None:
     declared = {"it": declaration_of(cls)}
-    spec = dataclasses.replace(parse_problem(doc), evaluators=(EvaluatorSpec("it", **given),))
+    spec = dataclasses.replace(spec_of(doc), evaluators=(EvaluatorSpec("it", **given),))
     with pytest.raises(EvaluationContractError, match=re.escape(message)):
         check_entries(spec, declared, EvaluationContractError)

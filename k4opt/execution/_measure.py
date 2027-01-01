@@ -1,7 +1,7 @@
 """Internal: a :class:`~k4opt.measurement.Measurement` run as one evaluation of a candidate.
 
 The problem binds each measurement of a study to its class (``implementation:``,
-:func:`load_measurement`), with three settings that :mod:`k4opt.run.problem` writes: ``points``,
+:func:`load_measurement`), with three settings that :mod:`k4opt.run.spec` writes: ``points``,
 which points each input receives, with their coordinates; ``given``, what the study gives the
 class; and ``random``, the seed of its random numbers. Each input of the class is a role of the
 evaluation, filled with the files of sample stages or the results of other measurements; a

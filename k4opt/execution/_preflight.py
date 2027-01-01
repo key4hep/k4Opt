@@ -1,7 +1,7 @@
 """Internal: one candidate's evaluations prepared before anything of it is created or runs.
 
 :func:`_preflight` prepares a candidate from its configuration
-(:func:`~k4opt.problem.candidate.configure`) and what holds for every candidate
+(:func:`~k4opt.execution.candidate.configure`) and what holds for every candidate
 (:class:`~k4opt.execution._binding._Binding`): the stages of each sample with what the candidate
 sets in them, checked complete; each evaluation's settings with what it sets in them, the
 request it gets (:class:`_Prepared`). Then the ``check`` of each measurement is asked about its
@@ -25,12 +25,12 @@ from k4opt.execution._conditions import StageContext
 from k4opt.execution._measure import check, check_settings
 from k4opt.execution._reconstruction import DryRuns, try_candidate
 from k4opt.execution._stages import check_stages
+from k4opt.execution.candidate import Configuration
 from k4opt.execution.errors import InfrastructureLossError, as_loss
 from k4opt.execution.results import EvaluationRequest
 from k4opt.execution.spec import EvaluatorSpec
 from k4opt.execution.tasks import Judging, Kind, Plan, TaskId, evaluations
 from k4opt.frozen import FrozenMap
-from k4opt.problem.candidate import Configuration
 from k4opt.usercode import raised
 
 

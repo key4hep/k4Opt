@@ -24,6 +24,7 @@ from tests.support.batch import recipe_for_this_process
 from tests.support.common import scientific
 from tests.support.fake_slurm import FakeSlurm
 from tests.support.problems import evaluated, statistics
+from tests.support.specs import open_spec
 from tests.unit.execution.test_batch import OWNER, local, mini_k4geo, problem, sessions
 from tests.unit.execution.test_parallel import GAMMA_CELLS, RADIUS, probe, verified
 
@@ -62,7 +63,7 @@ def on_slurm(
         timing=FAST,
         **batch,
     )
-    session = EvaluationSession.open(problem, judgings=[GAMMA_CELLS], workers=given, observe="none")
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers=given, observe="none")
     sessions.append(session)
     return session
 

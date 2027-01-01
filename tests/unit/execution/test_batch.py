@@ -39,6 +39,7 @@ from tests.support.batch import SECRET, FakeJobs, recipe_for_this_process
 from tests.support.common import accepted, scientific
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated, statistics
+from tests.support.specs import open_spec
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
@@ -95,13 +96,13 @@ def on_batch(
         preflight=batch.pop("preflight", False),  # no job but the tasks', unless a test asks
         **batch,
     )
-    session = EvaluationSession.open(problem, judgings=[GAMMA_CELLS], workers=given, observe="none")
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers=given, observe="none")
     sessions.append(session)
     return session
 
 
 def local(problem: Path, sessions: list[EvaluationSession]) -> EvaluationSession:
-    session = EvaluationSession.open(problem, judgings=[GAMMA_CELLS], workers=2, observe="none")
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers=2, observe="none")
     sessions.append(session)
     return session
 
@@ -377,9 +378,7 @@ def test_a_recipe_that_makes_what_cannot_trace_programs_is_refused_when_it_opens
         jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=FAST, preflight=False
     )
     with pytest.raises(RunError, match=r"Operation not permitted.*needs strace"):
-        sessions.append(
-            EvaluationSession.open(problem, judgings=[GAMMA_CELLS], workers=given, observe="files")
-        )
+        sessions.append(open_spec(problem, judgings=[GAMMA_CELLS], workers=given, observe="files"))
     assert jobs.submitted == []
 
 
@@ -569,7 +568,7 @@ def test_a_completion_of_an_attempt_given_up_is_never_taken(
 
     stack.install(monkeypatch)
     probe(monkeypatch)
-    session = EvaluationSession.open(problem, judgings=[GAMMA_CELLS])
+    session = open_spec(problem, judgings=[GAMMA_CELLS])
     sessions.append(session)
     stale = Stale(InlineBackend(session._context, dict(session._binding.evaluations)))
     session._backend = stale  # type: ignore[assignment]

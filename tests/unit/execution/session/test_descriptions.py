@@ -14,24 +14,29 @@ from typing import Any
 
 import pytest
 
-from k4opt.execution import EvaluationSession, RunError, RunRequest
+from k4opt.execution import RunError, RunRequest
 from k4opt.execution._files import Tree
 from k4opt.execution._tasks import TaskSpec
 from k4opt.execution._work import asked, reads
 from k4opt.hashing import stat_of
 from k4opt.record import SUMMARY_NAME
-from tests.support import simulation
+from tests.support import simulation, specs
 from tests.support.alone import evaluate_in
 from tests.support.common import accepted
 from tests.support.geometry import MINI_COMPACT
 from tests.support.problems import statistics
+from tests.support.specs import open_spec
 from tests.unit.execution.session.conftest import (
     RADIUS,
     SIGNIFICANT,
     combined,
 )
+from tests.unit.test_components import MODEL
 
 # --- the work of a task is described by plain data, apart from where it runs ---
+
+SPECS = Path(specs.__file__)
+"""The helper a process that reads a record builds its problem with, loaded by its path."""
 
 
 def described(monkeypatch: pytest.MonkeyPatch) -> list[tuple[TaskSpec, Any, Any]]:
@@ -70,7 +75,7 @@ def test_a_task_crosses_to_where_it_runs_as_plain_data_named_in_its_workspace(
 ) -> None:
     combined(problem_file)
     handed = described(monkeypatch)
-    session = EvaluationSession.open(problem_file, judgings=[SIGNIFICANT])
+    session = open_spec(problem_file, judgings=[SIGNIFICANT])
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid"
     assert [spec.task.id for spec, _, _ in handed] == [t.id for t in outcome.candidate.plan.tasks]
@@ -101,7 +106,7 @@ def test_a_task_run_again_in_a_copied_workspace_leaves_the_same_portable_outcome
 
     combined(problem_file)
     handed = described(monkeypatch)
-    session = EvaluationSession.open(problem_file, judgings=[SIGNIFICANT])
+    session = open_spec(problem_file, judgings=[SIGNIFICANT])
     evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     spec, made, observed = next(h for h in handed if h[0].task.id.label == "yields.zz")
     copy_dir = tmp_path / "copy"
@@ -138,7 +143,7 @@ def test_files_another_machine_sees_with_other_stats_are_the_same_files_by_their
 
     monkeypatch.setattr(_backends.InlineBackend, "submit", watched)
     combined(problem_file)
-    session = EvaluationSession.open(problem_file, judgings=[SIGNIFICANT])
+    session = open_spec(problem_file, judgings=[SIGNIFICANT])
     evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     copy_dir = tmp_path / "copy"  # the same bytes, every inode and change time another
     shutil.copytree(tmp_path / "a", copy_dir)
@@ -170,25 +175,29 @@ def test_a_record_reads_back_without_any_optimizer(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     combined(problem_file)
-    session = EvaluationSession.open(problem_file, judgings=[SIGNIFICANT])
+    session = open_spec(problem_file, judgings=[SIGNIFICANT])
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     observed = outcome.summary["environment"]["observed"]  # type: ignore[index]
     assert observed["execution"] == {"backend": "inline"}
     script = (
         "import json, sys\n"
         "sys.modules['optuna'] = None  # importing it fails\n"
-        "from k4opt.problem import parse_problem\n"
         "from k4opt.record import CheckedRecord\n"
+        "from importlib import util\n"
+        "specs = util.spec_from_file_location('specs', sys.argv[2])\n"
+        "module = util.module_from_spec(specs)\n"
+        "specs.loader.exec_module(module)\n"
+        "spec_of = module.spec_of\n"
         "summary = json.loads(open(sys.argv[1]).read())\n"
-        "spec = parse_problem(summary['problem']['definition'])\n"
+        "spec = spec_of(summary['problem']['definition'])\n"
         "print(CheckedRecord.from_summary(spec, summary).status)\n"
         "# nor anything that executes candidates: of execution only its model\n"
-        "model = ('errors', 'results', 'spec', 'stages', 'statistics', 'tasks')\n"
+        f"model = {MODEL!r}\n"
         "engine = [n for n in sys.modules if n.startswith('k4opt.execution.')]\n"
         "assert engine and not [n for n in engine if n.split('.')[2] not in model]\n"
     )
     done = subprocess.run(
-        [sys.executable, "-c", script, str(outcome.summary_path)],
+        [sys.executable, "-c", script, str(outcome.summary_path), str(SPECS)],
         capture_output=True,
         text=True,
         check=False,
@@ -201,7 +210,7 @@ def test_a_record_reads_back_without_any_optimizer(
 def test_candidates_are_evaluated_one_after_another_each_given_back_before_the_next_is_taken(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    session = EvaluationSession.open(problem_file)
+    session = open_spec(problem_file)
     taken: list[str] = []
 
     def requests() -> Iterator[RunRequest]:
@@ -228,7 +237,7 @@ def test_candidates_are_evaluated_one_after_another_each_given_back_before_the_n
 def test_evaluations_stopped_early_are_closed_and_the_session_evaluates_again(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    session = EvaluationSession.open(problem_file)
+    session = open_spec(problem_file)
     requests = (
         RunRequest({RADIUS: 300.0 + i}, tmp_path / f"r{i}", statistics(session.spec))
         for i in range(5)
@@ -252,7 +261,7 @@ def test_evaluations_stopped_early_are_closed_and_the_session_evaluates_again(
 def test_evaluations_closed_before_their_first_candidate_give_the_session_back(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, how: str
 ) -> None:
-    session = EvaluationSession.open(problem_file)
+    session = open_spec(problem_file)
     requests = [RunRequest({RADIUS: 300.0}, tmp_path / "never", statistics(session.spec))]
     if how == "with":
         with session.evaluate_each(requests):
@@ -272,7 +281,7 @@ def test_evaluations_closed_before_their_first_candidate_give_the_session_back(
 def test_evaluations_that_ran_out_give_the_session_back(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    session = EvaluationSession.open(problem_file)
+    session = open_spec(problem_file)
     evaluations = session.evaluate_each(
         [RunRequest({RADIUS: 300.0}, tmp_path / "a", statistics(session.spec))]
     )
@@ -286,7 +295,7 @@ def test_evaluations_that_ran_out_give_the_session_back(
 def test_an_item_that_is_no_request_is_refused_and_ends_nothing_silently(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, item: Any
 ) -> None:
-    session = EvaluationSession.open(problem_file)
+    session = open_spec(problem_file)
     first = RunRequest({RADIUS: 300.0}, tmp_path / "a", statistics(session.spec))
     after = RunRequest({RADIUS: 300.0}, tmp_path / "b", statistics(session.spec))
     given = []

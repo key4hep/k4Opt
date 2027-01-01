@@ -27,12 +27,12 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from k4opt.execution.spec import ProblemSpec
 from k4opt.execution.stages import executors
 from k4opt.execution.tasks import Kind, Plan, TaskId, judged_plan, reference_task
 from k4opt.plan import Checked, Parameter
 from k4opt.plan.search import SEARCH, Limit, Objective, Search, named
-from k4opt.problem import ProblemSpec, parse_problem
-from k4opt.run.problem import Problem
+from k4opt.run.spec import Problem
 from k4opt.study.reading import Map
 from k4opt.study.values import Interval
 from k4opt.usercode import source_of
@@ -45,7 +45,7 @@ def study_map(checked: Checked, problem: Problem, candidates: int | None) -> dic
     """The map of the study of ``checked`` (see the module), whose top level has ``candidates``
     if a scan says so."""
     plan = checked.plan
-    spec = parse_problem(problem.definition)
+    spec = problem.spec
     searches = plan.searches
     domains = plan.parameters.levels
     searched = {name: level for level, each in enumerate(domains) for name in each}
@@ -89,7 +89,7 @@ def study_map(checked: Checked, problem: Problem, candidates: int | None) -> dic
         "geometry": (
             {"file": "no detector"}
             if checked.detector is None  # the samples are read from files
-            else _relative(problem.definition["geometry"], root)
+            else _relative(_geometry(spec), root)
         ),
         "samples": {
             name: {"of": point.sample, **_relative(_samples(problem)[name], root)}
@@ -416,9 +416,16 @@ def _relative(value: Any, root: Path) -> Any:
     return value
 
 
+def _geometry(spec: ProblemSpec) -> dict[str, Any]:
+    """The compact file of ``spec``, and what it writes there for every candidate."""
+    return {
+        "file": spec.geometry,
+        **({"set": dict(spec.geometry_set)} if spec.geometry_set else {}),
+    }
+
+
 def _samples(problem: Problem) -> dict[str, dict[str, Any]]:
-    found = problem.definition.get("samples")
-    return dict(found) if isinstance(found, Mapping) else {}
+    return {name: each.to_dict() for name, each in problem.spec.samples.items()}
 
 
 # --- measurements ---------------------------------------------------------------------------------

@@ -1,25 +1,25 @@
 """Execution component: candidates of a problem, evaluated end to end.
 
-An :class:`EvaluationSession` loads a problem file once and binds the measurement classes it names
-to it, of which every evaluation of a candidate gets a new instance. It evaluates candidates
-(:meth:`~EvaluationSession.evaluate_each`, each a :class:`RunRequest`), each into a new run
-directory: the candidate's geometry is materialized, each pipeline stage of each sample runs once
-(ddsim) and each evaluation measures what its inputs read, into its artifact :data:`RESULT`. The
-tasks of candidates run in this process or in worker processes, as the scheduler gives them slots;
-what each candidate's evaluation found is published as its ``summary.json`` (:mod:`k4opt.record`,
-:class:`RunOutcome`).
+An :class:`EvaluationSession` opens a problem (:class:`~k4opt.execution.spec.ProblemSpec`, which
+:mod:`k4opt.run` builds of a study) once and binds the measurement classes it names to it, of which
+every evaluation of a candidate gets a new instance. It evaluates candidates (:meth:
+`~EvaluationSession.evaluate_each`, each a :class:`RunRequest`), each into a new run directory: the
+candidate's geometry is materialized, each pipeline stage of each sample runs once (ddsim) and each
+evaluation measures what its inputs read, into its artifact :data:`RESULT`. The tasks of candidates
+run in this process or in worker processes, as the scheduler gives them slots; what each candidate's
+evaluation found is published as its ``summary.json`` (:mod:`k4opt.record`, :class:`RunOutcome`).
 It knows no optimizer: whatever proposes candidates calls it the same way, and gives each
-candidate the statistics it is evaluated with (:class:`~k4opt.problem.Statistics`: how many events
-of each sample, from which seed), which the session never holds itself. See
+candidate the statistics it is evaluated with (:class:`~k4opt.execution.statistics.Statistics`: how
+many events of each sample, from which seed), which the session never holds itself. See
 https://key4hep.github.io/k4Opt/guides/large-studies/.
 
 Typical use::
 
     from k4opt.execution import EvaluationSession, RunRequest
-    from k4opt.problem import Statistics
+    from k4opt.execution.statistics import Statistics
 
     statistics = Statistics(seed=42, events={"gamma_10gev": 1000})
-    with EvaluationSession.open("problem.yaml") as session:
+    with EvaluationSession.open(spec, root=".") as session:
         request = RunRequest({"ecal_cell_size": 7.0}, "runs/7mm", statistics)
         with session.evaluate_each([request]) as evaluations:
             for request, outcome in evaluations:
@@ -27,9 +27,10 @@ Typical use::
 
 The engine's model (:mod:`~k4opt.execution.spec`, :mod:`~k4opt.execution.stages`,
 :mod:`~k4opt.execution.statistics`, :mod:`~k4opt.execution.tasks`,
-:mod:`~k4opt.execution.results`) imports nothing of the engine, and neither does importing this
-package: the names below are loaded when first asked for, so that what defines a problem and what
-reads its records may use the model.
+:mod:`~k4opt.execution.results`, :mod:`~k4opt.execution.candidate`,
+:mod:`~k4opt.execution.contract`, :mod:`~k4opt.execution.resolve`) imports nothing of the
+engine, and neither does importing this package: the names below are loaded when first asked for,
+so that what reads records may use the model.
 """
 
 from __future__ import annotations

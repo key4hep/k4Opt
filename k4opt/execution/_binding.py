@@ -32,6 +32,7 @@ from k4opt.execution._measure import (
 )
 from k4opt.execution._stages import Resolved, check_stages, resolve_edits, stage_cpus
 from k4opt.execution._tasks import Measuring, SessionContext
+from k4opt.execution.contract import check_bindings, check_entries
 from k4opt.execution.errors import RunError
 from k4opt.execution.spec import (
     EvaluatorSpec,
@@ -56,7 +57,6 @@ from k4opt.execution.tasks import (
 from k4opt.frozen import FrozenMap, Json, freeze
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.measurement import Measurement
-from k4opt.problem.contract import check_bindings, check_entries
 from k4opt.usercode import class_name, source_of
 from k4opt.workspace import check_belongs
 
@@ -235,7 +235,7 @@ def _bind_problem(
 
     Binds ``implementations`` to the problem by what each class declares, without creating any:
     checks the stages of each sample they read, each binding's settings, and each binding against
-    what the classes declare (:mod:`k4opt.problem.contract`). What the parameters set is pending
+    what the classes declare (:mod:`k4opt.execution.contract`). What the parameters set is pending
     in both: a stage option, as its executor will check it once a candidate gives it, and a
     setting, of a kind the parameter's values fit. Raises :class:`EvaluationContractError`."""
     found = event_files or {}

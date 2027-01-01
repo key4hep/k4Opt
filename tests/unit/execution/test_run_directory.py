@@ -16,12 +16,12 @@ from k4opt.errors import EvaluationContractError, K4OptError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome, RunRequest, _work
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec
-from k4opt.problem import load_problem
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import stack
 from tests.support.common import tree_digest
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated, statistics
+from tests.support.specs import open_spec, spec_of
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
@@ -50,7 +50,7 @@ def sessions() -> Iterator[list[EvaluationSession]]:
 
 
 def opened(problem: Path, sessions: list[EvaluationSession]) -> EvaluationSession:
-    session = EvaluationSession.open(problem, judgings=[GAMMA_CELLS], workers=1, observe="none")
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers=1, observe="none")
     sessions.append(session)
     return session
 
@@ -271,9 +271,7 @@ def test_an_error_an_inline_evaluation_raised_is_its_attempt_s_outcome(
         raise EvaluationContractError("the probe breaks its contract")
 
     monkeypatch.setattr(_work, "measure", breaking)
-    session = EvaluationSession.open(
-        problem, judgings=[GAMMA_CELLS], workers="inline", observe="none"
-    )
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers="inline", observe="none")
     with session, pytest.raises(EvaluationContractError, match="breaks its contract"):
         evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
     # on disk as a worker's would be: claimed, and the outcome holds the error
@@ -296,7 +294,7 @@ def test_a_record_whose_evaluation_log_is_another_attempt_s_is_refused(
     entry = summary["evaluations"]["p"]
     assert entry["log"].startswith(f"evaluators/p/attempts/{entry['attempt']}/")
     entry["log"] = f"evaluators/p/attempts/{'f' * 16}/evaluator.log"
-    spec = load_problem(Path(summary["problem"]["path"]))
+    spec = spec_of(summary["problem"]["definition"])
     with pytest.raises(RecordError, match=r"log: .* is not in the task's own directory"):
         CheckedRecord.from_summary(spec, summary)
 
@@ -310,7 +308,7 @@ def test_a_record_that_names_files_of_an_attempt_without_naming_it_is_refused(
     stack.install(monkeypatch)
     ran = evaluated(opened(problem, sessions), {RADIUS: 450.0}, tmp_path / "a")
     summary = verified(ran)
-    spec = load_problem(Path(summary["problem"]["path"]))
+    spec = spec_of(summary["problem"]["definition"])
     # its attempt left out, and its output an attempt nobody accepted: the check against the
     # attempt is not bypassed, since a task named without one has no file in any attempt
     simulated = summary["samples"]["gamma"]["stages"]["simulation"]

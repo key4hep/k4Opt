@@ -18,8 +18,8 @@ from k4opt.errors import EvaluationContractError
 from k4opt.execution import _drive, _measure, _work
 from k4opt.execution.errors import EnvironmentLossError, InfrastructureLossError
 from k4opt.execution.results import Status
+from k4opt.execution.spec import Criteria, ProblemSpec
 from k4opt.execution.tasks import Judging, Kind, stage_task
-from k4opt.problem import Criteria, ProblemSpec, parse_problem
 from k4opt.record.results import CandidateRecord
 from tests.support import evaluate as bridge
 from tests.support import simulation
@@ -27,6 +27,7 @@ from tests.support.common import accepted
 from tests.support.evaluate import evaluate_candidate
 from tests.support.measurements import beside, entry, measured, result_of
 from tests.support.simulation import events_with
+from tests.support.specs import spec_of
 
 CELL = "ecal_cell_size"
 
@@ -52,7 +53,7 @@ def problem(doc: dict[str, Any], *bindings: str, **entries: dict[str, Any]) -> P
     doc["evaluators"] = {name: READS[name] for name in bindings} | entries
     if not {"test.cell_count", "test.hit_energy", "test.reader"} & set(bindings):
         del doc["samples"]
-    return parse_problem(doc)
+    return spec_of(doc)
 
 
 @pytest.fixture
@@ -363,7 +364,7 @@ def test_a_verdict_a_measurement_made_of_a_reader_the_filesystem_failed_loses_th
     monkeypatch.setattr(_stages, "count_events", lambda path: 3)  # k4opt's own look passes
     doc = copy.deepcopy(doc)
     doc["evaluators"] = {"cautious": entry("Cautious", {"events": "gamma"}, {"verdict": verdict})}
-    spec = parse_problem(doc)
+    spec = spec_of(doc)
     for run in "ab":
         (tmp_path / run).mkdir()
         beside(tmp_path / run)

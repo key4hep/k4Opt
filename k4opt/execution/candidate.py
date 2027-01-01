@@ -23,6 +23,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
+from k4opt.execution.errors import CandidateError, ProblemConfigError
 from k4opt.execution.results import CandidateKey, Scalar
 from k4opt.execution.spec import (
     EvaluatorSpec,
@@ -43,7 +44,6 @@ from k4opt.execution.statistics import (
 )
 from k4opt.frozen import FrozenMap, Json
 from k4opt.geometry import Override
-from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.program import Settable
 from k4opt.xmlio import Edit, xml_text
 
@@ -295,7 +295,7 @@ def _exact(parameter: Parameter, value: Scalar, where: str) -> None:
 class Configuration:
     """What one candidate sets wherever its parameters go: the text of each attribute of the
     geometry they set (``geometry``, in the order of
-    :attr:`~k4opt.problem.ProblemSpec.geometry_destinations`), every sample with each of its
+    :attr:`~k4opt.execution.spec.ProblemSpec.geometry_destinations`), every sample with each of its
     stages complete (``samples``) and every evaluator entry with its settings complete
     (``evaluators``, in problem order). Made from the problem and the candidate alone
     (:func:`configure`), so a record is checked against it without anything that ran."""

@@ -61,7 +61,14 @@ from k4opt.execution._work import content
 from k4opt.execution._worker import session_spec
 from k4opt.execution.batch import Batch, Timing, _schedulers
 from k4opt.execution.batch._backend import BatchBackend
+from k4opt.execution.candidate import (
+    configure,
+    geometry_overrides,
+    validate_candidate,
+    with_defaults,
+)
 from k4opt.execution.errors import (
+    CandidateError,
     InfrastructureLossError,
     LostError,
     ProvenanceError,
@@ -69,6 +76,7 @@ from k4opt.execution.errors import (
     UnfencedLossError,
     as_loss,
 )
+from k4opt.execution.resolve import resolve
 from k4opt.execution.results import CandidateKey, Scalar
 from k4opt.execution.spec import ProblemSpec, ResolvedProblem
 from k4opt.execution.stages import executors, stage_output
@@ -85,14 +93,6 @@ from k4opt.geometry import GeometryIOError, Override
 from k4opt.geometry import Parameter as GeometryParameter
 from k4opt.geometry.materialize import check_output_location, check_outside_source
 from k4opt.hashing import readable_identity, stat_of
-from k4opt.problem.candidate import (
-    configure,
-    geometry_overrides,
-    validate_candidate,
-    with_defaults,
-)
-from k4opt.problem.config import resolve_problem
-from k4opt.problem.errors import CandidateError
 from k4opt.program import OBSERVATIONS, Observation, unobservable
 from k4opt.record.results import DONE, TaskResult
 from k4opt.record.signature import (
@@ -518,15 +518,16 @@ class EvaluationSession:
     @classmethod
     def open(
         cls,
-        problem_path: str | os.PathLike[str],
+        spec: ProblemSpec,
         *,
-        root: str | os.PathLike[str] | None = None,
+        root: str | os.PathLike[str],
         judgings: Sequence[Judging] = (),
         event_files: Mapping[str, Sequence[EventFile]] | None = None,
         workers: _where.Workers = "inline",
         observe: Observation = "files",
     ) -> EvaluationSession:
-        """Load the problem file ``problem_path`` to evaluate its candidates.
+        """Open ``spec`` to evaluate its candidates; every relative path it names is read from the
+        workspace ``root`` (:mod:`k4opt.workspace`).
 
         Each binding of the problem's ``evaluators`` is measured by the measurement class its entry
         names (``implementation:``); each is bound without creating it, and every evaluation of
@@ -567,11 +568,9 @@ class EvaluationSession:
         :class:`~k4opt.execution.ProvenanceError` if k4opt's own files changed since this process
         first identified them (:func:`k4opt.revision.code_unchanged`).
         """
-        path = Path(problem_path).expanduser()  # expanded once: loaded and recorded alike
         where = _where.settled(workers)
         observed, unobserved = _observation(observe)
-        problem = resolve_problem(path, root)
-        spec = problem.spec
+        problem = resolve(spec, Path(root))
         classes = implementations_of(spec, problem.root)
         binding = _bind_problem(
             spec,
@@ -624,14 +623,14 @@ class EvaluationSession:
     def targets(self) -> tuple[GeometryParameter, ...]:
         """The attribute each geometry destination of the parameters sets, with its value in the
         unmodified geometry, in the order of
-        :attr:`~k4opt.problem.ProblemSpec.geometry_destinations`."""
+        :attr:`~k4opt.execution.spec.ProblemSpec.geometry_destinations`."""
         return self._baseline.problem.targets
 
     @property
     def set_targets(self) -> tuple[GeometryParameter, ...]:
         """The attribute each value of the problem's ``geometry.set`` is written to, with its
         value in the unmodified geometry, in the order of
-        :attr:`~k4opt.problem.ProblemSpec.geometry_values`."""
+        :attr:`~k4opt.execution.spec.ProblemSpec.geometry_values`."""
         return self._baseline.problem.set_targets
 
     @property
@@ -689,12 +688,10 @@ class EvaluationSession:
     def identity(self) -> dict[str, object]:
         """What this session evaluates with, as plain JSON-compatible data.
 
-        ``problem``: the path, the workspace root, the files it was composed of (each with its
-        name in the workspace, path, size and SHA-256) and the normalized definition; ``inputs``:
-        the path, size and SHA-256
-        of each file the stages read, by where it is named (``samples.gamma.generation.file``), a
-        file that could not be read with its path only; a file that several samples read is named
-        for each, and hashed once;
+        ``problem``: the workspace root and the definition (:meth:`ProblemSpec.to_dict`);
+        ``inputs``: the path, size and SHA-256 of each file the stages read, by where it is named
+        (``samples.gamma.generation.file``), a file that could not be read with its path only; a
+        file that several samples read is named for each, and hashed once;
         ``implementations``: the class, stage, source identity and declared metrics, artifacts and
         roles of the implementation of each binding, by binding, in problem order; ``geometry``: the
         compact file, the source root, the fingerprint of the unmodified geometry and what its
@@ -884,11 +881,13 @@ class EvaluationSession:
 
         A candidate maps the name of each parameter to its value; its ``statistics`` say how many
         events of each sample it is evaluated on and the seed every stage's derives from
-        (:class:`~k4opt.problem.Statistics`, a study's: they must fit the problem). Its ``run``
+        (:class:`~k4opt.execution.statistics.Statistics`, a study's: they must fit the problem). Its
+        ``run``
         is recorded as the summary's ``run``, and its ``judging`` is what it is evaluated for
         (:class:`~k4opt.execution.tasks.Judging`), the problem's own by default; one the session was
         opened for. Before anything is created for it, a value outside its domain raises a
-        :class:`~k4opt.problem.CandidateError`, and an existing ``output``, an unusable location
+        :class:`~k4opt.execution.errors.CandidateError`, and an existing ``output``, an unusable
+        location
         or a file the stages or the geometry read, the environment or k4opt's code that changed
         since the session opened a :class:`~k4opt.errors.K4OptError`. Execution problems are
         ``failed`` or ``invalid`` results in the outcome; a result that breaks the evaluation

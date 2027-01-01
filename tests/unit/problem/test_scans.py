@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from k4opt.execution.candidate import configure
 from k4opt.execution.statistics import check_statistics
 from k4opt.problem import (
     ProblemConfigError,
@@ -16,8 +17,7 @@ from k4opt.problem import (
     Statistics,
     parse_problem,
 )
-from k4opt.problem.candidate import configure
-from tests.support.problems import document
+from tests.unit.problem.conftest import problem_document as document
 
 SHOWER = "calo.single_particle_shower"
 

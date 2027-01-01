@@ -8,7 +8,7 @@ file, :mod:`k4opt.run`), so that a problem means the same whatever budget evalua
 ``events`` for each sample that simulates its events (ddsim) or reads them from ``files``, and none
 for another, and a ``seed`` wherever a stage that runs draws random numbers (ddsim,
 k4run). Every evaluation of a candidate is made with concrete statistics
-(:func:`k4opt.problem.candidate.configure`), never with ones the problem holds.
+(:func:`k4opt.execution.candidate.configure`), never with ones the problem holds.
 
 Seeds. A study gives one seed; each stage that draws random numbers gets one of its own from it,
 what its sample's events are made from (the particle gun as the problem writes it, or the file
@@ -88,7 +88,7 @@ class Statistics:
     def of(cls, data: object) -> Statistics:
         """The statistics a record holds (:meth:`to_dict`), their form checked: a seed that is
         ``None`` or a non-negative integer, events that map sample names to positive integers.
-        Raises :class:`~k4opt.problem.ProblemConfigError`; whether they fit a problem is
+        Raises :class:`~k4opt.execution.errors.ProblemConfigError`; whether they fit a problem is
         :func:`check_statistics`'s."""
         if not isinstance(data, Mapping) or set(data) - {*_GIVEN} != {"seed", "events"}:
             raise ProblemConfigError(f"statistics must be {{seed, events}}, got {data!r}")
@@ -110,7 +110,7 @@ class Statistics:
 
 def check_seed(value: object, where: str) -> int:
     """``value`` as a seed: a non-negative integer (``True`` is none). Raises
-    :class:`~k4opt.problem.ProblemConfigError` naming ``where``."""
+    :class:`~k4opt.execution.errors.ProblemConfigError` naming ``where``."""
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ProblemConfigError(f"{where}: must be a non-negative integer, got {value!r}")
     return value
@@ -118,7 +118,7 @@ def check_seed(value: object, where: str) -> int:
 
 def check_events(value: object, where: str) -> int:
     """``value`` as a number of events: a positive integer. Raises
-    :class:`~k4opt.problem.ProblemConfigError` naming ``where``."""
+    :class:`~k4opt.execution.errors.ProblemConfigError` naming ``where``."""
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ProblemConfigError(f"{where}: must be a positive integer, got {value!r}")
     return value
@@ -149,10 +149,10 @@ def seeded(sample: Sample) -> tuple[str, ...]:
 
 
 def check_statistics(spec: ProblemSpec, statistics: Statistics) -> None:
-    """Raise :class:`~k4opt.problem.ProblemConfigError` unless ``statistics`` fit ``spec``: events
-    for each sample that simulates them and for no other, each a positive integer, and a seed
-    (a non-negative integer) if a stage that runs draws random numbers, and none otherwise. The
-    message names the study's key (``events.gamma``, ``seed``)."""
+    """Raise :class:`~k4opt.execution.errors.ProblemConfigError` unless ``statistics`` fit
+    ``spec``: events for each sample that simulates them and for no other, each a positive integer,
+    and a seed (a non-negative integer) if a stage that runs draws random numbers, and none
+    otherwise. The message names the study's key (``events.gamma``, ``seed``)."""
     points = {point for scan in spec.scans.values() for point in scan}
     names = named({**spec.scans, **{s: (s,) for s in spec.samples if s not in points}}) or "none"
     for sample, count in statistics.events.items():
@@ -220,7 +220,7 @@ def realize(stage: Stage, spec: ProblemSpec, name: str, statistics: Statistics) 
     ``statistics`` give it, where its executor takes them (a stage given as a
     file takes neither); what it has no value for (statistics that do not fit the problem, a
     problem shown without a study) stays ``None``.
-    :func:`k4opt.problem.candidate.configure` realizes every stage so, once the statistics are
+    :func:`k4opt.execution.candidate.configure` realizes every stage so, once the statistics are
     checked."""
     if stage.executor is None:
         return stage

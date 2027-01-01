@@ -47,9 +47,9 @@ from k4opt.run.events import Events
 from k4opt.run.keep import Keeper
 from k4opt.run.keys import TOLD, Keys, changed
 from k4opt.run.measured import Reader
-from k4opt.run.problem import Problem
 from k4opt.run.results import Line, named
 from k4opt.run.search import Search, to_confirm
+from k4opt.run.spec import Problem
 from k4opt.software.keep import DIRECTORY as KEPT
 from k4opt.study import Document
 from k4opt.study.values import value_of

@@ -15,10 +15,10 @@ from k4opt.errors import EvaluationContractError
 from k4opt.execution import RunError
 from k4opt.execution.errors import UnfencedLossError
 from k4opt.geometry import GeometrySource
-from k4opt.problem import load_problem
 from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
 from tests.support.problems import add_targets
+from tests.support.specs import spec_of
 from tests.unit.execution.session.conftest import (
     RADIUS,
     run_candidate,
@@ -115,7 +115,7 @@ def test_summary_preserves_the_definition_loaded_before_execution(
 ) -> None:
     from k4opt.execution import _work
 
-    definition = load_problem(problem_file).to_dict()
+    definition = spec_of(problem_file).to_dict()
     measure = _work.measure
 
     def editing(*args: Any) -> Any:

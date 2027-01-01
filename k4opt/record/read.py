@@ -6,7 +6,7 @@ problem and candidate, its implementations and roles, each task's part against t
 problem gives (what it reads, whether and by what it is blocked, the files it made, named
 relative to the run directory in its own directory), what the candidate configures (each stage's
 definition, each evaluator's settings, the attributes of the geometry it changes, as
-:func:`~k4opt.problem.candidate.configure` makes them from the problem, the candidate and the
+:func:`~k4opt.execution.candidate.configure` makes them from the problem, the candidate and the
 statistics it was evaluated with, each stage's events and seed included), and the candidate's
 status, message, required tasks and diagnostics recomputed from them. It returns each task as it
 is read back (:class:`~k4opt.record.RecordedTask`: how it ended, its time and memory, an
@@ -25,6 +25,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, cast
 
 from k4opt.errors import EvaluationContractError
+from k4opt.execution.candidate import Configuration, configure, validate_candidate
+from k4opt.execution.contract import check_bindings, check_entries, check_result
+from k4opt.execution.errors import CandidateError, ProblemConfigError
 from k4opt.execution.results import OUTPUT_NAME, Artifact, Declaration, Measurement, Scalar, Status
 from k4opt.execution.spec import (
     Criteria,
@@ -50,10 +53,6 @@ from k4opt.execution.tasks import (
 )
 from k4opt.frozen import same_json, thaw
 from k4opt.geometry import parse_reference
-from k4opt.problem.candidate import Configuration, configure, validate_candidate
-from k4opt.problem.config import criteria_of
-from k4opt.problem.contract import check_bindings, check_entries, check_result
-from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.record.errors import RecordError
 from k4opt.record.results import (
     DECLINED,
@@ -75,17 +74,9 @@ from k4opt.record.signature import (
     made_identity,
     stage_document,
 )
+from k4opt.record.write import SUMMARY_SCHEMA
+from k4opt.record.write import within as _within
 from k4opt.software import Software, SoftwareError
-
-SUMMARY_SCHEMA = "k4opt.run/1"
-
-
-def _measurement(m: Measurement | None) -> dict[str, object]:
-    return {
-        "value": None if m is None else m.value,
-        "unit": None if m is None else m.unit,
-        "uncertainty": None if m is None else m.uncertainty,
-    }
 
 
 def _plain(value: object) -> object:
@@ -277,7 +268,7 @@ def _check_candidate(spec: ProblemSpec, record: Mapping[str, object]) -> Configu
 def _implementations(spec: ProblemSpec, record: Mapping[str, object]) -> dict[str, Declaration]:
     """What the implementation of each binding of the record declares, by binding; they must be
     the problem's bindings, in its order, each naming its class and declaring what its entry says
-    (:func:`~k4opt.problem.contract.check_entries`)."""
+    (:func:`~k4opt.execution.contract.check_entries`)."""
     implementations = _mapping(record.get("implementations"), "implementations")
     bindings = list(spec.bindings)
     if list(implementations) != bindings:
@@ -573,7 +564,7 @@ def _evaluations(
     implementation the problem binds it to, with the settings the problem and its candidate give it
     (``configuration``) and the collections the problem gives it, its artifacts in the directory
     ``plan`` gives it, and what it returned against what its implementation declares
-    (:func:`~k4opt.problem.contract.check_result`). Those of each sample are in
+    (:func:`~k4opt.execution.contract.check_result`). Those of each sample are in
     its part of the record, those of the candidate in ``evaluations``, each by binding in plan
     order: those ``plan`` holds (a candidate of a level below the top runs only what its criteria
     read)."""
@@ -947,13 +938,6 @@ class Recorded(NamedTuple):
     elapsed_seconds: float | None
 
 
-def _within(value: object, *keys: str) -> Mapping[str, object]:
-    """The mapping at ``keys`` of ``value``; an empty one where there is none."""
-    for key in keys:
-        value = value.get(key) if isinstance(value, Mapping) else None
-    return value if isinstance(value, Mapping) else {}
-
-
 def _software(observed: Mapping[str, object]) -> str:
     """The id of the software the record says it ran on, once that is what its parts make."""
     try:
@@ -1080,11 +1064,15 @@ def _criteria(spec: ProblemSpec, record: Mapping[str, object]) -> tuple[Criteria
     evaluations ran as diagnostics (``diagnosed``): which tasks it planned and required."""
     if "criteria" not in record:
         raise RecordError("it records no criteria (null for a standalone evaluation)")
-    try:
-        raw = record["criteria"]
-        criteria = None if raw is None else criteria_of(spec, raw)
-    except ProblemConfigError as exc:
-        raise RecordError(str(exc)) from None
+    raw = record["criteria"]
+    criteria = None
+    if raw is not None:
+        required = _mapping(raw, "criteria").get("required")
+        if not isinstance(required, list) or not all(isinstance(each, str) for each in required):
+            raise RecordError(f"criteria.required is {required!r}, not a list of bindings")
+        if unknown := [name for name in required if name not in spec.bindings]:
+            raise RecordError(f"criteria.required: the problem has no evaluator {unknown[0]!r}")
+        criteria = Criteria(tuple(required))
     diagnosed = record.get("diagnosed")
     if not isinstance(diagnosed, bool):
         raise RecordError(f"diagnosed is {diagnosed!r}, not true or false")

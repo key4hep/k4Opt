@@ -11,11 +11,11 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.execution import EvaluationSession
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation
 from tests.support.alone import evaluate_in
 from tests.support.problems import statistics
+from tests.support.specs import open_spec
 from tests.unit.execution.session.conftest import RADIUS
 
 SET = {"world_side": "2*InnerTracker_Barrel_radius_1 + 1*m"}
@@ -41,7 +41,7 @@ def test_the_record_says_what_set_wrote_apart_from_the_parameters(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     path = with_set(problem_file, SET)
-    with EvaluationSession.open(path) as session:
+    with open_spec(path) as session:
         outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         CheckedRecord.from_summary(session.spec, dict(outcome.summary))  # the record holds up
     geometry = summary(tmp_path / "a")["geometry"]
@@ -66,7 +66,7 @@ def test_the_record_says_what_set_wrote_apart_from_the_parameters(
 def test_a_problem_without_set_records_none(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert "set" not in summary(tmp_path / "a")["geometry"]
 
@@ -88,10 +88,10 @@ def test_a_simulation_is_reused_only_for_the_same_set(
     simulations: int,
 ) -> None:
     first = with_set(problem_file, SET)
-    with EvaluationSession.open(first) as session:
+    with open_spec(first) as session:
         evaluate_in(session, {RADIUS: 450.0}, tmp_path / "runs" / "a", statistics(session.spec))
     second = with_set(problem_file, other, title)
-    with EvaluationSession.open(second) as session:
+    with open_spec(second) as session:
         session.reuse([tmp_path / "runs"])
         evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == simulations
@@ -117,7 +117,7 @@ def test_a_record_whose_set_is_not_the_problem_s_is_refused(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, tamper: Any, message: str
 ) -> None:
     path = with_set(problem_file, SET)
-    with EvaluationSession.open(path) as session:
+    with open_spec(path) as session:
         outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         record = json.loads(json.dumps(outcome.summary))
         tamper(record["geometry"])
@@ -128,7 +128,7 @@ def test_a_record_whose_set_is_not_the_problem_s_is_refused(
 def test_a_record_of_a_problem_without_set_may_not_claim_one(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
-    with EvaluationSession.open(problem_file) as session:
+    with open_spec(problem_file) as session:
         outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         record = json.loads(json.dumps(outcome.summary))
         record["geometry"]["set"] = []
@@ -150,7 +150,7 @@ def test_a_constant_that_nothing_uses_is_warned_about(
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
 
     def warned(problem: Path) -> list[str]:
-        with EvaluationSession.open(problem) as session:
+        with open_spec(problem) as session:
             return [w for w in session.warnings if "no XML file of the geometry uses" in w]
 
     (warning,) = warned(path)

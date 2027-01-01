@@ -29,6 +29,7 @@ from tests.support import stack
 from tests.support.alone import evaluate_in
 from tests.support.common import accepted
 from tests.support.problems import statistics
+from tests.support.specs import open_spec
 from tests.support.stack import alive, eventually
 from tests.unit.execution.test_parallel import (  # noqa: F401 - mini_k4geo is a fixture
     GAMMA_CELLS,
@@ -68,7 +69,7 @@ def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
         problem = limited(
             write_problem(tmp_path / "probe.yaml", doc, ("p",)), evaluator, simulation, default
         )
-        opened.append(EvaluationSession.open(problem, judgings=[PROBED], workers=workers))
+        opened.append(open_spec(problem, judgings=[PROBED], workers=workers))
         return opened[-1]
 
     yield open_

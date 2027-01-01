@@ -15,11 +15,12 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.execution import EvaluationSession, RunOutcome, RunRequest
+from k4opt.execution import RunOutcome, RunRequest
 from tests.support import stack
 from tests.support.geometry import MINI_COMPACT
 from tests.support.measurements import beside, entry
 from tests.support.problems import statistics
+from tests.support.specs import open_spec
 from tests.unit.execution.test_parallel import mini_k4geo  # noqa: F401 - a fixture
 
 RADIUS = "radius"
@@ -70,7 +71,7 @@ def test_each_candidate_is_checked_here_and_measured_once_where_it_runs(
         RunRequest({RADIUS: x, "x": given(x)}, tmp_path / f"c{i}", statistics(path))
         for i, x in enumerate(VALUES)
     ]
-    with EvaluationSession.open(path, workers=workers) as session:  # type: ignore[arg-type]
+    with open_spec(path, workers=workers) as session:  # type: ignore[arg-type]
         assert not log.exists()  # binding the class created nothing and ran none of its code
         with session.evaluate_each(requests) as evaluations:
             outcomes = [outcome for _, outcome in evaluations]

@@ -32,7 +32,7 @@ from k4opt.study.values import Interval, Quantity
 from k4opt.usercode import source_of
 
 if TYPE_CHECKING:
-    from k4opt.run.problem import Problem
+    from k4opt.run.spec import Problem
 
 PARTS = ("detector", "processing", "events", "measurement", "results", "software")
 TOLD: Mapping[str, str] = {

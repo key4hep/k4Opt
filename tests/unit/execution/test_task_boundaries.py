@@ -29,6 +29,7 @@ from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated
+from tests.support.specs import open_spec
 from tests.support.tracing import needs_tracing
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
@@ -52,7 +53,7 @@ def session(
     stack.install(monkeypatch)
     probe(monkeypatch)
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
-    with EvaluationSession.open(problem, judgings=[GAMMA_CELLS], observe="none") as opened:
+    with open_spec(problem, judgings=[GAMMA_CELLS], observe="none") as opened:
         yield opened
 
 
@@ -211,7 +212,7 @@ def test_an_error_of_an_evaluators_own_stays_its_own_and_one_of_the_machine_is_l
     stack.install(monkeypatch)
     probe(monkeypatch, p=told)
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
-    with EvaluationSession.open(problem, judgings=[GAMMA_CELLS], observe="none") as opened:
+    with open_spec(problem, judgings=[GAMMA_CELLS], observe="none") as opened:
         if lost:
             with pytest.raises(LostError, match=says):
                 evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
@@ -627,7 +628,7 @@ def test_an_evaluator_whose_reader_cannot_be_loaded_is_lost_never_failed(
 
     from k4opt import edm4hep
 
-    with EvaluationSession.open(problem, judgings=[GAMMA_CELLS], observe="none") as opened:
+    with open_spec(problem, judgings=[GAMMA_CELLS], observe="none") as opened:
         # k4opt's own look passes (the stage's count): only the measurement's read finds no
         # reader
         monkeypatch.setattr(edm4hep, "_frames", unavailable)
@@ -667,7 +668,7 @@ def reading(
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
     from k4opt import edm4hep
 
-    with EvaluationSession.open(problem, judgings=[GAMMA_CELLS], observe="none") as opened:
+    with open_spec(problem, judgings=[GAMMA_CELLS], observe="none") as opened:
         monkeypatch.setattr(_stages, "count_events", lambda path: 3)
 
         def failing(error: BaseException) -> None:

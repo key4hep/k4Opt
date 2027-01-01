@@ -27,11 +27,11 @@ from k4opt.execution._stages import (
 )
 from k4opt.execution.errors import InfrastructureLossError
 from k4opt.execution.results import Status
+from k4opt.execution.spec import EvaluatorSpec, ProblemSpec, Sample, Stage
 from k4opt.execution.stages import plan_stages
 from k4opt.execution.statistics import realize, stage_seed
 from k4opt.execution.tasks import GEOMETRY, Kind, Task, TaskId, plan_tasks, stage_task
 from k4opt.frozen import thaw
-from k4opt.problem import EvaluatorSpec, ProblemSpec, Sample, Stage, parse_problem
 from k4opt.record.results import CandidateRecord, TaskResult
 from tests.support import simulation
 from tests.support.common import accepted
@@ -39,6 +39,7 @@ from tests.support.evaluate import evaluate_candidate
 from tests.support.measurements import beside, entry, result_of
 from tests.support.problems import EVENTS, SEED, run_in_order, statistics
 from tests.support.simulation import events_with
+from tests.support.specs import spec_of
 
 CELL = "ecal_cell_size"
 
@@ -62,7 +63,7 @@ def particle_gun(doc: dict[str, Any]) -> None:
 
 @pytest.fixture
 def spec(doc: dict[str, Any]) -> ProblemSpec:
-    return parse_problem(doc)
+    return spec_of(doc)
 
 
 def context(spec: ProblemSpec, directory: Path | None = None) -> StageContext:
@@ -84,7 +85,7 @@ def without_stages(doc: dict[str, Any]) -> ProblemSpec:
     doc = copy.deepcopy(doc)
     del doc["samples"]
     doc["evaluators"][SHOWER] = entry("TradeOff", given={"x": 2.0})
-    return parse_problem(doc)
+    return spec_of(doc)
 
 
 def measuring(spec: ProblemSpec) -> ProblemSpec:
@@ -92,7 +93,7 @@ def measuring(spec: ProblemSpec) -> ProblemSpec:
     ``gamma``."""
     doc = spec.to_dict()
     doc["evaluators"] = {SHOWER: entry("Reader", {"events": "gamma"})}
-    return parse_problem(doc)
+    return spec_of(doc)
 
 
 @pytest.fixture
@@ -383,7 +384,7 @@ def file_spec(doc: dict[str, Any], tmp_path: Path) -> ProblemSpec:
     (tmp_path / "events" / "zh.hepmc").write_bytes(b"HepMC::Version 3\nevents\n")
     doc["samples"]["gamma"]["generation"] = {"file": "events/zh.hepmc"}
     # relative files are read from the directory of the problem file, tmp_path in these tests
-    return parse_problem(doc)
+    return spec_of(doc)
 
 
 def test_a_generation_file_is_given_hashed_and_resolved_from_the_problem_directory(
@@ -849,7 +850,7 @@ def test_the_home_and_the_variables_of_a_stage_s_paths_are_those_of_the_session_
     doc["evaluators"][SHOWER]["stage"] = "reconstruction"
     monkeypatch.setenv("HOME", str(tmp_path / "a"))
     monkeypatch.setenv("K4OPT_TEST_CONFIG", str(tmp_path / "config-a"))
-    opened = StageContext.of(parse_problem(doc), "gamma", tmp_path)
+    opened = StageContext.of(spec_of(doc), "gamma", tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "b"))
     monkeypatch.setenv("K4OPT_TEST_CONFIG", str(tmp_path / "config-b"))
     assert opened.path("~/particle.tbl") == tmp_path / "a" / "particle.tbl"
@@ -867,7 +868,7 @@ def test_a_file_that_is_not_there_where_a_task_runs_is_no_verdict(
     # filesystem lags, or lacks it): that says nothing about the file, and nothing about the
     # candidate. It used to fail the evaluation ("changed after it was made"), a verdict
     simulation.install(monkeypatch)
-    spec = measuring(parse_problem(doc))
+    spec = measuring(spec_of(doc))
     doc = spec.to_dict()
     doc["evaluators"]["later"] = doc["evaluators"][SHOWER]
     calls: list[str] = []
@@ -883,7 +884,7 @@ def test_a_file_that_is_not_there_where_a_task_runs_is_no_verdict(
 
     monkeypatch.setattr(_work, "measure", removing)
     with pytest.raises(InfrastructureLossError, match="not there where the task ran"):
-        evaluate(parse_problem(doc), {CELL: 6}, inputs={"geometry": geometry}, workdir=tmp_path)
+        evaluate(spec_of(doc), {CELL: 6}, inputs={"geometry": geometry}, workdir=tmp_path)
     assert calls == ["called"]  # the one that read it was called; no later one was
 
 

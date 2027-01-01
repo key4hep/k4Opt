@@ -1,6 +1,7 @@
 """The components of k4opt depend on each other one way only, and never on another's private
-modules: what defines a problem knows nothing of its records, nor do records of what executes
-candidates. The engine's model comes before both: they use it, and it knows neither of them."""
+modules: records know nothing of what executes candidates, and the engine nothing of the problem
+file format. The engine's model comes before all of them: they use it, and it knows none of
+them."""
 
 from __future__ import annotations
 
@@ -16,9 +17,19 @@ from k4opt import revision
 from k4opt.revision import NO_STAGE_CODE
 
 PACKAGE = Path(__file__).resolve().parents[2] / "k4opt"
-MODEL = ("errors", "results", "spec", "stages", "statistics", "tasks")
-"""The modules of execution that are the engine's model: what defines a problem and what reads its
-records use them, so they use nothing of the rest of execution, which uses both."""
+MODEL = (
+    "candidate",
+    "contract",
+    "errors",
+    "resolve",
+    "results",
+    "spec",
+    "stages",
+    "statistics",
+    "tasks",
+)
+"""The modules of execution that are the engine's model: what reads records uses them, so they use
+nothing of the rest of execution, which uses both."""
 # each component may use only those before it
 ORDER = (
     "init",
@@ -32,9 +43,9 @@ ORDER = (
     "strategy",
     "plan",
     "execution model",
-    "problem",
     "record",
     "execution",
+    "problem",
     "run",
     "hub",
 )

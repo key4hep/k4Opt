@@ -16,15 +16,31 @@ from typing import Any, cast
 
 from k4opt import __version__
 from k4opt.errors import realpath
-from k4opt.execution.results import Artifact, Scalar
+from k4opt.execution.candidate import Configuration
+from k4opt.execution.results import Artifact, Measurement, Scalar
 from k4opt.execution.spec import EvaluatorSpec, ProblemSpec, Stage
 from k4opt.execution.statistics import Statistics
 from k4opt.execution.tasks import GEOMETRY, Judging, Kind, Task, attempt_directory, evaluations
 from k4opt.frozen import Json, thaw
-from k4opt.problem.candidate import Configuration
-from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within
 from k4opt.record.results import DONE, CandidateRecord, TaskResult
 from k4opt.software import Software
+
+SUMMARY_SCHEMA = "k4opt.run/1"
+
+
+def measurement_of(m: Measurement | None) -> dict[str, object]:
+    return {
+        "value": None if m is None else m.value,
+        "unit": None if m is None else m.unit,
+        "uncertainty": None if m is None else m.uncertainty,
+    }
+
+
+def within(value: object, *keys: str) -> Mapping[str, object]:
+    """The mapping at ``keys`` of ``value``; an empty one where there is none."""
+    for key in keys:
+        value = value.get(key) if isinstance(value, Mapping) else None
+    return value if isinstance(value, Mapping) else {}
 
 
 def _relative(path: Path, run_dir: Path) -> str:
@@ -154,7 +170,7 @@ def _evaluation(
         "collections": dict(request.collections),
         **({} if task.id.sample is not None else {"roles": roles}),
         **_reads(task, result),
-        "measurements": [{"metric": m.metric} | _measurement(m) for m in outcome.measurements],
+        "measurements": [{"metric": m.metric} | measurement_of(m) for m in outcome.measurements],
         "artifacts": {name: _artifact(made, run_dir) for name, made in result.made.items()},
         # the files it read beyond the stages, as the session identified them; none unless called
         "data": {} if request.workdir is None else _data(entry.binding, request.data, identified),
@@ -175,7 +191,6 @@ def _evaluation(
 
 def assemble(
     record_id: str,
-    problem_path: Path,
     spec: ProblemSpec,
     values: Mapping[str, Scalar],
     candidate: CandidateRecord,
@@ -202,7 +217,7 @@ def assemble(
     evaluator's settings as its parameters set them) and how it executed the tasks
     (``execution``: provenance, which no identity or comparison of records reads), the
     ``statistics`` it was evaluated with (the events of each sample and the seed every stage's
-    derives from, :func:`k4opt.problem.candidate.configure`); what it is evaluated for
+    derives from, :func:`k4opt.execution.candidate.configure`); what it is evaluated for
     (``judging``, the problem's own by default) decides which tasks are required, as the plan was
     made for its criteria, and whether the problem's other evaluations ran as diagnostics
     (:func:`~k4opt.execution.tasks.judged_plan`). The record holds both (``criteria``,
@@ -235,7 +250,7 @@ def assemble(
         "run": run,  # what the caller evaluates it for (a study and trial, say), null if nothing
         # where it was made, which the paths of its files are relative to; it may move since
         "run_dir": str(run_dir),
-        "problem": {"path": str(problem_path), "name": spec.name, "definition": spec.to_dict()},
+        "problem": {"name": spec.name, "definition": spec.to_dict()},
         "candidate": dict(values),
         "candidate_key": [list(part) for part in candidate.candidate_key],
         # the events of each sample and the seed it was asked to be evaluated with (a study's):
@@ -307,9 +322,9 @@ def observed_stages(summary: Mapping[str, object]) -> dict[str, Mapping[str, obj
     stage whose output was reused ran nothing and has none."""
     return {
         f"{sample}/{name}": observed
-        for sample in _within(summary, "samples")
-        for name in _within(summary, "samples", sample, "stages")
-        if (observed := _within(summary, "samples", sample, "stages", name, "observed"))
+        for sample in within(summary, "samples")
+        for name in within(summary, "samples", sample, "stages")
+        if (observed := within(summary, "samples", sample, "stages", name, "observed"))
     }
 
 
@@ -320,15 +335,15 @@ def recorded_inputs(summary: Mapping[str, object]) -> dict[str, tuple[str, tuple
     identified. Two tasks that read one as different files keep the first."""
     tasks: list[tuple[str, tuple[str, ...]]] = [
         (f"{sample}/{name}", ("samples", sample, kind, name))
-        for sample in _within(summary, "samples")
+        for sample in within(summary, "samples")
         for kind in ("stages", "evaluations")
-        for name in _within(summary, "samples", sample, kind)
+        for name in within(summary, "samples", sample, kind)
     ]
-    tasks += [(name, ("evaluations", name)) for name in _within(summary, "evaluations")]
+    tasks += [(name, ("evaluations", name)) for name in within(summary, "evaluations")]
     found: dict[str, tuple[str, tuple[str, ...]]] = {}
     for label, where in tasks:
         for key in ("observed", "reused"):
-            for path, then in _within(summary, *where, key, "undeclared").items():
+            for path, then in within(summary, *where, key, "undeclared").items():
                 first, readers = found.get(path, (then, ()))
                 if isinstance(then, str) and first == then and label not in readers:
                     found[path] = (then, (*readers, label))
@@ -344,16 +359,16 @@ def recorded_footprints(summary: Mapping[str, object]) -> dict[str, tuple[str, o
     observed has none. A file the record
     names that is not where it may be (``..``) is ``None``, which no footprint matches."""
     found: dict[str, tuple[str, object]] = {}
-    for sample in _within(summary, "samples"):
-        for name in _within(summary, "samples", sample, "stages"):
-            stage = _within(summary, "samples", sample, "stages", name)
-            file = _within(stage, "logs").get("footprint")
+    for sample in within(summary, "samples"):
+        for name in within(summary, "samples", sample, "stages"):
+            stage = within(summary, "samples", sample, "stages", name)
+            file = within(stage, "logs").get("footprint")
             if file is not None:
-                sha256 = _within(stage, "observed", "footprint").get("sha256")
+                sha256 = within(stage, "observed", "footprint").get("sha256")
                 inside = isinstance(file, str) and not file.startswith("/")
                 inside = inside and ".." not in str(file).split("/")
                 found[f"{sample}/{name}"] = (str(file) if inside else "", sha256)
-            elif reused := _within(stage, "reused", "footprint"):
+            elif reused := within(stage, "reused", "footprint"):
                 found[f"{sample}/{name}"] = (str(reused.get("path") or ""), reused.get("sha256"))
     return found
 
@@ -364,9 +379,9 @@ def unused_local(summary: Mapping[str, object]) -> list[str]:
     known: unless every stage ended ``done``, by running its program itself, observed completely,
     or without one."""
     observed = observed_stages(summary)
-    for sample in _within(summary, "samples"):
-        for name in _within(summary, "samples", sample, "stages"):
-            stage = _within(summary, "samples", sample, "stages", name)
+    for sample in within(summary, "samples"):
+        for name in within(summary, "samples", sample, "stages"):
+            stage = within(summary, "samples", sample, "stages", name)
             if stage.get("status") != DONE or "reused" in stage:
                 return []
             seen = observed.get(f"{sample}/{name}", {})
@@ -375,7 +390,7 @@ def unused_local(summary: Mapping[str, object]) -> list[str]:
             ):
                 return []
     used = {path for entry in observed.values() for path in cast(Any, entry.get("local") or ())}
-    software = _within(summary, "environment", "observed", "software")
+    software = within(summary, "environment", "observed", "software")
     entries = cast(Any, software.get("local") or ())
     return sorted({e["path"] for e in entries if e["variable"] == "LD_LIBRARY_PATH"} - used)
 

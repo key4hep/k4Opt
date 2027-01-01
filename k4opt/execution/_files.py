@@ -296,7 +296,7 @@ def artifacts(task: TaskId, result: EvaluationResult, workdir: Path | None) -> d
     """The artifacts of the result of the evaluation ``task``, each hashed once, now.
 
     Each must be a file in the evaluation's own directory ``workdir``, its links resolved (which
-    names it may return is the problem's to say, :func:`~k4opt.problem.contract.check_result`).
+    names it may return is the problem's to say, :func:`~k4opt.execution.contract.check_result`).
     Raises :class:`EvaluationContractError`.
     """
     where = f"evaluator {task.label!r}"

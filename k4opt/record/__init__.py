@@ -16,7 +16,7 @@ Typical use::
     from k4opt.record import CheckedRecord
 
     summary = json.loads(Path("runs/7mm/summary.json").read_text())
-    record = CheckedRecord.from_summary(load_problem("problem.yaml"), summary)
+    record = CheckedRecord.from_summary(session.spec, summary)
     record.status  # valid, invalid or failed
     record.measurements  # every measurement of each valid evaluation, by MetricRef
 """

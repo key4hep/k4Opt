@@ -9,12 +9,13 @@ from typing import Any
 
 from k4opt.errors import CandidateRejected
 from k4opt.execution import Activity, EvaluationSession, Rejected, RunOutcome, RunRequest
+from k4opt.execution.candidate import parse_candidate, validate_candidate, with_defaults
 from k4opt.execution.results import Scalar
+from k4opt.execution.statistics import Statistics
 from k4opt.execution.tasks import Judging
 from k4opt.frozen import Json
-from k4opt.problem import Statistics
-from k4opt.problem.candidate import parse_candidate, validate_candidate, with_defaults
 from tests.support.problems import statistics
+from tests.support.specs import open_spec
 
 
 def evaluate_in(
@@ -51,9 +52,8 @@ def evaluate_alone(
 ) -> RunOutcome:
     """The candidate of the ``NAME=VALUE`` strings ``assignments``, with the problem's defaults for
     the rest, evaluated into ``output`` on ``events`` of each sample. ``warn`` is told the warnings
-    of the session, and ``changes`` are options of
-    :meth:`EvaluationSession.open <k4opt.execution.EvaluationSession>`."""
-    with EvaluationSession.open(problem, **changes) as session:
+    of the session, and ``changes`` are options of :func:`~tests.support.specs.opened`."""
+    with open_spec(problem, **changes) as session:
         session.reuse(reuse)
         values = parse_candidate(session.spec, assignments)
         complete = with_defaults(session.spec, values, session.defaults, session.unsettled)

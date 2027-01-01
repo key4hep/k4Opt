@@ -45,6 +45,7 @@ from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.measurements import beside, entry
 from tests.support.problems import statistics
 from tests.support.simulation import events_with
+from tests.support.specs import open_spec
 from tests.support.stack import install_k4run
 from tests.unit.execution.test_parallel import RADIUS
 
@@ -280,7 +281,7 @@ def opening(
     opened: list[EvaluationSession] = []
 
     def open_() -> EvaluationSession:
-        session = EvaluationSession.open(problem, observe="none")
+        session = open_spec(problem, observe="none")
         opened.append(session)
         return session
 

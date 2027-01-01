@@ -12,9 +12,9 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt.execution.candidate import configure, geometry_overrides
 from k4opt.execution.spec import essential
 from k4opt.problem import GeometryChange, ProblemConfigError, parse_problem
-from k4opt.problem.candidate import configure, geometry_overrides
 from k4opt.problem.config import resolve_problem
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import statistics

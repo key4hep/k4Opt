@@ -17,6 +17,13 @@ class ProblemConfigError(ConfigError):
     """
 
 
+class CandidateError(K4OptError):
+    """A candidate does not fit the problem it is evaluated for.
+
+    The message names the offending parameter(s).
+    """
+
+
 class RunError(K4OptError):
     """A candidate cannot be evaluated: its run directory exists, a worker process cannot be set
     up, or its geometry cannot be made."""

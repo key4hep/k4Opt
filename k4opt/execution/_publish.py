@@ -271,7 +271,6 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         raise type(exc)(f"{said}\n{where}" if "\n" in said else f"{said} {where}") from None
     summary = assemble(
         run.workspace.id,
-        baseline.path,
         spec,
         run.values,
         record,

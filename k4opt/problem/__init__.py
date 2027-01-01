@@ -1,7 +1,5 @@
-"""Problem component: what is executed for the candidates of a study, as one plain document.
-
-People write studies (:mod:`k4opt.study`); :mod:`k4opt.run.problem` makes this document of one, and
-:class:`k4opt.execution.EvaluationSession` runs its candidates.
+"""Problem component: the old problem file format, read into the engine's model. Nothing of
+k4opt uses it: :mod:`k4opt.run.spec` builds the engine's :class:`ProblemSpec` of a study directly.
 
 Reads and strictly validates a ``k4opt.problem/v1alpha1`` document into immutable,
 typed models: the parameters (each of a kind, with an optional reference value, ``default``, and

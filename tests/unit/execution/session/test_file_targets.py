@@ -21,6 +21,7 @@ from tests.support.common import accepted
 from tests.support.measurements import entry
 from tests.support.problems import statistics
 from tests.support.simulation import events_with
+from tests.support.specs import open_spec
 from tests.support.stack import install_k4run
 from tests.support.tracing import OBSERVE, needs_tracing
 from tests.unit.execution.session.conftest import RADIUS
@@ -71,7 +72,7 @@ def reco_file(problem_file: Path, job: Path) -> Path:
 def opened(problem: Path, **options: Any) -> EvaluationSession:
     """A session of ``problem`` measured by ``test.reco_cells``."""
     options.setdefault("observe", OBSERVE)
-    return EvaluationSession.open(problem, **options)
+    return open_spec(problem, **options)
 
 
 @pytest.fixture
@@ -280,7 +281,7 @@ def test_a_job_the_session_could_not_try_is_tried_for_each_candidate(
     # evaluated alone, without defaults: no candidate to dry-run the job with when the session
     # opens, so each candidate's own values are tried before anything of it runs
     install_k4run(monkeypatch, read=[SETTINGS], refuse="argument --cms: invalid choice: '91'")
-    with EvaluationSession.open(reco_file, observe=OBSERVE) as session:
+    with open_spec(reco_file, observe=OBSERVE) as session:
         rejected = evaluate_in(
             session, {RADIUS: 450.0, "cut": 2.0}, tmp_path / "run", statistics(session.spec)
         )
@@ -477,7 +478,7 @@ def test_a_standalone_session_tries_each_candidate_s_values_in_the_job_s_files(
         return dry_run(**kwargs)
 
     monkeypatch.setattr(k4run, "dry_run", spy)
-    with EvaluationSession.open(reco_file, observe=OBSERVE) as session:
+    with open_spec(reco_file, observe=OBSERVE) as session:
         assert tried == []  # no candidate yet: nothing to try
         evaluate_in(session, {"cut": 2.5}, tmp_path / "a", statistics(session.spec))
         evaluate_in(session, {}, tmp_path / "b", statistics(session.spec))  # the default

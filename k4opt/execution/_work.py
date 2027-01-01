@@ -42,6 +42,7 @@ from k4opt.execution._tasks import (
     TaskOutcome,
     TaskSpec,
 )
+from k4opt.execution.contract import check_result
 from k4opt.execution.errors import (
     EnvironmentLossError,
     InfrastructureLossError,
@@ -58,7 +59,6 @@ from k4opt.execution.tasks import GEOMETRY, Kind, TaskId
 from k4opt.frozen import Json, thaw
 from k4opt.geometry import GeometryError, GeometryIOError, GeometrySource, ResolvedOverride
 from k4opt.hashing import Stat
-from k4opt.problem.contract import check_result
 from k4opt.program import crashed
 from k4opt.program import ended as how_ended
 from k4opt.record.results import DONE, PeakMemory, declined
@@ -688,7 +688,7 @@ def _read_besides(
 
 def _check_result(task: TaskId, measuring: Measuring, result: EvaluationResult) -> None:
     """The result of the evaluation ``task`` against what its implementation declares
-    (:func:`~k4opt.problem.contract.check_result`), raising
+    (:func:`~k4opt.execution.contract.check_result`), raising
     :class:`~k4opt.errors.EvaluationContractError`."""
     check_result(
         task,

@@ -17,9 +17,9 @@ from k4opt.plan.search import named as named_point
 from k4opt.record.write import SUMMARY_NAME
 from k4opt.run.candidates import Row, line_of
 from k4opt.run.keys import Key, Keys
-from k4opt.run.problem import Problem, Task, places, written_at
 from k4opt.run.results import Line
 from k4opt.run.search import Search
+from k4opt.run.spec import Problem, Task, places, written_at
 from k4opt.study.samples import DEFAULTS, Point
 from k4opt.workspace import as_given
 

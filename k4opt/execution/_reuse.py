@@ -73,7 +73,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from k4opt.errors import K4OptError, is_file, is_io_failure
+from k4opt.errors import is_file, is_io_failure
 from k4opt.event_files import FILES
 from k4opt.execution._files import Made, Observed, snapshot
 from k4opt.execution._kept import KEPT, KeptStage, read_stage, stage_files
@@ -81,14 +81,12 @@ from k4opt.execution.batch import LAUNCH_NAME
 from k4opt.execution.errors import RunError
 from k4opt.execution.results import Artifact
 from k4opt.execution.stages import stage_output
-from k4opt.execution.tasks import ATTEMPTS, Task
+from k4opt.execution.tasks import ATTEMPT_ID, ATTEMPTS, Task
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat, sha256_of
-from k4opt.problem.config import parse_problem
-from k4opt.record.read import SUMMARY_SCHEMA, check_summary
 from k4opt.record.results import DONE, TaskResult
 from k4opt.record.signature import SIGNATURE, digest
-from k4opt.record.write import SUMMARY_NAME
+from k4opt.record.write import SUMMARY_NAME, SUMMARY_SCHEMA
 from k4opt.software import SoftwareError
 from k4opt.software.identity import IN_COPY
 from k4opt.software.observe import Footprint, load
@@ -490,11 +488,10 @@ class Reuse:
         they are of another study, which an output serves only with what its footprint shows
         (:meth:`Source.refused`); not across, the records are of the study a session resumes,
         made with its software as the resume checked. A stage is kept
-        if its record holds up as any record is read (against the problem it records: each
-        signature is then what the record says its stage was made from, and its SHA-256 that of
-        its document); its output is hashed only when a stage would reuse it, and serves only if
-        it is still there with that hash (:meth:`find`). Records that cannot be read, of another
-        schema or that do not hold up, and stages without these are left out. A record read
+        if it is ``done`` and its record holds its signature, whose SHA-256 is that of its
+        document, and its output; that output is hashed only when a stage would reuse it, and
+        serves only if it is still there with that hash (:meth:`find`). Records that cannot be
+        read or are of another schema, and stages without these, are left out. A record read
         once is not read again, whatever path reaches it (a symlink, or the directory it leads
         to): a published record never changes. Its outputs are kept where the first path that
         reached it puts them. Only one read as another study's is read once more as the study's
@@ -636,13 +633,6 @@ def _recorded(run_dir: Path) -> list[tuple[str, Source]]:
         return []
     if not isinstance(summary, Mapping) or summary.get("schema") != SUMMARY_SCHEMA:
         return []
-    # read as any record is read, against the problem it was made for: each stage's signature is
-    # then what the record says it was made from, not only a document with its own hash
-    try:
-        definition = summary["problem"]["definition"]
-        check_summary(parse_problem(definition), summary)
-    except (K4OptError, LookupError, TypeError, ValueError):
-        return []
     record, samples = summary.get("id"), summary.get("samples")
     if not isinstance(record, str) or not isinstance(samples, Mapping):
         return []
@@ -650,7 +640,10 @@ def _recorded(run_dir: Path) -> list[tuple[str, Source]]:
     for sample, part in samples.items():
         stages = part.get("stages") if isinstance(part, Mapping) else None
         for name, stage in (stages if isinstance(stages, Mapping) else {}).items():
-            source = _source(run_dir, record, f"{sample}/{name}", stage)
+            try:
+                source = _source(run_dir, record, f"{sample}/{name}", stage)
+            except (LookupError, TypeError, ValueError, AttributeError):
+                continue  # not as a session writes it: no source
             if source is not None:
                 found.append(source)
     return found
@@ -664,8 +657,10 @@ def _source(run_dir: Path, record: str, task: str, stage: object) -> tuple[str, 
         return None
     attempt = None
     if (reused := stage.get(REUSED)) is not None:
-        attempt, record, task = reused.get("attempt"), reused["record"], reused["task"]
-        if attempt is None or resolved(run_dir, reused["run_dir"]) != resolved(run_dir, "."):
+        if not _holds_up(reused):
+            return None
+        attempt, record, task = reused["attempt"], reused["record"], reused["task"]
+        if resolved(run_dir, reused["run_dir"]) != resolved(run_dir, "."):
             return None
         stage = _as_made(stage, reused)
     signature = stage.get(SIGNATURE)
@@ -713,6 +708,29 @@ def _ran_on(signature: Mapping[str, Any]) -> dict[str, Any]:
     document = document if isinstance(document, Mapping) else {}
     copied = (document.get("definition") or {}).get("executor") == FILES
     return {"copied": copied, **{key: document.get(key) for key in ("software", "k4opt")}}
+
+
+def _holds_up(reused: object) -> bool:
+    """Whether ``reused`` names, as a session writes it, the attempt of an earlier evaluation of its
+    candidate that made the output, the record and task it made it for, how it was observed and
+    the footprint inside the run directory it wrote."""
+    if not isinstance(reused, Mapping):
+        return False
+    attempt, footprint = reused.get("attempt"), reused.get("footprint")
+    observed = reused.get("observed", {})
+    if not isinstance(attempt, str) or not ATTEMPT_ID.fullmatch(attempt):
+        return False
+    if not isinstance(observed, Mapping) or not isinstance(
+        observed.get("footprint") or {}, Mapping
+    ):
+        return False
+    if footprint is not None:
+        if not isinstance(footprint, Mapping) or not isinstance(footprint.get("sha256"), str):
+            return False
+        path = footprint.get("path")
+        if not isinstance(path, str) or not _inside(path):
+            return False
+    return all(isinstance(reused.get(key), str) for key in ("record", "task", "run_dir"))
 
 
 def _as_made(stage: Mapping[str, Any], reused: Mapping[str, Any]) -> dict[str, Any]:

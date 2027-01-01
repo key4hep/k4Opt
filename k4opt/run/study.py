@@ -10,6 +10,7 @@ these. A study that was stopped goes on where it was: what is finished is not re
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import os
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -37,9 +38,9 @@ from k4opt.run.export import AGAIN, write_export
 from k4opt.run.files import contents
 from k4opt.run.keys import digest
 from k4opt.run.lock import LOCK_NAME, Lock, now, terminate_as_interrupt
-from k4opt.run.problem import NO_DETECTOR, Problem, problem_of
 from k4opt.run.results import Line
 from k4opt.run.running import Running, Told, again, elsewhere
+from k4opt.run.spec import NO_DETECTOR, Problem, problem_of
 from k4opt.run.studymap import study_map
 from k4opt.study import Document
 from k4opt.study.reading import Map
@@ -48,7 +49,6 @@ from k4opt.usercode import source_of
 from k4opt.workspace import as_given
 
 STUDY = "study.json"
-PROBLEM = "problem.json"
 SCHEMA = "k4opt.study/1"
 """The first entry of ``study.json``, by which a copy of the workspace leaves the study out."""
 
@@ -136,18 +136,19 @@ def run(
         except Exception as exc:  # Studio shows the results without it
             study["map"] = None
             told.warn(f"the map of the study could not be made: {exc!r}")
-        definition = dict(problem.definition)
+        spec = problem.spec
         if checked.detector is None:
             nothing = output / NO_DETECTOR  # beside no output, which is never inside a detector
             nothing.parent.mkdir(exist_ok=True)
             nothing.write_text("<lccdd/>\n", encoding="utf-8")
-            definition["geometry"] = {"file": str(nothing), "root": str(nothing.parent)}
-        replace(output / PROBLEM, json.dumps(definition, indent=1) + "\n")
+            spec = dataclasses.replace(
+                spec, geometry=str(nothing), geometry_root=str(nothing.parent)
+            )
         if told.status is not None:
             told.status("opening the study: its detector, its files, the software it runs on")
         session = held.enter_context(
             EvaluationSession.open(
-                output / PROBLEM,
+                spec,
                 root=checked.plan.document.root,
                 event_files=problem.files,
                 workers=workers,
@@ -234,7 +235,7 @@ def refuse_used(output: Path, *, held: bool = False) -> None:
         return
     if not held and (output / LOCK_NAME).exists():
         return
-    left = {LOCK_NAME, LAUNCH_NAME, SCHEDULERS_NAME, PROBLEM, Path(NO_DETECTOR).parent.name}
+    left = {LOCK_NAME, LAUNCH_NAME, SCHEDULERS_NAME, Path(NO_DETECTOR).parent.name}
     if not output.is_dir() or {staged_for(p.name) or p.name for p in output.iterdir()} - left:
         raise RunError(f"{output} is there already, and holds no study; choose another --output")
 
@@ -276,12 +277,12 @@ def _definition(problem: Problem, rows: Sequence[Row]) -> str:
     """The digest of what the files and the detector of a study make of it: its problem and its
     candidates, without the random numbers of its measurements, which follow from their classes
     and change with them (those are compared with ``code``)."""
-    definition = _plain(untimed(problem.definition))  # a time limit changes no result
+    definition = _plain(untimed(problem.spec.to_dict()))  # a time limit changes no result
     for evaluator in definition["evaluators"].values():
         evaluator["settings"].pop("random", None)
     for parameter in definition["parameters"].values():
         if "random" in (parameter["targets"].get("evaluators") or {}).values():
-            parameter.pop("choices")
+            parameter.pop("choices", None)
     return digest([definition, _plain([dict(row.values) for row in rows])])
 
 

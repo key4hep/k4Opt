@@ -27,6 +27,7 @@ from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from k4opt.errors import XmlError
+from k4opt.execution.candidate import EXPRESSION_UNITS, validate_value
 from k4opt.execution.spec import (
     STAGE_KEYS,
     Destination,
@@ -56,7 +57,6 @@ from k4opt.problem._fields import (
 )
 from k4opt.problem._samples import _Place
 from k4opt.problem._scans import expanded, written_name
-from k4opt.problem.candidate import EXPRESSION_UNITS, validate_value
 from k4opt.problem.errors import CandidateError
 from k4opt.program import ProgramError, Settable
 from k4opt.xmlio import check_file, check_text, check_xpath

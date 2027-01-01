@@ -21,11 +21,11 @@ from k4opt.execution._drive import _drive, _finish_plan, _Run
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
 from k4opt.execution._schedule import Scheduler
 from k4opt.execution._tasks import GeometryWork, Workspace
+from k4opt.execution.candidate import configure, validate_candidate
 from k4opt.execution.results import CandidateKey, Scalar
 from k4opt.execution.spec import ProblemSpec
+from k4opt.execution.statistics import Statistics
 from k4opt.execution.tasks import GEOMETRY, Judging
-from k4opt.problem import Statistics
-from k4opt.problem.candidate import configure, validate_candidate
 from k4opt.record.results import CandidateRecord
 from tests.support.problems import statistics as default_statistics
 
@@ -45,18 +45,18 @@ def evaluate_candidate(
 
     The candidate maps each parameter's name to a scalar. ``judging`` is what the candidate is
     evaluated for (a standalone evaluation, every evaluation required, by default), with
-    ``statistics`` (:func:`tests.support.problems.statistics` by default). Before any stage
-    runs, raises :class:`~k4opt.problem.CandidateError` for a value a parameter does not take,
-    :class:`EvaluationContractError` for a measurement class that cannot be loaded or does not
-    match the problem, or a stage that cannot run, and :class:`~k4opt.errors.CandidateRejected` if
-    the ``check()`` of a required measurement rejects the candidate. ``inputs["geometry"]`` is the
-    candidate's geometry, already prepared. The stages the measurements read then run once each,
-    in ``workdir``. A measurement whose stage failed, or whose stage output lacks the requested
-    events, is ``blocked`` and not called, as is one that reads results of another that did not
-    succeed (failed, invalid or blocked); the others are still called. A measurement that raises
+    ``statistics`` (:func:`tests.support.problems.statistics` by default). Before any stage runs,
+    raises :class:`~k4opt.execution.errors.CandidateError` for a value a parameter does not take,
+    :class:`EvaluationContractError` for a measurement class that cannot be loaded or does not match
+    the problem, or a stage that cannot run, and :class:`~k4opt.errors.CandidateRejected` if the
+    ``check()`` of a required measurement rejects the candidate. ``inputs["geometry"]`` is the
+    candidate's geometry, already prepared. The stages the measurements read then run once each, in
+    ``workdir``. A measurement whose stage failed, or whose stage output lacks the requested events,
+    is ``blocked`` and not called, as is one that reads results of another that did not succeed
+    (failed, invalid or blocked); the others are still called. A measurement that raises
     :class:`~k4opt.measurement.InvalidError` is ``invalid``, and one that raises anything else is
-    ``failed``; an :class:`EvaluationContractError` for a result that breaks the contract, or for
-    a class that keeps values on itself, propagates.
+    ``failed``; an :class:`EvaluationContractError` for a result that breaks the contract, or for a
+    class that keeps values on itself, propagates.
     """
     started = time.perf_counter()
     values, key = validate_candidate(spec, candidate)

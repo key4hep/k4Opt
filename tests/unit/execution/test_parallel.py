@@ -56,24 +56,27 @@ from k4opt.execution._publish import observed_inputs
 from k4opt.execution._reuse import REUSED
 from k4opt.execution._tasks import TaskSpec
 from k4opt.execution.errors import (
+    CandidateError,
     InfrastructureLossError,
     UnexplainedLossError,
     UnfencedLossError,
 )
+from k4opt.execution.spec import Criteria
+from k4opt.execution.statistics import Statistics
 from k4opt.execution.tasks import GEOMETRY, Judging, Task, stage_task
 from k4opt.frozen import FrozenMap
-from k4opt.problem import CandidateError, Criteria, Statistics, load_problem
 from k4opt.program import Observation
 from k4opt.record import SUMMARY_NAME, CheckedRecord
 from k4opt.record.results import DONE, TaskResult
 from k4opt.software.observe import FOOTPRINT
-from tests.support import stack
+from tests.support import specs, stack
 from tests.support.alone import evaluate_in
 from tests.support.common import accepted, scientific
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.imports import FromFile
 from tests.support.measurements import beside, entry, measured
 from tests.support.problems import EVENTS, SEED, add_targets, evaluated, statistics
+from tests.support.specs import open_spec, spec_of
 from tests.support.stack import alive, eventually
 from tests.support.tracing import needs_tracing
 
@@ -182,7 +185,7 @@ def session_of(problem: Path) -> Iterator[Opener]:
     ) -> EvaluationSession:
         probes = probes_of(path)
         judging = Judging(Criteria((*CELLS, *(probes if required else ()))))
-        session = EvaluationSession.open(path, judgings=[judging], workers=workers, observe=observe)
+        session = open_spec(path, judgings=[judging], workers=workers, observe=observe)
         opened.append(session)
         return session
 
@@ -195,7 +198,7 @@ def session_of(problem: Path) -> Iterator[Opener]:
 def verified(outcome: RunOutcome) -> dict[str, Any]:
     """The summary on disk, which verifies as a record of its problem without the session."""
     summary = json.loads(outcome.summary_path.read_text())
-    spec = load_problem(Path(summary["problem"]["path"]))
+    spec = spec_of(summary["problem"]["definition"])
     CheckedRecord.from_summary(spec, summary)
     return summary
 
@@ -327,15 +330,21 @@ def test_a_candidate_gives_the_same_record_with_one_job_and_with_four(
     check = (
         "import json, sys\n"
         "sys.modules['optuna'] = None\n"
-        "from k4opt.problem import load_problem\n"
         "from k4opt.record import CheckedRecord\n"
-        "for path in sys.argv[1:]:\n"
+        "from importlib import util\n"
+        "specs = util.spec_from_file_location('specs', sys.argv[1])\n"
+        "module = util.module_from_spec(specs)\n"
+        "specs.loader.exec_module(module)\n"
+        "for path in sys.argv[2:]:\n"
         "    summary = json.load(open(path))\n"
-        "    spec = load_problem(summary['problem']['path'])\n"
+        "    spec = module.spec_of(summary['problem']['definition'])\n"
         "    CheckedRecord.from_summary(spec, summary)\n"
     )
     paths = [str(one.summary_path), str(four.summary_path)]
-    done = subprocess.run([sys.executable, "-c", check, *paths], capture_output=True, text=True)
+    helper = str(Path(specs.__file__))
+    done = subprocess.run(
+        [sys.executable, "-c", check, helper, *paths], capture_output=True, text=True
+    )
     assert done.returncode == 0, done.stderr
 
 
@@ -1077,7 +1086,7 @@ def test_a_worker_runs_with_what_the_session_identified_not_what_a_library_set_b
     # ROOT's interpreter sets CLING_PREBUILT_MODULE_PATH so, once the coordinator used it; a
     # session starts one worker when it opens, which refuses another environment than its own
     with set_beneath_python("CLING_PREBUILT_MODULE_PATH", "/cvmfs/root/lib:"):
-        EvaluationSession.open(problem, workers=2).close()
+        open_spec(problem, workers=2).close()
 
 
 def test_a_worker_whose_evaluator_sets_a_variable_when_imported_refuses_to_start(
@@ -1091,7 +1100,7 @@ def test_a_worker_whose_evaluator_sets_a_variable_when_imported_refuses_to_start
     implemented(problem, module)  # here, with this process's id
     message = "once it loaded the evaluators: its software differs: .* differs in IMPORTED_IN"
     with pytest.raises(RunError, match=message):
-        EvaluationSession.open(problem, workers=2)
+        open_spec(problem, workers=2)
     assert stack.workers() == []
 
 
@@ -1099,7 +1108,7 @@ def test_a_worker_rebuilds_the_session_from_plain_data(
     problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sys, "path", list(sys.path))  # which a worker takes the session's of
-    with EvaluationSession.open(problem) as session:
+    with open_spec(problem) as session:
         environment = session.identity()["environment"]
         assert isinstance(environment, dict)
         described = _worker.session_spec(
@@ -1163,7 +1172,7 @@ def test_a_worker_that_crashes_while_it_sets_up_loses_its_attempt_and_fails_noth
     source = (REPO / "tests" / "support" / "measured.py").read_text()
     crashing.write_text(CRASHING.format(parent=os.getpid(), marker=str(marker)) + source)
     implemented(problem, crashing)
-    with EvaluationSession.open(problem, workers=2) as session:
+    with open_spec(problem, workers=2) as session:
         marker.touch()  # the second worker starts once both simulations are ready, and crashes
         outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         assert outcome.candidate.status == "valid", outcome.candidate.message
@@ -1189,10 +1198,10 @@ def test_a_worker_that_hangs_while_it_sets_up_is_stopped(
         marker.touch()
         monkeypatch.setattr(_process, "_SETUP", 2.0)
         with pytest.raises(RunError, match=message):
-            EvaluationSession.open(problem, workers=2)
+            open_spec(problem, workers=2)
         assert stack.workers() == []
         return
-    with EvaluationSession.open(problem, workers=2) as session:
+    with open_spec(problem, workers=2) as session:
         marker.touch()  # the second worker starts once both simulations are ready
         monkeypatch.setattr(_process, "_SETUP", 2.0)
         # a worker that never sets up says nothing about the candidate: it is stopped, the
@@ -1338,7 +1347,7 @@ def test_a_worker_that_would_not_run_what_the_session_runs_refuses_to_start(
         )
         message = "does not run as the session: KEY4HEP_STACK is .*, not '/other/stack'"
     with pytest.raises(K4OptError, match=message):
-        EvaluationSession.open(problem, workers=2)
+        open_spec(problem, workers=2)
     assert stack.workers() == []
 
 
@@ -1355,7 +1364,7 @@ def test_workers_refuse_an_evaluator_whose_code_here_is_not_known(
     monkeypatch.setattr(sys, "meta_path", [FromFile(module, file), *sys.meta_path])
     implemented(problem, module)
     with pytest.raises(RunError, match="the code it runs here is not known to be the source"):
-        EvaluationSession.open(problem, workers=2)
+        open_spec(problem, workers=2)
     assert stack.workers() == []
 
 
@@ -1445,7 +1454,7 @@ def test_concurrent_candidates_each_run_with_their_own_stage_options(
     radii = {"a": 300.0, "b": 400.0, "c": 500.0, "d": 350.0}
     requests = [RunRequest({RADIUS: r}, tmp_path / n, BOTH, {"name": n}) for n, r in radii.items()]
     with (  # unobserved: the fake ddsim waits for the other by listing a directory it changes
-        EvaluationSession.open(path, workers=2, observe="none") as session,
+        open_spec(path, workers=2, observe="none") as session,
         session.evaluate_each(requests) as evaluations,
     ):
         ended = list(evaluations)

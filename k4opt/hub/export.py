@@ -31,7 +31,7 @@ from k4opt.plan.check import example_of
 from k4opt.run.candidates import rows_of
 from k4opt.run.export import parameter_entries
 from k4opt.run.files import named
-from k4opt.run.problem import problem_of
+from k4opt.run.spec import problem_of
 from k4opt.run.studymap import study_map
 from k4opt.study import Document, StudyError, file_name, load
 from k4opt.study.reading import Map

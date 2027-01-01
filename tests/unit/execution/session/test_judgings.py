@@ -14,13 +14,15 @@ import yaml
 
 from k4opt.errors import EvaluationContractError
 from k4opt.execution import EvaluationSession, Rejected, RunOutcome, RunRequest, _stages
+from k4opt.execution.errors import CandidateError
+from k4opt.execution.spec import Criteria
 from k4opt.execution.tasks import Judging
-from k4opt.problem import CandidateError, Criteria
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation
 from tests.support.alone import evaluate_in
 from tests.support.measurements import entry
 from tests.support.problems import statistics
+from tests.support.specs import open_spec
 from tests.unit.execution.session.conftest import BY_CELLS, RADIUS
 
 
@@ -66,7 +68,7 @@ def test_each_judging_requires_names_and_judges_its_own_criteria(
     tmp_path: Path, nested_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     inner_judging = below()
-    with EvaluationSession.open(
+    with open_spec(
         nested_file,
         judgings=[BY_CELLS, inner_judging],
     ) as session:
@@ -92,7 +94,7 @@ def test_a_candidate_only_its_inner_criteria_reject_is_valid_at_the_top(
     tmp_path: Path, nested_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     inner_judging = below()
-    with EvaluationSession.open(
+    with open_spec(
         nested_file,
         judgings=[BY_CELLS, inner_judging],
     ) as session:
@@ -116,7 +118,7 @@ def test_a_candidate_only_its_inner_criteria_reject_is_valid_at_the_top(
 def test_a_record_that_says_it_was_judged_otherwise_is_refused(
     tmp_path: Path, nested_file: Path, fake: simulation.FakeDdsim, change: Any, says: str
 ) -> None:
-    with EvaluationSession.open(
+    with open_spec(
         nested_file,
         judgings=[BY_CELLS],
     ) as session:
@@ -130,7 +132,7 @@ def test_a_judging_the_session_was_not_opened_for_is_refused_before_anything_is_
     tmp_path: Path, nested_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     with (
-        EvaluationSession.open(
+        open_spec(
             nested_file,
             judgings=[BY_CELLS],
         ) as session,
@@ -150,7 +152,7 @@ def test_the_diagnostics_of_a_session_are_those_of_a_judging(
     nested_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     inner_judging = below()
-    with EvaluationSession.open(
+    with open_spec(
         nested_file,
         judgings=[BY_CELLS, inner_judging],
     ) as session:
@@ -174,7 +176,7 @@ def test_candidates_of_two_judgings_in_one_evaluation_share_their_stages(
         for name, judging in (("top", None), ("inner", cells))
     ]
     with (
-        EvaluationSession.open(
+        open_spec(
             nested_file,
             judgings=[BY_CELLS, cells],
         ) as s,
@@ -199,7 +201,7 @@ def test_a_candidate_is_rejected_for_the_judgings_that_require_its_rejecter(
     nested_file.write_text(yaml.safe_dump(doc))
     checked = below("test.candidate_check")
     candidate = {RADIUS: 450.0, "x": x(0.3)}
-    with EvaluationSession.open(nested_file, judgings=[BY_CELLS, checked]) as session:
+    with open_spec(nested_file, judgings=[BY_CELLS, checked]) as session:
         rejected = evaluate_in(
             session, candidate, tmp_path / "inner", statistics(session.spec), judging=checked
         )
@@ -217,7 +219,7 @@ def test_a_stage_a_judging_does_not_run_is_not_checked_for_its_candidates(
         raise EvaluationContractError("this simulation cannot run")
 
     inner_judging = below()
-    with EvaluationSession.open(
+    with open_spec(
         nested_file,
         judgings=[BY_CELLS, inner_judging],
     ) as session:

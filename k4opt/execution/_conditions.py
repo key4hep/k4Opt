@@ -71,7 +71,7 @@ class StageContext:
 
     ``pending`` holds, by stage, the options that parameters set, which ``stages`` then lack:
     those of a problem before any candidate. A candidate's context has its stages complete
-    (:func:`~k4opt.problem.candidate.configure`) and nothing pending; only such a context runs.
+    (:func:`~k4opt.execution.candidate.configure`) and nothing pending; only such a context runs.
 
     ``root`` is where a relative stage ``file`` (or a file named in an option, such as
     ``physics.pdgfile``) is read from: the root of the problem's workspace

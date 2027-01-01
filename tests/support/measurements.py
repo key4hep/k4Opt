@@ -1,5 +1,5 @@
 """The measurements of :mod:`tests.support.measured` bound to a problem, as
-:mod:`k4opt.run.problem` binds a study's, and what they measured."""
+:mod:`k4opt.run.spec` binds a study's, and what they measured."""
 
 from __future__ import annotations
 

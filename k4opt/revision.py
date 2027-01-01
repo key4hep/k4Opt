@@ -452,7 +452,7 @@ def code_fingerprint() -> str:
     return _digest(_own_sources())
 
 
-NO_STAGE_CODE = ("hub", "init", "measurement", "plan", "run", "strategy", "study")
+NO_STAGE_CODE = ("hub", "init", "measurement", "plan", "problem", "run", "strategy", "study")
 """The components that nothing which runs a stage imports (measurement only the modules that bind
 and call its classes for evaluations): they read a study, say which candidates are evaluated,
 measure them and say what is made of the results, and reach a stage only through what the problem

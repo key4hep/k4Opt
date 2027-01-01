@@ -8,14 +8,13 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from k4opt.execution._schedule import Scheduler
-from k4opt.execution.statistics import counted, seeded
+from k4opt.execution.spec import Criteria, ProblemSpec
+from k4opt.execution.statistics import Statistics, counted, seeded
 from k4opt.execution.tasks import Judging, Plan, Task, TaskId
-from k4opt.problem import Criteria, ProblemSpec, Statistics
-from k4opt.problem.config import parse_problem, read_problem
 from k4opt.record.results import TaskResult
+from tests.support.specs import spec_of
 
 _BASE: dict[str, object] = {
-    "schema_version": "k4opt.problem/v1alpha1",
     "name": "demo",
     "geometry": "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
     "parameters": {
@@ -57,7 +56,8 @@ _STUDY: dict[str, object] = {
 
 
 BASE = _BASE
-"""A valid problem document; :func:`document` gives a copy to change."""
+"""A problem's description (:mod:`tests.support.specs`); :func:`document` gives a copy to
+change."""
 
 
 def optimization() -> dict[str, Any]:
@@ -90,14 +90,12 @@ def statistics(
     events: int | Mapping[str, int] | None = None,
     seed: int | None = SEED,
 ) -> Statistics:
-    """Statistics that fit ``problem`` (a spec, a document it is parsed from, or a problem file):
+    """Statistics that fit ``problem`` (a spec, its description, or a file that holds one):
     ``events`` of each sample that simulates them (one number for all, or by
     sample; :data:`EVENTS` as it is when called without), and ``seed`` if a stage that runs
     draws random numbers."""
     events = EVENTS if events is None else events
-    if isinstance(problem, os.PathLike):
-        problem = read_problem(problem)
-    spec = problem if isinstance(problem, ProblemSpec) else parse_problem(problem)
+    spec = spec_of(problem)
     counts = {
         name: events if isinstance(events, int) else events[name]
         for name, sample in spec.samples.items()
@@ -124,11 +122,11 @@ def study_statistics(
 
 
 def document() -> dict[str, object]:
-    """A fresh, valid problem document (plain dict) that a test may mutate."""
+    """A fresh description of a problem (plain dict) that a test may mutate."""
     return copy.deepcopy(_BASE)
 
 
-GAMMA = parse_problem(document()).samples["gamma"]
+GAMMA = spec_of(document()).samples["gamma"]
 """The sample of :func:`document`."""
 
 
@@ -164,7 +162,7 @@ def two_samples(doc: dict[str, Any]) -> dict[str, Any]:
     return doc
 
 
-PION = parse_problem(two_samples(document())).samples["pion"]
+PION = spec_of(two_samples(document())).samples["pion"]
 """The second sample of :func:`two_samples`."""
 
 

@@ -19,14 +19,15 @@ import yaml
 
 from k4opt.execution import EvaluationSession
 from k4opt.execution.results import Measurement
+from k4opt.execution.spec import Criteria
 from k4opt.execution.tasks import Judging, Kind, evaluator_task, stage_task
-from k4opt.problem import Criteria, parse_problem
 from k4opt.record import CheckedRecord, PeakMemory, RecordedTask, RecordError
 from k4opt.record.results import check_recorded
 from tests.support.alone import evaluate_in
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.measurements import beside, entry
 from tests.support.problems import statistics
+from tests.support.specs import open_spec, spec_of
 
 RADIUS = "radius"
 ECHOED = "evaluations/test.echo"  # where the record holds the work of the test.echo binding
@@ -39,7 +40,6 @@ def document(evaluators: list[str]) -> dict[str, Any]:
     geometry (:class:`tests.support.measured.Echo`), ``invalid`` from 590 mm on, so nothing
     simulates."""
     return {
-        "schema_version": "k4opt.problem/v1alpha1",
         "name": "judged",
         "geometry": MINI_COMPACT,
         "parameters": {},
@@ -63,7 +63,7 @@ def open_problem(
     path.write_text(yaml.safe_dump(data, sort_keys=False))
     beside(tmp_path)
     judgings = () if required is None else (Judging(Criteria(required)),)
-    return EvaluationSession.open(path, judgings=judgings)
+    return open_spec(path, judgings=judgings)
 
 
 def open_session(tmp_path: Path, *names: str, judged: bool = True) -> EvaluationSession:
@@ -388,7 +388,7 @@ def _failed_with_reason(data: dict[str, Any]) -> None:
         (_set("problem/definition/parameters/radius/default", 450.0), "parameters differ"),
         (_set("problem/definition/evaluators/test.echo/required", True), "its evaluators differ"),
         (_set("criteria/required", ["nobody"]), "the problem has no evaluator 'nobody'"),
-        (_set("criteria", {}), "criteria: missing required key(s) ['required']"),
+        (_set("criteria", {}), "criteria.required is None, not a list of bindings"),
         (_set("diagnosed", "yes"), "diagnosed is 'yes', not true or false"),
     ],
 )
@@ -409,11 +409,11 @@ def test_a_record_is_checked_against_the_problem_it_is_read_for(
     session: EvaluationSession, tmp_path: Path
 ) -> None:
     data = summary_of(session, 450.0, tmp_path / "run")
-    other = parse_problem({**data["problem"]["definition"], "geometry": "other.xml"})
+    other = spec_of({**data["problem"]["definition"], "geometry": "other.xml"})
     with pytest.raises(RecordError, match="another problem: its geometry differ"):
         CheckedRecord.from_summary(other, data)
     # a time limit changes no result: a record is of the problem whatever its limit
-    timed = parse_problem({**data["problem"]["definition"], "timeout": 60})
+    timed = spec_of({**data["problem"]["definition"], "timeout": 60})
     CheckedRecord.from_summary(timed, data)
     with pytest.raises(RecordError, match="record must be a mapping"):
         CheckedRecord.from_summary(session.spec, [])  # type: ignore[arg-type]
