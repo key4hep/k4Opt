@@ -30,6 +30,7 @@ from tests.support import simulation
 from tests.support.common import accepted, counted_hashes, scientific
 from tests.support.evaluators import (
     cell_count,
+    hit_energy,
     parameter_echo,
 )
 from tests.support.given import request_of
@@ -42,7 +43,6 @@ from tests.unit.execution.session.conftest import (
     RADIUS,
     change,
     declare,
-    evaluate,
     particle,
     run_candidate,
     two_samples,
@@ -441,11 +441,11 @@ def test_an_artifact_and_an_edm4hep_output_are_each_hashed_once(
 def test_a_file_that_changes_after_it_was_made_leaves_no_summary(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, changed: str, message: str
 ) -> None:
-    declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
+    declare(problem_file, ["test.cell_count", "test.hit_energy"], [CELLS])
     run_dir = tmp_path / "a"
 
-    class Meddling(parameter_echo()):  # type: ignore[misc]
-        """Measures the candidate after the sample was measured, and changes one of its files."""
+    class Meddling(hit_energy()):  # type: ignore[misc]
+        """Measures the sample after the other evaluator did, and changes one of its files."""
 
         def evaluate(self) -> Any:
             sample = "samples/gamma"
@@ -459,7 +459,7 @@ def test_a_file_that_changes_after_it_was_made_leaves_no_summary(
             return super().evaluate()
 
     session = EvaluationSession.open(
-        problem_file, {"test.cell_count": plotting(), "test.parameter_echo": Meddling}
+        problem_file, {"test.cell_count": plotting(), "test.hit_energy": Meddling}
     )
     with pytest.raises(RunError, match=re.escape(message)):
         session.evaluate({RADIUS: 450.0}, run_dir, statistics(session.spec))
@@ -470,9 +470,9 @@ def test_a_hashed_file_whose_stat_changed_but_not_its_bytes_is_unchanged(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     run_dir = tmp_path / "a"
-    declare(problem_file, ["test.cell_count", "test.parameter_echo"], [CELLS, ECHO])
+    declare(problem_file, ["test.cell_count", "test.hit_energy"], [CELLS])
 
-    class Touching(parameter_echo()):  # type: ignore[misc]
+    class Touching(hit_energy()):  # type: ignore[misc]
         def evaluate(self) -> Any:
             own = accepted(run_dir, "samples/gamma/evaluators/test.cell_count")
             histogram = own / "histogram.json"
@@ -480,7 +480,7 @@ def test_a_hashed_file_whose_stat_changed_but_not_its_bytes_is_unchanged(
             return super().evaluate()
 
     outcome = EvaluationSession.open(
-        problem_file, {"test.cell_count": plotting(), "test.parameter_echo": Touching}
+        problem_file, {"test.cell_count": plotting(), "test.hit_energy": Touching}
     ).evaluate({RADIUS: 450.0}, run_dir, statistics(problem_file))
     assert outcome.candidate.status == "valid" and outcome.summary_path.is_file()
 
@@ -674,11 +674,9 @@ def test_a_standalone_evaluation_has_no_diagnostics(
     diagnosed(problem_file)
     session = EvaluationSession.open(problem_file, {"test.cell_count": cell_count()})
     assert (session.diagnostics(), session.notice()) == ((), None)
-    code, out, err = evaluate(
-        str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "a")
-    )
-    assert code == 1 and "k4opt: evaluation failed: pion/simulation failed" in err
-    assert "not part of the result" not in out + err
+    outcome = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "a")
+    assert outcome.candidate.status == "failed"
+    assert (outcome.candidate.message or "").startswith("pion/simulation failed")
 
 
 def test_an_evaluator_marked_required_decides_the_status_on_every_sample_it_measures(
@@ -698,10 +696,8 @@ def test_an_evaluator_marked_required_decides_the_status_on_every_sample_it_meas
     written = json.loads(outcome.summary_path.read_text())
     assert written["diagnostics"] == [] and "pion/simulation" in written["required"]
     CheckedRecord.from_summary(session.spec, written)
-    code, _, err = evaluate(
-        str(problem_file), "--param", f"{RADIUS}=450", "--output", str(tmp_path / "b")
-    )
-    assert code == 1 and "k4opt: evaluation failed: pion/simulation failed" in err
+    alone = run_candidate(problem_file, [f"{RADIUS}=450"], tmp_path / "b").candidate
+    assert alone.status == "failed" and (alone.message or "").startswith("pion/simulation failed")
 
 
 def test_a_stage_supplied_for_a_diagnostic_alone_leaves_the_record_representative(

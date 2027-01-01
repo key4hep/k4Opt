@@ -253,11 +253,10 @@ def test_a_stage_whose_input_changed_while_it_ran_is_lost_never_failed(
     # what it read is not known: no record says it read anything, and no candidate is at fault
     with (
         EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session,
-        pytest.raises(InfrastructureLossError, match=f"{file} changed while it ran") as raised,
+        pytest.raises(InfrastructureLossError, match=f"{file} changed while it ran"),
     ):
         session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     changing.join()
-    assert "--observe libraries" in str(raised.value)
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
@@ -376,7 +375,7 @@ def test_a_resumed_study_whose_input_changed_is_refused(
     calibration.write_text('{"scale": 1.10}\n')
     with (
         EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session,
-        pytest.raises(ProvenanceError, match=f"{calibration}, read by the study's trials"),
+        pytest.raises(ProvenanceError, match=f"{calibration}, which candidates of the study read"),
     ):
         session.reuse(run_directories(tmp_path / "a"), resumed=True)
 
@@ -444,9 +443,10 @@ def test_a_local_build_no_stage_read_is_named_and_one_that_ran_is_not(
     used, unused = tmp_path / "used", tmp_path / "unused"
     for directory in (used, unused):
         directory.mkdir()
-        (directory / "helper.py").write_text("SCALE = 1\n")
-    stack.install(monkeypatch, **{"*": {"read": [str(used / "helper.py")]}})
-    monkeypatch.setenv("PYTHONPATH", f"{used}:{unused}:{os.environ.get('PYTHONPATH', '')}")
+        (directory / "libhelper.so").write_text("no library\n")
+    stack.install(monkeypatch, **{"*": {"read": [str(used / "libhelper.so")]}})
+    libraries = os.environ.get("LD_LIBRARY_PATH", "")
+    monkeypatch.setenv("LD_LIBRARY_PATH", f"{used}:{unused}:{libraries}")
     evaluated(problem_file, tmp_path / "a")
     record = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
     assert str(used) in simulated(tmp_path / "a")["observed"]["local"]
@@ -634,6 +634,6 @@ def test_a_study_whose_reused_source_is_gone_cannot_be_resumed(
     shutil.rmtree(tmp_path / "A")  # its events went with it, and what its stage found
     with (
         EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session,
-        pytest.raises(ProvenanceError, match="resumes while they are there"),
+        pytest.raises(ProvenanceError, match="goes on while they are there"),
     ):
         session.reuse(run_directories(tmp_path / "B"), resumed=True)

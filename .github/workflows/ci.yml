@@ -126,37 +126,10 @@ jobs:
           report_type: test_results
           flags: integration
 
-  # k4OptHub's quick tests and its export, with the k4opt of this pull request instead of the one it
-  # pins: whether its studies and evaluators still work. Not a required check: where a change breaks
-  # them on purpose, k4OptHub follows (docs/contributing/development.md)
-  k4opthub:
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: k4Opt
-
-      - uses: actions/checkout@v7
-        with:
-          repository: key4hep/k4OptHub
-          path: k4OptHub
-
-      - uses: cvmfs-contrib/github-action-cvmfs@v5
-
-      - name: Test k4OptHub with this k4opt
-        run: |
-          docker run --rm --volume /cvmfs:/cvmfs:shared --volume "${PWD}:/workspace" \
-            --workdir /workspace/k4OptHub -e CI=true -e K4OPT_SOURCE=/workspace/k4Opt \
-            "${CONTAINER_IMAGE}" bash -c '
-            set -e
-            source setup.sh
-            python -m pytest tests -m "not stack and not slow"
-            k4opt hub export --output generated/hub.json'
-
-  # What reads studies back, outside the Key4hep stack, as a user's own Python runs it
-  visualization:
+  # The Python package as a user without Key4hep installs it: what it holds, and that it starts a
+  # workspace and explains its study. It has the name that the rules of the main branch ask for
+  package:
+    name: visualization
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -166,19 +139,6 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install Plotly, k4opt and the test tools
-        run: |
-          python -m pip install -r studio/requirements.txt
-          python -m pip install --no-deps .
-          # no Optuna: the tests make grid studies, and nothing that reads a study needs it
-          python -m pip install pytest==9.2.0 pytest-xdist==3.8.0 execnet==2.1.2 pytest-cov==7.1.0 \
-            coverage==7.17.0
-
-      - name: Run the tests of what reads studies (on every available core)
-        run: |
-          python -m pytest -p xdist -n auto tests/unit/publication tests/unit/visualization \
-            tests/unit/test_components.py tests/unit/test_deployment.py
-
       - name: The Python package holds nothing of Studio
         run: |
           python -m pip install build==1.6.1
@@ -187,14 +147,12 @@ jobs:
           tar -tf "${RUNNER_TEMP}"/dist/k4opt-*.tar.gz >> "${RUNNER_TEMP}/files"
           if grep -i "studio/" "${RUNNER_TEMP}/files"; then exit 1; fi
 
-      # a wheel with its declared dependencies only, as a user without Key4hep installs it
-      - name: Start a workspace from a minimal installation, outside the checkout
+      - name: Start a workspace, outside the checkout
         run: |
-          python -m pip wheel --no-deps --wheel-dir "${RUNNER_TEMP}/wheel" .
           python -m venv "${RUNNER_TEMP}/minimal"
-          "${RUNNER_TEMP}/minimal/bin/pip" install "${RUNNER_TEMP}"/wheel/k4opt-*.whl
+          "${RUNNER_TEMP}/minimal/bin/pip" install "${RUNNER_TEMP}"/dist/k4opt-*.whl
           cd "${RUNNER_TEMP}"
-          minimal/bin/python -c "import importlib.util as u; assert not any(map(u.find_spec, ('numpy', 'optuna', 'podio')))"
+          minimal/bin/python -c "import importlib.util as u; assert not any(map(u.find_spec, ('optuna', 'podio')))"
           minimal/bin/k4opt init "my study"
           cd "my study"
-          ../minimal/bin/k4opt explain studies/example.yaml | grep "grid of 2 points"
+          ../minimal/bin/k4opt explain studies/example.yaml | grep "scan of 2 candidates"

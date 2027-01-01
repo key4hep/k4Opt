@@ -4,26 +4,16 @@ whether the candidate's status depends on it (no Key4hep)."""
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any
 
 import pytest
 
 from k4opt.evaluation import EvaluationContractError
-from k4opt.optimization import Level, StudySpec
-from k4opt.optimization._outline import level_costs
 from k4opt.problem import (
-    Domain,
     EvaluatorSpec,
-    GeometryDestination,
     MetricRef,
-    Objective,
-    Parameter,
-    ProblemSpec,
     Reference,
     Sample,
-    SettingDestination,
     Stage,
-    StageDestination,
 )
 from k4opt.problem.plan import (
     GEOMETRY,
@@ -225,7 +215,7 @@ def test_the_tasks_required_are_those_an_objective_or_constraint_names_and_what_
     calo = MetricRef("calo", "x", "gamma")
     plan = plan_tasks(GAMMA, evaluators, references=[calo])
     assert needed(plan) == ["geometry", "gamma/generation", "gamma/simulation", "gamma/calo"]
-    assert [task.id.label for task in plan.diagnostics] == ["gamma/occupancy", "cost"]
+    assert [task.id.label for task in plan.diagnostics] == ["cost", "gamma/occupancy"]
     # several metrics of one evaluation, or of the candidate: each task once
     cost = MetricRef("cost", "channels")
     plan = plan_tasks(GAMMA, evaluators, references=[calo, replace(calo, metric="y"), cost])
@@ -238,10 +228,10 @@ def test_without_diagnostics_a_plan_holds_what_is_required_alone() -> None:
     cost = MetricRef("cost", "channels")
     assert [t.id.label for t in plan_tasks(GAMMA, evaluators, references=[cost]).tasks] == [
         "geometry",
+        "cost",
         "gamma/generation",
         "gamma/simulation",
         "gamma/calo",
-        "cost",
     ]
     plan = plan_tasks(GAMMA, evaluators, references=[cost], diagnostics=False)
     assert [task.id.label for task in plan.tasks] == ["geometry", "cost"]
@@ -259,13 +249,13 @@ def test_an_evaluator_marked_required_is_required_with_what_it_reads_on_every_sa
     plan = plan_tasks(samples, [ev("cost"), check], references=[MetricRef("cost", "c")])
     assert needed(plan) == [
         "geometry",
+        "cost",
         "gamma/generation",
         "gamma/simulation",
         "gamma/check",
         "pion/generation",
         "pion/simulation",
         "pion/check",
-        "cost",
     ]
     assert plan.diagnostics == ()
 
@@ -288,125 +278,3 @@ def test_what_a_required_combined_evaluator_reads_is_required_and_only_that() ->
         "b/occupancy",
     ]
     assert needed(plan) == ["geometry", "a/generation", "a/simulation", "a/shape", "separation"]
-
-
-def continuous(name: str, *targets: object) -> Parameter:
-    return Parameter(name, "continuous", targets)  # type: ignore[arg-type]
-
-
-def level(names: tuple[str, ...], **fields: Any) -> Level:
-    """A level that searches each of ``names`` in [0, 1]."""
-    return Level({name: Domain(range=(0.0, 1.0)) for name in names}, **fields)
-
-
-def costs_of(study: StudySpec, trials: int, fixed: tuple[str, ...] = ()) -> dict[str, int]:
-    """What ``study`` runs in ``trials`` trials, with the parameters ``fixed`` held (at 0.5) and
-    searched by no level."""
-    held = dict.fromkeys(fixed, 0.5)
-    top = study.optimization
-    top = replace(top, parameters={n: d for n, d in top.parameters.items() if n not in held})
-    study = replace(study, optimization=top, fixed=held)
-    return {task.label: count for task, count in level_costs(study, trials).items()}
-
-
-CELL = continuous("cell", GeometryDestination("cell"))
-GUN_ENERGY = continuous("energy", StageDestination("generation", "energy", ("gamma",)))
-CUT = continuous("cut", SettingDestination("tuned", "cut"))
-TUNED = Objective("tuned", "m", "maximize", sample="gamma")
-COST = Objective("cost", "c", "minimize")
-
-
-def problem(*parameters: Parameter, optimization: Level | None = None) -> StudySpec:
-    """A study of a simulation of ``gamma`` with an evaluator ``tuned`` of it, and ``cost`` of
-    the candidate, each the evaluation of an objective: with the levels of ``optimization``, or
-    one that searches every parameter."""
-    spec = ProblemSpec(
-        geometry="detector.xml",
-        parameters=parameters,
-        evaluators=(ev("tuned", "simulation"), ev("cost")),
-        samples=GAMMA,
-    )
-    top = optimization or level(tuple(p.name for p in parameters))
-    return StudySpec(spec, top, objectives=(TUNED, COST))
-
-
-def test_an_ordinary_study_makes_a_stage_for_what_reaches_it_and_evaluates_each_trial() -> None:
-    assert costs_of(problem(CELL, CUT), 5) == {
-        "gamma/simulation": 5,
-        "gamma/tuned": 5,
-        "cost": 5,
-    }
-    # no parameter reaches the simulation: every trial reuses one
-    assert costs_of(problem(CUT), 5)["gamma/simulation"] == 1
-    # nor does a parameter fixed for the whole study
-    assert costs_of(problem(CELL, CUT), 5, ("cell",))["gamma/simulation"] == 1
-
-
-def test_a_nested_study_simulates_once_per_candidate_and_level_and_evaluates_every_trial() -> None:
-    inner = level(("cut",), trials=20, objective=TUNED)
-    spec = problem(CELL, CUT, optimization=level(("cell",), inner=inner))
-    assert costs_of(spec, 8) == {
-        "gamma/simulation": 8 + 8,  # for the tuning, shared by its trials, and on new events
-        "gamma/tuned": 8 * 20 + 8,
-        "cost": 8,  # only the top level reads it
-    }
-
-
-def test_a_stage_an_inner_level_reaches_runs_for_every_evaluation() -> None:
-    inner = level(("energy",), trials=3, objective=TUNED)
-    spec = problem(CELL, GUN_ENERGY, optimization=level(("cell",), inner=inner))
-    assert costs_of(spec, 2)["gamma/simulation"] == 2 * 3 + 2
-
-
-def test_three_levels_multiply_their_budgets() -> None:
-    last = level(("cut",), trials=4, objective=TUNED)
-    middle = level(("energy",), trials=3, objective=TUNED, inner=last)
-    spec = problem(CELL, GUN_ENERGY, CUT, optimization=level(("cell",), inner=middle))
-    assert costs_of(spec, 2) == {
-        "gamma/simulation": 2 * 3 + 2 * 3 + 2,  # the last level shares the middle's candidate
-        "gamma/tuned": 2 * 3 * 4 + 2 * 3 + 2,
-        "cost": 2,
-    }
-
-
-def test_each_study_proposes_its_own_values_where_the_level_above_reaches_nothing() -> None:
-    inner = level(("energy",), trials=3, objective=TUNED)
-    spec = problem(CUT, GUN_ENERGY, optimization=level(("cut",), inner=inner))
-    assert costs_of(spec, 5)["gamma/simulation"] == 5 * 3 + 5
-
-
-def test_a_level_between_two_that_reach_a_stage_multiplies_it_too() -> None:
-    other = continuous("other", SettingDestination("tuned", "other"))
-    last = level(("energy",), trials=4, objective=TUNED)
-    middle = level(("other",), trials=3, objective=TUNED, inner=last)
-    spec = problem(CELL, other, GUN_ENERGY, optimization=level(("cell",), inner=middle))
-    assert costs_of(spec, 2)["gamma/simulation"] == 2 * 3 * 4 + 2 * 3 + 2
-
-
-def test_a_fixed_top_parameter_leaves_the_studies_that_tune_below_it() -> None:
-    other = continuous("other", SettingDestination("cost", "other"))
-    inner = level(("cut",), trials=3, objective=TUNED)
-    spec = problem(CELL, other, CUT, optimization=level(("cell", "other"), inner=inner))
-    # the cell is fixed: one simulation for the tuning, shared by all, one on new events
-    assert costs_of(spec, 4, ("cell",)) == {
-        "gamma/simulation": 1 + 1,
-        "gamma/tuned": 4 * 3 + 4,
-        "cost": 4,
-    }
-
-
-def test_each_sample_is_counted_by_what_reaches_it() -> None:
-    samples = {**GAMMA, "pion": Sample("pion", {"generation": GUN, "simulation": DDSIM})}
-    energy = continuous("energy", StageDestination("generation", "energy", ("pion",)))
-    study = problem(energy)
-    spec = replace(
-        study,
-        problem=replace(
-            study.problem,
-            samples=samples,
-            evaluators=(ev("tuned", "simulation", "gamma", "pion"), ev("cost")),
-        ),
-    )
-    costs = costs_of(spec, 4)
-    assert (costs["gamma/simulation"], costs["pion/simulation"]) == (1, 4)
-    assert (costs["gamma/tuned"], costs["pion/tuned"]) == (4, 4)

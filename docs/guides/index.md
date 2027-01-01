@@ -1,27 +1,21 @@
 # Guides
 
-Task-oriented guides, each built on an example you can run from `examples/workspace/`.
+**Describe the question**
 
-**Design questions**
+- [Write a study file](study-file.md): the detector, what can change, and which values to try.
+- [Choose the events](samples.md): particle guns, several energies and angles, files you already have, how many
+  events.
+- [Simulation and reconstruction](simulation-and-reconstruction.md): options of `ddsim`, a `k4run` job, your own
+  builds.
 
-- [Scan a parameter](scan-a-parameter.md)
-- [Optimize a detector geometry](optimize-geometry.md)
-- [Tune reconstruction](tune-reconstruction.md)
-- [Several objectives and constraints](objectives-and-constraints.md)
-- [Nested optimization](nested-optimization.md): geometry and reconstruction together
+**Measure**
 
-**Measurements**
+- [Write a measurement](measurements.md): a Python class that turns events into numbers with uncertainties.
+- [Combine several samples](several-samples.md): a fit over energies, a calibration, backgrounds.
+- [Search for the best design](search.md): objectives, constraints, and an optimizer that chooses the values.
+- [Read the results](results.md): the table, what each result records, and what happens if something fails.
 
-- [Write a performance metric](write-an-evaluator.md)
-- [Combine samples](combine-samples.md): signal against background, several energies
-- [Reuse k4OptHub components](../hub/reuse-components.md)
+**Run**
 
-**Running and results**
-
-- [Run large studies](large-studies.md)
-- [Run on HTCondor](run-on-htcondor.md)
-- [Run on Slurm](run-on-slurm.md)
-- [Run in a container](run-in-a-container.md)
-- [Inspect and compare results](inspect-results.md)
-- [Share and reproduce](share-and-reproduce.md)
-- [Write a search strategy](custom-strategy.md)
+- [Run large studies](large-studies.md): cost, several cores, stopping and going on.
+- [Run on HTCondor](run-on-htcondor.md), [on Slurm](run-on-slurm.md) or [in a container](run-in-a-container.md).

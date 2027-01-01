@@ -1,8 +1,6 @@
-"""Loading and validation of the problem YAML document (``k4opt.problem/v1alpha1``).
-
-A problem file is composed first (``!include``, ``!join``: :func:`k4opt.yamlio.compose`) in its
-workspace (:mod:`k4opt.workspace`), whose root every relative path of the problem is relative to;
-the composed document is validated as one, and an error names the file a value came from.
+"""Loading and validation of the problem document (``k4opt.problem/v1alpha1``): what is to be
+executed for a study, which :mod:`k4opt.run.problem` writes. Every relative path in it starts at
+the workspace root.
 
 :func:`parse_problem` makes the checks that need no Key4hep, in two phases: each section on its
 own (shape, types, ranges, syntactic duplicates), then across sections: where each parameter
@@ -10,8 +8,7 @@ sends its value, the executors and options of each sample's stages (its own, or 
 ``stages`` it takes or completes) given the options parameters set, and whether the stages fit
 together and fit the evaluators that measure the sample. :func:`load_problem` adds the
 resolution of the geometry destinations; that an evaluator or metric is defined, or that the
-bounds are physically sensible, is deliberately not decided. See
-https://key4hep.github.io/k4Opt/reference/problem/."""
+bounds are physically sensible, is deliberately not decided."""
 
 from __future__ import annotations
 
@@ -69,7 +66,7 @@ from k4opt.problem.models import (
 )
 from k4opt.workspace import check_reference, find_root
 from k4opt.xrootd import is_url
-from k4opt.yamlio import Composed, compose
+from k4opt.yamlio import Source, read
 
 _TOP_KEYS = (
     "schema_version",
@@ -96,7 +93,7 @@ def load_problem(
 ) -> ProblemSpec:
     """Read the UTF-8 YAML file ``path``, validate it and resolve its geometry destinations.
 
-    The file is composed in the workspace of ``root``, found from the file when not given
+    Its references start at ``root``, found from the file when not given
     (:func:`k4opt.workspace.find_root`). The geometry is located in the active k4geo tree
     (``$K4GEO`` for a relative path) and discovered once; every ``geometry`` destination of a
     parameter must then select exactly one attribute of it, and no two the same. Raises
@@ -109,11 +106,11 @@ def resolve_problem(
     path: str | os.PathLike[str], root: str | os.PathLike[str] | None = None
 ) -> ResolvedProblem:
     """:func:`load_problem`, keeping what it resolved: the workspace root, the files the problem
-    was composed of, the discovered geometry and the attribute each parameter sets."""
+    was read from, the discovered geometry and the attribute each parameter sets."""
     problem_path = Path(path).expanduser()
     base = find_root(problem_path) if root is None else Path(root)
-    spec, composed = _read(problem_path, base)
-    return _resolve_geometry(spec, problem_path, base, composed)
+    spec, source = _read(problem_path, base)
+    return _resolve_geometry(spec, problem_path, base, source)
 
 
 def read_problem(
@@ -121,29 +118,23 @@ def read_problem(
 ) -> ProblemSpec:
     """Read the UTF-8 YAML file ``path`` and validate it, as :func:`parse_problem` does: no
     geometry is read, so no Key4hep is needed, and a geometry destination that does not resolve
-    is not noticed. Composed in the workspace of ``root``, found from the file when not given.
+    is not noticed. Its references start at ``root``, found from the file when not given.
     Raises :class:`ProblemConfigError` for an invalid document."""
     problem_path = Path(path).expanduser()
     return _read(problem_path, find_root(problem_path) if root is None else Path(root))[0]
 
 
-def _read(path: Path, root: Path) -> tuple[ProblemSpec, Composed]:
-    """The problem of the file ``path``, composed in the workspace of ``root``, and the document it
-    was composed to; an error names the file a value comes from."""
+def _read(path: Path, root: Path) -> tuple[ProblemSpec, Source]:
+    """The problem of the file ``path``, whose references start at ``root``, and that file."""
     if not path.is_file():
         raise ProblemConfigError(f"{path}: problem file not found")
     try:
-        composed = compose(path, root)
+        document, source = read(path, root)
+        return _parse(document, path, root), source
+    except ProblemConfigError as exc:
+        raise ProblemConfigError(f"{path}: {exc}") from exc
     except ConfigError as exc:
         raise ProblemConfigError(str(exc)) from None
-    return _parsed(composed, path, root), composed
-
-
-def _parsed(composed: Composed, path: Path, root: Path) -> ProblemSpec:
-    try:
-        return _parse(composed.data, path, root)
-    except ProblemConfigError as exc:
-        raise ProblemConfigError(f"{path}: {exc}{composed.located(exc.path)}") from exc
     except RecursionError as exc:
         raise ProblemConfigError(f"{path}: document is nested too deeply") from exc
 
@@ -167,19 +158,18 @@ def parse_problem(data: object, *, source: str | os.PathLike[str] | None = None)
 
 
 def _resolve_geometry(
-    spec: ProblemSpec, problem_path: Path, root: Path, composed: Composed
+    spec: ProblemSpec, problem_path: Path, root: Path, file: Source
 ) -> ResolvedProblem:
     """``spec`` with its geometry discovered once, every value it writes there and every
     geometry destination resolved, each to an attribute of its own: an attribute is either fixed
     for every candidate or set by one parameter."""
-    source = GeometrySource(spec.geometry)
+    source = GeometrySource(spec.geometry, spec.geometry_root)
     catalog = source.discover()
     fixed: dict[tuple[str, str, str], str] = {}  # each attribute: where the problem writes it
     set_targets: list[GeometryParameter] = []
     for reference in spec.geometry_values:
         place = spec.geometry_place(reference)
-        located = composed.located(f"{place}.{reference}")
-        where = f"{problem_path}: {place}: {reference!r}{located}"
+        where = f"{problem_path}: {place}: {reference!r}"
         target = _lookup(catalog, source, canonical_reference(reference), where)
         attribute = (target.file, target.locator, target.attribute)
         if attribute in fixed:
@@ -225,7 +215,7 @@ def _resolve_geometry(
         source,
         catalog,
         tuple(targets),
-        composed.sources,
+        (file,),
         defaults,
         unsettled,
         tuple(set_targets),
@@ -390,7 +380,7 @@ def _parse(data: object, source: Path | None, root: Path | None = None) -> Probl
     )
 
 
-_GEOMETRY_KEYS = ("file", "description", "set", "changes")
+_GEOMETRY_KEYS = ("file", "root", "description", "set", "changes")
 _CHANGE_KEYS = ("title", "description", "set")
 
 
@@ -398,9 +388,10 @@ def _geometry(value: object) -> dict[str, Any]:
     """The ``geometry`` of a problem, as fields of :class:`ProblemSpec`: the compact file it starts
     from, what its author says of it, and what is written into it for every candidate.
 
-    ``geometry`` is the compact file alone, or a mapping with the ``file`` and what is written into
-    it: ``set``, the text of each attribute by its reference, or ``changes``, the same in groups,
-    each with a ``title`` and a ``description``."""
+    ``geometry`` is the compact file alone, or a mapping with the ``file``, the ``root`` of its tree
+    where that is not to be looked for, and what is written into it: ``set``, the text of each
+    attribute by its reference, or ``changes``, the same in groups, each with a ``title`` and a
+    ``description``."""
     if not isinstance(value, Mapping):
         return {"geometry": _text(value, "geometry")}
     entry = _mapping(value, "geometry", _GEOMETRY_KEYS, ("file",))
@@ -411,6 +402,7 @@ def _geometry(value: object) -> dict[str, Any]:
         )
     found: dict[str, Any] = {
         "geometry": _text(entry["file"], "geometry.file"),
+        "geometry_root": _optional_text(entry, "root", "geometry"),
         "geometry_description": _optional_text(entry, "description", "geometry"),
     }
     if "set" in entry:
@@ -606,6 +598,8 @@ def objectives_of(
 ) -> tuple[Objective, ...]:
     """The objectives ``raw`` lists at ``path`` (a study's), each a metric of an evaluation of
     ``spec``, none twice. Raises :class:`ProblemConfigError`."""
+    if raw == []:
+        raise _fail(path, "must list at least one objective")
     return _objectives(raw, spec, path)
 
 
@@ -620,8 +614,6 @@ def constraints_of(
 
 def _objectives(raw: object, spec: ProblemSpec, at: str = "objectives") -> tuple[Objective, ...]:
     items = _sequence(raw, at)
-    if not items:
-        raise _fail(at, "must list at least one objective")
     objectives: list[Objective] = []
     first: dict[MetricRef, int] = {}
     for index, item in enumerate(items):
