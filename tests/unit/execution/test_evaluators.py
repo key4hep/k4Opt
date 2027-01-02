@@ -7,7 +7,6 @@ import copy
 import dataclasses
 import re
 import time
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -514,7 +513,7 @@ def test_an_independent_evaluator_keeps_its_result_when_the_simulation_fails(
         geometry,
     )
     assert len(fake.calls) == 1
-    cells, echo = candidate.records
+    echo, cells = candidate.records
     # the stage carries the failure; its reader is blocked, never called
     assert cells.result.status is Status.BLOCKED and cells.elapsed_seconds is None
     assert cells.result.message == "not run: gamma/simulation failed"
@@ -972,7 +971,7 @@ def test_a_collection_missing_from_the_output_fails_the_evaluator_before_it_is_c
         tmp_path,
         geometry,
     )
-    counted, echo = candidate.records
+    echo, counted = candidate.records
     assert counted.result.status is Status.FAILED and counted.result.message == message
     assert cells.evaluated == [] and counted.elapsed_seconds is None
     # a scientific verdict is the evaluator's to give; the evaluator that needs no file still ran
@@ -1060,7 +1059,7 @@ def test_collections_of_a_file_podio_cannot_read_are_refused_before_anything_run
         generation_file="zh.hepmc",
     )
     inputs = {"geometry": geometry}
-    if supplied:  # k4opt evaluate --input generation=zh.hepmc, with the gun in the problem
+    if supplied:  # the session is given the file, with the gun in the problem
         spec = problem(hepmc_doc, "test.cell_count", "test.truth")
         inputs["gamma/generation"] = tmp_path / "zh.hepmc"
     with pytest.raises(
@@ -1175,57 +1174,6 @@ def test_two_bindings_of_one_implementation_read_one_simulation_with_their_own_s
         "t1",
         "test.threshold",
     ]
-
-
-@pytest.mark.parametrize(
-    ("first", "second", "warned"),
-    [
-        ({"min_hits": 1}, {"min_hits": 1}, True),
-        ({}, {"min_hits": 1}, True),  # the default filled in
-        ({"min_hits": 1}, {"min_hits": 3}, False),
-    ],
-)
-def test_two_bindings_that_measure_the_same_are_a_warning(
-    doc: dict[str, Any],
-    tmp_path: Path,
-    geometry: Path,
-    log: list[str],
-    first: dict[str, Any],
-    second: dict[str, Any],
-    warned: bool,
-) -> None:
-    spec = thresholds(doc, first, second)
-    candidate = evaluate(spec, bound(spec, Threshold), tmp_path, geometry)
-    assert candidate.status is Status.VALID  # both are evaluated all the same
-    expected = (
-        "evaluators 'test.threshold' and 't1' bind Threshold with the same settings and "
-        "collections on gamma; each is evaluated separately"
-    )
-    assert candidate.warnings == ((expected,) if warned else ())
-
-
-class CutThreshold(Threshold):
-    """:class:`Threshold` with a mapping setting too."""
-
-    cuts: Mapping[str, int] = Setting({})
-
-
-@pytest.mark.parametrize(
-    ("second", "warned"),
-    [({"high": 2, "low": 1}, True), ({"low": 1, "high": 3}, False)],
-)
-def test_bindings_with_a_mapping_setting_are_the_same_whatever_its_key_order(
-    doc: dict[str, Any],
-    tmp_path: Path,
-    geometry: Path,
-    log: list[str],
-    second: dict[str, Any],
-    warned: bool,
-) -> None:
-    spec = thresholds(doc, {"cuts": {"low": 1, "high": 2}}, {"cuts": second})
-    candidate = evaluate(spec, bound(spec, CutThreshold), tmp_path, geometry)
-    assert candidate.status is Status.VALID
-    assert len(candidate.warnings) == (1 if warned else 0)
 
 
 def test_an_objective_on_the_metric_of_a_binding_needs_its_binding_to_measure_it(

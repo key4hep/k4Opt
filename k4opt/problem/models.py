@@ -145,7 +145,8 @@ class Parameter:
     ``name`` identifies it in the problem: candidates, records and optimizers key its value by
     it. Its ``kind`` says what values it takes: any number (``continuous``), any integer
     (``integer``) or one of its ``choices`` (``categorical``: the values that exist, which also
-    fix their type). Which values a study searches is the study's (:class:`Domain`), never the
+    fix their type; for one that is ``open`` they are examples, and any value of their type may
+    be given). Which values a study searches is the study's (:class:`Domain`), never the
     problem's. ``default`` is its reference value, if it has one: what a candidate that gives it
     no value, and a study that neither searches nor fixes it, takes; with ``geometry_default``
     (``default: geometry``), the value the geometry it starts from holds where the parameter sets
@@ -166,6 +167,7 @@ class Parameter:
     title: str | None = None
     default: str | bool | Number | None = None
     geometry_default: bool = False
+    open: bool = False
     _members: frozenset[str | bool | Number] = field(
         init=False, repr=False, compare=False, default=frozenset()
     )  # the choices: a long list is asked for every value
@@ -175,8 +177,9 @@ class Parameter:
         object.__setattr__(self, "_members", frozenset(self.choices or ()))
 
     def offers(self, value: str | bool | Number) -> bool:
-        """Whether ``value``, of the kind of its choices, is one of them: 1 and 1.0 are one."""
-        return value in self._members
+        """Whether ``value``, of the kind of its choices, is one of them (1 and 1.0 are one), or
+        may be another."""
+        return self.open or value in self._members
 
     def to_dict(self) -> dict[str, object]:
         """Everything but the name, which keys it in the problem's ``parameters``; ``targets`` in
@@ -186,6 +189,8 @@ class Parameter:
         data = _titled(self.title) | {"type": self.kind}
         if self.choices is not None:
             data["choices"] = list(self.choices)
+        if self.open:
+            data["open"] = True
         if self.unit is not None:
             data["unit"] = self.unit
         if self.geometry_default:
@@ -280,9 +285,7 @@ class EvaluatorSpec:
     ``collections`` names the collection of that stage's file for each role the evaluator declares;
     ``settings`` is owned by that evaluator's contract. A combined evaluator reads no stage either,
     but ``roles``: the items each of its roles reads, by role, in the order the problem gives them.
-    ``required`` makes the candidate's status depend on each of its evaluations, as on one an
-    objective or a constraint names; an evaluation that none of them needs is a diagnostic, recorded
-    but not deciding the status. ``timeout`` is how many seconds each of its evaluations may take,
+    ``timeout`` is how many seconds each of its evaluations may take,
     its instance's creation included (``None``: the problem's ``timeout``, if any): one that takes
     longer is stopped, and fails.
     """
@@ -293,7 +296,6 @@ class EvaluatorSpec:
     collections: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
     samples: tuple[str, ...] = ()
     roles: Mapping[str, tuple[Reference, ...]] = field(default_factory=lambda: FrozenMap({}))
-    required: bool = False
     timeout: Number | None = None
     implementation: str | None = None
 
@@ -329,8 +331,6 @@ class EvaluatorSpec:
             }
         if self.settings:
             data["settings"] = thaw(self.settings)
-        if self.required:
-            data["required"] = True
         if self.timeout is not None:
             data["timeout"] = self.timeout
         return data
@@ -591,12 +591,15 @@ class Constraint:
 @dataclass(frozen=True, slots=True)
 class Criteria:
     """How an evaluation of a candidate is judged: the ``objectives`` it is scored by and the
-    ``constraints`` its feasibility is judged by, each a metric of an evaluation of a problem.
-    A study's (:mod:`k4opt.optimization`), never the problem's: the problem says what is
-    measured, a study what is optimized of it."""
+    ``constraints`` its feasibility is judged by, each a metric of an evaluation of a problem, and
+    the evaluators, by binding, that are ``required`` to succeed besides those that measure these.
+    An evaluation that none of them needs is a diagnostic, recorded but not deciding the status.
+    A study's (:mod:`k4opt.run`), never the problem's: the problem says what is measured, a study
+    what is optimized of it."""
 
     objectives: tuple[Objective, ...]
     constraints: tuple[Constraint, ...] = ()
+    required: tuple[str, ...] = ()
 
     @property
     def references(self) -> tuple[MetricRef, ...]:
@@ -609,6 +612,7 @@ class Criteria:
         return {
             "objectives": [objective.to_dict() for objective in self.objectives],
             "constraints": [constraint.to_dict() for constraint in self.constraints],
+            "required": list(self.required),
         }
 
 
@@ -646,7 +650,7 @@ class ProblemSpec:
     A problem says what can be evaluated and how it is measured: its parameters (what values
     exist, where they go, their reference values), its samples and their stages, and the
     evaluators that measure them. What to optimize (search domains, objectives, constraints) is a
-    study's (:mod:`k4opt.optimization`). Built by :func:`k4opt.problem.load_problem`, which also
+    study's (:mod:`k4opt.run`). Built by :func:`k4opt.problem.load_problem`, which also
     checks that its geometry targets resolve, or by :func:`k4opt.problem.parse_problem`, which
     only validates the document. Nothing here claims that an evaluator or metric is defined.
     """
@@ -660,6 +664,7 @@ class ProblemSpec:
     # seconds each stage that runs and each evaluation may take, unless it sets its own
     timeout: Number | None = None
     # what the author says of the detector the problem studies
+    geometry_root: str | None = None
     geometry_description: str | None = None
     # what the problem writes into the geometry for every candidate, as its file gives it: the text
     # of each attribute by reference (``geometry.set``), or the same explained in groups, in the
@@ -763,6 +768,8 @@ class ProblemSpec:
         if self.timeout is not None:
             data["timeout"] = self.timeout
         geometry: dict[str, object] = {"file": self.geometry}
+        if self.geometry_root is not None:
+            geometry["root"] = self.geometry_root
         if self.geometry_description is not None:
             geometry["description"] = self.geometry_description
         if self.geometry_changes:

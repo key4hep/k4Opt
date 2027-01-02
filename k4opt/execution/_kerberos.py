@@ -3,9 +3,9 @@
 Where the user set up a key (``k4opt auth setup``, :mod:`k4opt.auth`), the k4opt a person starts
 runs the same command again below ``k5start``::
 
-    k4opt optimize ...        the one the person started: waits, and says what k5start complains of
+    k4opt run ...        the one the person started: waits, and says what k5start complains of
       k5start                 makes a new ticket from the key every hour, and an AFS token from it
-        k4opt optimize ...    the study, which is what it is without a key
+        k4opt run ...    the study, which is what it is without a key
 
 ``k5start`` starts its command only once Kerberos made a ticket, in a cache of the study's own,
 which it removes at the end. Nothing here renews a ticket, reads one or says why Kerberos refused
@@ -43,7 +43,7 @@ from k4opt.auth.key import k5start
 from k4opt.execution import _start_kept
 from k4opt.execution.errors import RunError
 from k4opt.software.recipe import PYTHON as SYSTEM_PYTHON
-from k4opt.terminal import Steps, Style, color, interactive
+from k4opt.terminal import Style, color, interactive
 
 MANAGED = _start_kept.MANAGED
 """The environment variable that names the ticket cache ``k5start`` keeps valid, for the study
@@ -77,8 +77,8 @@ def managed() -> bool:
 def keep(args: argparse.Namespace, err: TextIO) -> None:
     """Run the command ``args`` was read for under ``k5start`` and end with its exit status, if a
     key was set up; return where there is none, where it runs so already, or in a job. Raises
-    :class:`RunError` where Kerberos makes no ticket from the key, where ``k5start`` is missing
-    (but for one candidate, ``k4opt evaluate``), or where others can read the key: a study is never
+    :class:`RunError` where Kerberos makes no ticket from the key, where ``k5start`` is missing, or
+    where others can read the key: a study is never
     run on a ticket that ends in its place."""
     if managed() or any(name in os.environ for name in (*AGAIN, *IN_A_JOB)):
         return
@@ -88,18 +88,12 @@ def keep(args: argparse.Namespace, err: TextIO) -> None:
         return
     program = k5start()
     if program is None:  # in a container's shell, say, which sees the home and not the program
-        if getattr(args, "command", None) != "evaluate":
-            raise RunError(
-                "you set up a key to keep your Kerberos ticket valid, and k5start, which does "
-                "that, is not installed here: the study would stop when your ticket ends. Start "
-                "it on a machine that has k5start (at CERN: lxplus, outside a container; a "
-                "profile's container is fine), or run k4opt auth disable to use your own ticket"
-            )
-        Steps(err).warn(  # one candidate: done long before
-            "k5start, which keeps your Kerberos ticket valid, is not installed here: this runs "
-            "on the ticket you have, for as long as it lasts"
+        raise RunError(
+            "you set up a key to keep your Kerberos ticket valid, and k5start, which does that, "
+            "is not installed here: the study would stop when your ticket ends. Start it on a "
+            "machine that has k5start (at CERN: lxplus, outside a container; a profile's container "
+            "is fine), or run k4opt auth disable to use your own ticket"
         )
-        return
     exposed = key.exposed()
     if exposed is not None:
         raise RunError(exposed)

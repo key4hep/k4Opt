@@ -37,6 +37,12 @@ def copied(copy: Path, origin: Path) -> None:
     _COPIES[str(copy)] = _COPIES[os.path.realpath(copy)] = str(origin)
 
 
+def copied_from(copy: Path) -> Path | None:
+    """The directory that this process reads from ``copy``, ``None`` if it is no copy."""
+    origin = _COPIES.get(str(copy))
+    return None if origin is None else Path(origin)
+
+
 def as_given(text: str) -> str:
     """``text``, a message for a person, with the files of a workspace named where the person has
     them, not in the copy they were read from; one the copy lacks is said to be ignored by git."""
@@ -122,17 +128,3 @@ def check_belongs(root: Path, path: Path, what: str) -> None:
                 f"{what}: {path} belongs to the workspace {directory} (its {ROOT_MARKER}), not to "
                 f"{base}; its references were written for that root"
             )
-
-
-def same_root(study_root: Path, problem: Path, reference: str) -> Path:
-    """The root of the problem file ``problem`` a study of ``study_root`` references by the
-    relative path ``reference``: it must be the study's own, so that the problem means the same
-    loaded alone and through the study. Raises :class:`WorkspaceError` with what to do."""
-    own = find_root(problem)
-    if Path(os.path.realpath(own)) != Path(os.path.realpath(study_root)):
-        raise WorkspaceError(
-            f"problem: {reference}: the problem's workspace is {own}, the study's {study_root}; "
-            f"put an empty {ROOT_MARKER} in the directory that holds both, or reference a "
-            "problem of another workspace by its absolute path"
-        )
-    return own

@@ -872,11 +872,7 @@ function StudyPage(props: {
         title="Run it"
         about={
           <>
-            <a
-              href="https://key4hep.github.io/k4Opt/hub/run-a-study/"
-              target="_blank"
-              rel="noreferrer"
-            >
+            <a href="https://github.com/key4hep/k4OptHub#readme" target="_blank" rel="noreferrer">
               In a k4OptHub checkout
             </a>
             . Add --workers N for N tasks at once; each needs its own memory.

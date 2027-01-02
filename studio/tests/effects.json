@@ -29,10 +29,9 @@
   {
    "id": "bde3068e-2e44-47b9-ae5c-5a947b31ff46",
    "level": 0,
-   "objectives": [
+   "quantities": [
     {
      "label": "pi0_50gev/pi0/pi0.resolved",
-     "direction": "maximize",
      "left_out": {},
      "status": "exact",
      "reason": null,
@@ -134,7 +133,6 @@
     },
     {
      "label": "readout/ecal_barrel.channels",
-     "direction": "minimize",
      "left_out": {},
      "status": "exact",
      "reason": null,

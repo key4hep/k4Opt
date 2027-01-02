@@ -249,12 +249,10 @@ class _Check(Fixed):
 def _checked(*, required: bool) -> Judged:
     """A problem whose objective and constraint ``test.owner`` measures, and which binds the
     validity check ``test.check`` too, ``required`` or as a diagnostic."""
-    data = document(["test.owner", "test.check"])
-    if required:
-        data["evaluators"]["test.check"]["required"] = True
-    spec = parse_problem(data)
+    spec = parse_problem(document(["test.owner", "test.check"]))
     limits = [{"evaluator": "test.owner", "metric": "a", "max": 1.0}]
-    return Judged(spec, criteria(spec, limits, [("test.owner", "a")]))
+    judged = criteria(spec, limits, [("test.owner", "a")])
+    return Judged(spec, dataclasses.replace(judged, required=("test.check",) if required else ()))
 
 
 def test_a_valid_owner_does_not_make_a_candidate_a_required_check_finds_invalid_assessable() -> (
