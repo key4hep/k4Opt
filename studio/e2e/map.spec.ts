@@ -221,8 +221,8 @@ test("a map that does not hold together leaves the results whole, and says why",
 
 test("the text of a map is never markup", async ({ page }) => {
   const study = read("../tests/fixtures/quickstart.json");
-  const name = Object.keys(study.study.problem.definition.parameters)[0] as string;
-  study.study.problem.definition.parameters[name].title = '<img src=x onerror="window.hit=1">';
+  const name = Object.keys(study.record.problem.definition.parameters)[0] as string;
+  study.record.problem.definition.parameters[name].title = '<img src=x onerror="window.hit=1">';
   await openFile(page, study);
   await expect(map(page).getByText('<img src=x onerror="window.hit=1">').first()).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { hit?: number }).hit)).toBeUndefined();
@@ -254,10 +254,10 @@ test("however long the names of a study, its map and its controls keep their roo
   page,
 }) => {
   const study = read("../tests/fixtures/nested.json");
-  const { parameters } = study.study.problem.definition;
+  const { parameters } = study.record.problem.definition;
   parameters.radius.title = "An inner radius with a name as long as anyone would write ".repeat(5);
   parameters.size.title = "one_unbroken_name_".repeat(20);
-  const { objectives, constraints } = study.study.optimization;
+  const { objectives, constraints } = study.record.optimization;
   for (const held of [...objectives, ...constraints])
     held.title = "one_unbroken_identifier_".repeat(20);
   /** Whether nothing in `part` is wider or higher than it. */
@@ -312,9 +312,9 @@ test("however long the names of a study, its map and its controls keep their roo
 test("a long name leaves the buttons of a phone in reach", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const study = read("../tests/fixtures/nested.json");
-  for (const held of Object.values<{ title: string }>(study.study.problem.definition.parameters))
+  for (const held of Object.values<{ title: string }>(study.record.problem.definition.parameters))
     held.title = "Pandora_ECal_Barrel_Layer_Reconstructed_Energy_Threshold";
-  for (const held of study.study.optimization.objectives)
+  for (const held of study.record.optimization.objectives)
     held.title = "one_unbroken_identifier_".repeat(20);
   await openFile(page, study);
   const stack = map(page).locator(".stack");
@@ -368,8 +368,8 @@ test("a phone names what sets a stage or an evaluator: it has no arrows", async 
   const study = read("../tests/fixtures/grid.json");
   await openFile(page, study);
   const stack = map(page).locator(".stack");
-  const threshold = study.study.problem.definition.parameters.ecal_mip_threshold.title;
-  const size = study.study.problem.definition.parameters.ecal_cell_size.title;
+  const threshold = study.record.problem.definition.parameters.ecal_mip_threshold.title;
+  const size = study.record.problem.definition.parameters.ecal_cell_size.title;
   await expect(stack.locator(".tile", { hasText: "reconstruction" })).toContainText(
     `uses ${threshold}`,
   );
@@ -468,8 +468,8 @@ test("what decides is folded to its heading by its arrow, and with everything el
  * constraint on each. */
 function twinned() {
   const study = read("../tests/fixtures/quickstart.json");
-  const { samples } = study.study.problem.definition;
-  const { optimization } = study.study;
+  const { samples } = study.record.problem.definition;
+  const { optimization } = study.record;
   const [first = ""] = Object.keys(samples);
   const { nodes, edges } = study.map;
   const measured = nodes.find((n: { kind: string }) => n.kind === "objective");
@@ -574,8 +574,8 @@ for (const [where, study] of [
   ["a card of alike samples", twinned()],
 ] as const)
   test(`the best value and its uncertainty are shown whole on ${where}`, async ({ page }) => {
-    for (const trial of study.trials)
-      for (const objective of trial.assessment?.objectives ?? [])
+    for (const trial of study.candidates)
+      for (const objective of trial.objectives ?? [])
         Object.assign(objective, { value: 123456.78912, uncertainty: 0.00123 });
     await openFile(page, study);
     const best = map(page).locator(".reached footer span", { hasText: "±" });

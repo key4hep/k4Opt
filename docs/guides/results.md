@@ -1,0 +1,128 @@
+# Read the results
+
+## The table
+
+The results of `studies/cell_size.yaml` are in `runs/cell_size/`, or where `--output` says. `results.csv` is a table
+with one row for each value, for a spreadsheet or for pandas:
+
+```text
+candidate,cell_size [mm],outcome,measurement,particle,energy [GeV],...,metric,value,uncertainty,unit,entries,why
+1,2.5,complete,shower,gamma,10,...,direction_error,0.3466,0.0062,mrad,915,
+1,2.5,complete,shower,gamma,10,...,cells_hit,543.69,1.07,1,915,
+2,5.1,complete,shower,gamma,10,...,direction_error,0.3612,0.0063,mrad,915,
+```
+
+<small>Some columns are left out here, and the numbers are shortened.</small>
+
+```python
+import pandas as pd
+
+results = pd.read_csv("runs/cell_size/results.csv")
+errors = results[results.metric == "direction_error"]
+errors.plot(x="cell_size [mm]", y="value", yerr="uncertainty", marker="o")
+```
+
+| Column | Holds |
+| --- | --- |
+| `candidate` | The number of the candidate. Its files are in `candidates/`. |
+| the parameters | Their values, with the unit in the title. |
+| `outcome` | How the candidate ended. |
+| `measurement`, `metric` | What was measured. |
+| the axes | Energy, angle and so on, where the value was measured; `at energy` if a parameter is called `energy`. |
+| `value`, `uncertainty`, `unit` | The value and one standard deviation. |
+| `entries` | How many entries a mean or fraction was made of. |
+| `why` | Why there is no value. |
+
+A value that is missing is empty, never 0.
+
+After a search, this lists the designs that meet all constraints, the one with the fewest channels first:
+
+```python
+results = pd.read_csv("runs/fewest_channels/results.csv")
+complete = results[results.outcome == "complete"]
+complete[complete.metric == "channels"].sort_values("value")
+```
+
+For your own scripts, `k4opt run STUDY --json` prints the results as JSON at the end. `results.jsonl` holds the same,
+one line for each candidate, written as soon as it ends.
+
+## How a candidate ends
+
+| Outcome | Meaning | What you can do |
+| --- | --- | --- |
+| `complete` | Everything was measured. | |
+| `infeasible` | In a search: everything was measured, and a constraint is not met. | Nothing: this is a result. |
+| `inconclusive` | A measurement could not tell, for example with too few events. | Read `why`; use more events. |
+| `invalid` | The detector is wrong: layers overlap, or a formula is beyond its limits. | Nothing: this is a result. |
+| `failed` | Something went wrong: an error in a class, an option the reconstruction does not know, or `ddsim` stopped. | Read `why`. Correct the study or the class and start again with another `--output`. If the cause was elsewhere, use `--repeat-failed`. |
+
+In a search only what decides has to succeed: the measurements that the objectives and constraints read, and those that
+read no events. If another one fails, the candidate is still `complete`. `invalid` counts wherever it is said.
+
+What the machine breaks is no result: a simulation that was killed, or a batch job that was lost, runs again.
+
+## What is recorded
+
+Nothing has to be written down by hand. The directory of a study holds the study with all its files and classes,
+the Key4hep build and the local software it ran on, and for every candidate the changed detector, the exact commands,
+the logs and the events ([all files](../reference/outputs.md)).
+
+Every result also has a **key**, which says what it depends on, in parts:
+
+| Part | Changes with |
+| --- | --- |
+| `detector` | The compact file and everything it includes, and the constants that were changed. |
+| `processing` | The options of the simulation and the reconstruction, and the files they read. |
+| `events` | The particles or files, the seed and the number of events. |
+| `measurement` | The code of the class, and its settings. |
+| `results` | The results it reads. |
+| `software` | The Key4hep build, k4opt and the Python packages. |
+
+If two results differ, `k4opt compare` says which parts differ: these are the reasons there can be. It compares two
+candidates, of one study or of two, each named by the directory of its results and its number. Here the cell size of
+6 mm of the [tuned search](search.md#tune-each-design), as it was measured again for the outer search, and as it was
+tried inside:
+
+```bash
+k4opt compare runs/tuned_cells:2 runs/tuned_cells/inner/000002:1
+```
+
+```text
+runs/tuned_cells:2 and runs/tuned_cells/inner/000002:1
+  separation  differs in the events
+  readout     the same
+```
+
+A part is there only if the result depends on it. Titles, the order of the candidates and the machine are in none. Names
+are in none either, except where a class is given them, to tell its samples or its values apart.
+
+## Look at it in k4Opt Studio
+
+`results.json` beside the results holds all of a study in one file. Open it in
+[k4Opt Studio](https://k4opt-dashboard.app.cern.ch/) with "Open a file…": it stays in your browser and goes to no
+server. Studio plots any two values against each other, lists the candidates, and shows what each measured, what was
+tried inside it and what it was measured again as.
+
+To show studies to others, publish them into a directory that the web server of Studio serves. Each needs a `title`
+and a `description` in its study file, which the list of studies shows:
+
+```bash
+k4opt publish runs/cell_size runs/fewest_channels --to /path/served/by/studio
+```
+
+Each study becomes a snapshot named by its content, and an entry of the catalog that the list of studies shows. A study
+published again adds a snapshot if its results changed; links to the old one keep showing what they showed. Studio
+shows no map of a published study, no effects of its parameters and no commands to run a candidate again.
+
+A study that `k4opt run` still works on is refused. One that was stopped is published as far as it got, with a warning
+that it has not ended. The small plot of a search shows its objectives. That of a scan shows its first measured value:
+against the parameter it varies if it varies one, as dots of the value alone if it varies several.
+
+## Repeat a study
+
+The same study file on the same software shoots the same particles again. Two things to know:
+
+- A study only goes on with the software it was started with, and Key4hep's nightly builds are replaced after a week.
+  Finish it within that week, or start again on the new build with another `--output`.
+- For an independent check of a result, use another `seed`. A value that was picked because it was the best of many is
+  on average a little too good.

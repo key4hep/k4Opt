@@ -420,7 +420,12 @@ function ScaleBar({ title, low, high, wanted }: Scale) {
   );
 }
 
-const KINDS = { objective: "Objectives", parameter: "Parameters", trial: "Order" };
+const KINDS = {
+  objective: "Objectives",
+  measured: "Measured",
+  parameter: "Parameters",
+  trial: "Order",
+};
 
 /** The title of an axis, which is also the choice of what it shows. */
 function Axis(props: {
@@ -450,7 +455,7 @@ function Axis(props: {
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >
-        {(["objective", "parameter", "trial"] as const).map((kind) => {
+        {(["objective", "measured", "parameter", "trial"] as const).map((kind) => {
           const found = options(kind);
           return (
             found.length > 0 && (

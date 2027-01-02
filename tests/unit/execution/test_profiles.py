@@ -301,7 +301,7 @@ def test_k4opt_is_started_again_under_the_recipe_with_its_arguments_to_the_lette
     monkeypatch.setenv("EDITOR", "vi")  # a login shell's, which no job has
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.setattr(_restart, "PYTHON", sys.executable)
-    argv = ["optimize", "a study.yaml", "--output", "runs/$(Cluster)", "--on", "condor"]
+    argv = ["run", "a study.yaml", "--output", "runs/$(Cluster)", "--on", "condor"]
     command = _restart.command(made, argv, path, tmp_path)
     assert command[-len(argv) - 4 :] == [sys.executable, "-P", "-m", "k4opt", *argv]
     show = (
@@ -334,17 +334,17 @@ def test_a_k4opt_under_its_recipe_does_not_start_again_and_another_recipe_s_is_r
     monkeypatch.setattr(os, "execv", lambda program, argv: started.append(argv))
     monkeypatch.setattr(_restart, "PYTHON", sys.executable)
     monkeypatch.setenv(_restart.UNDER, made.recipe.sha256)
-    _restart.restart(made, ["evaluate", "s.yaml"], path, tmp_path)
+    _restart.restart(made, ["run", "s.yaml"], path, tmp_path)
     assert not started
     # the profiles file changed since: a second restart would hide that, and never end
     monkeypatch.setenv(_restart.UNDER, "0" * 64)
     with pytest.raises(ProfileError, match="is not the one this k4opt was started under"):
-        _restart.restart(made, ["evaluate", "s.yaml"], path, tmp_path)
+        _restart.restart(made, ["run", "s.yaml"], path, tmp_path)
     assert not started
     monkeypatch.delenv(_restart.UNDER)
-    _restart.restart(made, ["evaluate", "s.yaml"], path, tmp_path)
+    _restart.restart(made, ["run", "s.yaml"], path, tmp_path)
     (argv,) = started
-    assert argv[-2:] == ["evaluate", "s.yaml"]
+    assert argv[-2:] == ["run", "s.yaml"]
 
 
 def test_a_recipe_that_fails_or_has_no_k4opt_is_said_before_anything_is_replaced(
@@ -354,12 +354,12 @@ def test_a_recipe_that_fails_or_has_no_k4opt_is_said_before_anything_is_replaced
     monkeypatch.setattr(os, "execv", lambda program, argv: started.append(argv))
     failing, path = profile(tmp_path, "true", "source /nowhere/setup.sh")
     with pytest.raises(RunError, match="cannot be set up here: line 2 of the recipe failed"):
-        _restart.restart(failing, ["evaluate", "s.yaml"], path, tmp_path)
+        _restart.restart(failing, ["run", "s.yaml"], path, tmp_path)
     # a python without k4opt: the system's own, which the recipe leaves first on its PATH
     lonely, path = profile(tmp_path, "true")
     monkeypatch.setattr(_restart, "PYTHON", "python3")
     with pytest.raises(RunError, match="gives a python that cannot run k4opt"):
-        _restart.restart(lonely, ["evaluate", "s.yaml"], path, tmp_path)
+        _restart.restart(lonely, ["run", "s.yaml"], path, tmp_path)
     assert not started
 
 
@@ -377,7 +377,7 @@ def test_the_restarted_coordinator_talks_to_the_htcondor_its_shell_named(
 
     from k4opt.execution.batch import htcondor
 
-    command = _restart.command(made, ["evaluate", "s.yaml"], path, tmp_path)
+    command = _restart.command(made, ["run", "s.yaml"], path, tmp_path)
     (given,) = [each for each in command if each.startswith(f"{htcondor.CLIENT_SETTINGS}=")]
     settings = json.loads(given.partition("=")[2])
     assert settings == {
@@ -413,7 +413,7 @@ def test_the_restarted_coordinator_still_reaches_the_slurm_a_study_left_jobs_on(
     monkeypatch.setenv("CONDOR_CONFIG", "/afs/cern.ch/my/condor_config")
     monkeypatch.delenv(slurm.CLIENT, raising=False)
     made, path = profile(tmp_path, "export MARKER=made")  # an HTCondor profile
-    command = _restart.command(made, ["optimize", "s.yaml", "--resume"], path, tmp_path)
+    command = _restart.command(made, ["run", "s.yaml", "--repeat-failed"], path, tmp_path)
     (given,) = [each for each in command if each.startswith(f"{slurm.CLIENT}=")]
     assert json.loads(given.partition("=")[2]) == {
         "commands": os.path.realpath(bin_),

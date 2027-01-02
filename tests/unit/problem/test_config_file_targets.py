@@ -5,12 +5,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from k4opt.optimization._outline import level_costs
 from k4opt.problem import Domain, ProblemConfigError, parse_problem
 from k4opt.problem.candidate import configure, validate_candidate
 from k4opt.problem.domains import check_domains
@@ -18,7 +16,6 @@ from k4opt.problem.models import FileDestination, StageDestination
 from k4opt.problem.plan import Kind, judged_plan, rejecting
 from k4opt.xmlio import Edit
 from tests.support.problems import statistics, two_samples
-from tests.support.studies import study_beside
 
 CLD = {
     "executor": "k4run",
@@ -211,22 +208,6 @@ def test_a_stage_whose_executor_copies_no_directory_has_no_files_to_set(
 def test_a_problem_does_not_write_edits_itself(reco: dict[str, Any]) -> None:
     reco["samples"]["gamma"]["reconstruction"]["edits"] = [{"file": FILE, "xpath": CONE}]
     reject(reco, "samples.gamma.reconstruction.edits: is what parameters write")
-
-
-def test_an_inner_level_that_tunes_values_in_files_does_not_simulate_again(
-    reco: dict[str, Any],
-    tmp_path: Path,
-) -> None:
-    optimization = {
-        "parameters": {"ecal_cell_size": {"range": [4.0, 8.0]}},
-        "objectives": [{"metric": "a.rms", "direction": "minimize"}],
-        "inner": {"parameters": {"cone": {"range": [100.0, 500.0]}}, "trials": 5},
-    }
-    study = study_beside(tmp_path, reco, optimization)
-    costs = {task.label: count for task, count in level_costs(study, trials=4).items()}
-    # 4 outer trials: each simulates once for its inner study and once on its own events
-    assert costs["gamma/simulation"] == 8
-    assert costs["gamma/reconstruction"] == 4 * 5 + 4  # each inner trial reconstructs
 
 
 def test_a_value_in_a_file_is_written_exactly_whatever_its_size(reco: dict[str, Any]) -> None:
