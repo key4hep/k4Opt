@@ -7,7 +7,7 @@ import {
   type Quantity,
   quantitiesOf,
 } from "../figure/draw";
-import { inputsOf } from "../figure/effects";
+import { goalsOf, inputsOf } from "../figure/effects";
 import type { Theme } from "../figure/figure";
 import { axesOf, hasLines, shadeOf } from "../figure/parallel";
 import { EVERYTHING, type Filter, matchingOf } from "../filter";
@@ -132,7 +132,7 @@ export function Explorer({ view, onView, asked, aim, onShown, ...props }: Props)
 /** The ways there are to look at the trials of `results`: lines say no more than two axes of a study of
  * one parameter and one objective, and the effect of the only parameter is what the scatter plot shows. */
 function viewsOf(results: Results, quantities: Quantity[]): View[] {
-  const hasEffects = results.objectives.length > 0 && inputsOf(results, null).length > 1;
+  const hasEffects = goalsOf(quantities).length > 0 && inputsOf(results, null).length > 1;
   return [
     "scatter",
     ...(hasLines(quantities) ? (["parallel"] as const) : []),

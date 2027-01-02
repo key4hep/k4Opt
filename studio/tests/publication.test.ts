@@ -38,7 +38,6 @@ describe("the catalog k4opt writes", () => {
       published: "2026-12-01T12:00:00+00:00",
       snapshot: SNAPSHOT,
       sha256: SHA256,
-      effects: null,
     });
   });
 
@@ -170,7 +169,7 @@ describe("a study larger than Studio opens", () => {
 
 describe("a link", () => {
   const INNER = "65603510-0625-5ae4-a3a2-83d74c9cef23"; // as k4opt makes it, from its parent's
-  const NONE = { id: ID, snapshot: SNAPSHOT, inner: null, trial: null, effects: null } as const;
+  const NONE = { id: ID, snapshot: SNAPSHOT, inner: null, trial: null, effects: false } as const;
   it("names a study, its snapshot and a trial, and reads back", () => {
     const link = { ...NONE, inner: null, trial: 12, view: "results" } as const;
     expect(linkTo(link)).toBe(`?study=${ID}&snapshot=${SNAPSHOT}&trial=12`);
@@ -195,11 +194,11 @@ describe("a link", () => {
   });
 
   it("names the averages shown, which are part of the results", () => {
-    const effects = "0123456789abcdef";
-    const link = { ...NONE, effects, view: "results" } as const;
-    expect(linkTo(link)).toBe(`?study=${ID}&snapshot=${SNAPSHOT}&effects=${effects}`);
+    const link = { ...NONE, effects: true, view: "results" } as const;
+    expect(linkTo(link)).toBe(`?study=${ID}&snapshot=${SNAPSHOT}&effects=1`);
     expect(readLink(linkTo(link))).toEqual(link);
-    expect(readLink(`?study=${ID}&snapshot=${SNAPSHOT}&effects=../x`)).toBeUndefined();
+    const latest = { ...link, snapshot: null } as const;
+    expect(readLink(linkTo(latest))).toEqual(latest);
   });
 
   it("names an inner study by its id, beside the study it is in", () => {
@@ -215,7 +214,7 @@ describe("a link", () => {
   });
 
   it.each([
-    `?study=${ID}&effects=0123456789abcdef`,
+    `?study=${ID}&snapshot=${SNAPSHOT}&effects=0123456789abcdef`,
     `?study=https://x.y/z&snapshot=${SNAPSHOT}`,
     `?study=../../x&snapshot=${SNAPSHOT}`,
     `?study=${ID}&snapshot=../x`,

@@ -31,7 +31,6 @@ from multiprocessing.connection import Connection
 from pathlib import Path
 
 import k4opt
-from k4opt.evaluation import EvaluationResult, Status
 from k4opt.execution._backends import Completion, Handle, claimed
 from k4opt.execution._files import portable
 from k4opt.execution._stages import stage_logs
@@ -40,6 +39,7 @@ from k4opt.execution._work import LOG_NAME
 from k4opt.execution._worker import Failure, RefusedError, SessionSpec
 from k4opt.execution.errors import InfrastructureLossError, UnexplainedLossError
 from k4opt.problem.plan import Kind
+from k4opt.problem.results import EvaluationResult, Status
 from k4opt.program import crashed, handed_on
 
 _HOME = Path(k4opt.__file__).resolve().parents[1]  # where a worker imports this very k4opt from

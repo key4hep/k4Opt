@@ -1,10 +1,12 @@
-// What the catalog says of a study (`k4opt/publication/catalog.py`): all that a list of studies shows,
+// What the catalog says of a study (`k4opt/run/publish.py`): all that a list of studies shows,
 // searches and sorts by.
 
 import { fields, finite, list, optional, ReadError, text } from "../results/read";
 import { type Direction, type Preview, readPreview } from "./preview";
 
-export const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+/** The id of a study, as k4opt makes one (32 digits, or those of a UUID), and of a search inside
+ * one of its candidates: the id with the numbers of the candidates that lead to it, `ID-3-0`. */
+export const ID = /^[0-9a-f]{8}(-?[0-9a-f]{4}){3}-?[0-9a-f]{12}(-\d+)*$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 
 /** A published study, as the catalog lists it. */
@@ -27,20 +29,21 @@ export interface Entry {
   parameters: { name: string; title: string; level: number }[];
   objectives: { label: string; title: string; direction: Direction; level: number }[];
   constraints: Limit[];
-  /** How each level proposes its trials; the class of a strategy of one's own. */
+  /** How each level proposes its trials (`scan` and `evaluation` where nothing is searched); the
+   * class of a strategy of one's own. */
   levels: { strategy: string; class: string | null }[];
   problem: string | null;
   evaluators: { binding: string; class: string }[];
   files: string[];
-  /** `null` while nothing was measured. */
+  /** `null` where fewer than two trials measured what it shows. */
   preview: Preview | null;
   /** The first digits of the SHA-256 of its current snapshot, which name it, and all of them. */
   snapshot: string;
   sha256: string;
-  /** The SHA-256 of the averages made of that snapshot last; `null` if there are none. */
-  effects: string | null;
   /** The SHA-256 of the commands to run its trials again; `null` if there are none. */
   commands: string | null;
+  /** The SHA-256 of its software sheet; `null` if there is none. */
+  software: string | null;
 }
 
 export interface Limit {
@@ -55,16 +58,13 @@ export function readEntry(value: unknown): Entry {
   const held = fields(value, "a study of the catalog");
   const id = text(held.id, "a study's id");
   const digest = text(fields(held.snapshot, `${id}'s snapshot`).sha256, `${id}'s sha256`);
-  const digestOf = (key: "effects" | "commands") =>
+  const beside = (key: string) =>
     optional(held[key], `${id}'s ${key}`, (value, where) =>
       text(fields(value, where).sha256, `${where}' sha256`),
     );
-  const effects = digestOf("effects");
-  const commands = digestOf("commands");
-  if (
-    !ID.test(id) ||
-    ![digest, effects, commands].every((each) => each === null || DIGEST.test(each))
-  )
+  const [commands, software] = [beside("commands"), beside("software")];
+  const digests = [digest, commands, software];
+  if (!ID.test(id) || !digests.every((each) => each === null || DIGEST.test(each)))
     throw new ReadError("the catalog names a study by no id or digest of k4opt's");
   const said = (key: string) => text(held[key], `${id}'s ${key}`);
   const texts = (key: string) =>
@@ -119,8 +119,8 @@ export function readEntry(value: unknown): Entry {
     preview: optional(held.preview, `${id}'s preview`, readPreview),
     snapshot: digest.slice(0, 16),
     sha256: digest,
-    effects,
     commands,
+    software,
   };
 }
 

@@ -5,7 +5,7 @@ per version of it, and told apart from a rewritten one by its ``stat``
 (:data:`k4opt.hashing.Stat`).
 
 The files a task makes in its own directory are :class:`Made`: what the record says of each (an
-:class:`~k4opt.evaluation.Artifact`, hashed once, when the task ends: an evaluator's artifact
+:class:`~k4opt.problem.results.Artifact`, hashed once, when the task ends: an evaluator's artifact
 and the output of a stage alike), and the file's ``stat`` when it was made. A file whose stat
 changed is no longer what the record says (:meth:`Made.changed`), so the tasks that read it check it
 before and after they run, and the candidate checks all of them at its end. The files of the
@@ -28,18 +28,19 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from k4opt.errors import is_dir, is_io_failure, realpath
-from k4opt.evaluation import (
-    Artifact,
+from k4opt.errors import (
     EvaluationContractError,
     EvaluationFailed,
-    EvaluationResult,
     FileUnread,
     ReaderUnavailable,
+    is_dir,
+    is_io_failure,
+    realpath,
 )
 from k4opt.execution.errors import EnvironmentLossError, InfrastructureLossError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat, read_sha256, sha256_of
+from k4opt.problem.results import Artifact, EvaluationResult
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from k4opt.problem.plan import TaskId
@@ -335,9 +336,9 @@ def inspected[T](
     """What k4opt's own look into the EDM4hep file ``path`` gives (``read``: its events counted,
     its collections listed), before any evaluator is called.
 
-    A reader that fails (:class:`~k4opt.evaluation.EvaluationFailed`) says the file is unusable
+    A reader that fails (:class:`~k4opt.errors.EvaluationFailed`) says the file is unusable
     only if neither the machine nor its software failed: a reader that cannot be loaded here
-    (:class:`~k4opt.evaluation.ReaderUnavailable`) is an
+    (:class:`~k4opt.errors.ReaderUnavailable`) is an
     :class:`~k4opt.execution.errors.EnvironmentLossError`, and one the filesystem failed (what it
     raised from is an :class:`OSError` of the filesystem's) an
     :class:`~k4opt.execution.errors.InfrastructureLossError`, at either look. A reader that fails
@@ -374,15 +375,14 @@ def inspected[T](
 
 
 def unless_read_lost(error: BaseException, where: str, made_as: Mapping[Path, str | None]) -> None:
-    """Raise the loss that ``error``, a verdict an evaluator's ``evaluate()`` ended with (an
-    :class:`~k4opt.evaluation.EvaluationFailed` or an
-    :class:`~k4opt.evaluation.EvaluationInvalid`), stands for where k4opt's EDM4hep reader, which
-    the evaluator read with, failed it: the verdict itself, or what it was raised from or while
-    handling (an evaluator that caught the reader's error and raised its own).
+    """Raise the loss that ``error``, the verdict a measurement's ``measure()`` ended with, stands
+    for where k4opt's reader (of EDM4hep files, or of the results of other measurements) failed
+    it: the verdict itself, or what it was raised from or while handling (a measurement that
+    caught the reader's error and raised its own, or said invalid or inconclusive).
 
-    A reader that cannot be loaded here (:class:`~k4opt.evaluation.ReaderUnavailable`) is an
+    A reader that cannot be loaded here (:class:`~k4opt.errors.ReaderUnavailable`) is an
     :class:`~k4opt.execution.errors.EnvironmentLossError`. A file the reader could not read
-    (:class:`~k4opt.evaluation.FileUnread`) is asked of the filesystem, as k4opt's own look
+    (:class:`~k4opt.errors.FileUnread`) is asked of the filesystem, as k4opt's own look
     (:func:`inspected`) is: where what the reader raised from is the filesystem's
     :class:`OSError`, the file's bytes cannot be read now, or they are other bytes than its task
     made (``made_as``: every file the evaluation was given to read, by its path, with the
@@ -390,7 +390,7 @@ def unless_read_lost(error: BaseException, where: str, made_as: Mapping[Path, st
     file it was given is not there, the filesystem failed
     the reader, an :class:`~k4opt.execution.errors.InfrastructureLossError`. Where the bytes are
     those its task made, the reader's failure is the file's, and the verdict stands: so does one
-    an evaluator reached otherwise. ``where`` says whose evaluation it was."""
+    a measurement reached otherwise. ``where`` says whose evaluation it was."""
     for link in _chain(error):
         if isinstance(link, ReaderUnavailable):
             raise EnvironmentLossError(f"{where}: {link}") from None

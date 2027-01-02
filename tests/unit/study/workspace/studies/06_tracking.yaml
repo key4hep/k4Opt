@@ -1,0 +1,20 @@
+k4opt: 1
+title: Tracking efficiency and momentum resolution of CLD
+include: [configurations/cld.yaml, samples/muons.yaml]
+
+measurements:
+  efficiency:
+    use: measurements/tracking.py:TrackingEfficiency
+    with: {muons: muons, tracks: SiTracks_Refitted}
+  resolution:
+    use: measurements/tracking.py:MomentumResolution
+    with: {muons: muons, tracks: SiTracks_Refitted}
+
+seed: 7
+events_per_point: 5000
+
+parameters:
+  vertex_radius: {sets: geometry.VertexBarrel_r1, title: Radius of the first vertex layer, min: 10 mm}
+
+scan:
+  vertex_radius: [12 mm, 14 mm, 16 mm]

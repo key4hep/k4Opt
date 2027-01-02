@@ -8,7 +8,7 @@ import { count } from "../results/format";
 import { evaluatorSays } from "./Cards";
 import { GLYPHS, type Model, some, type Thing } from "./model";
 import { type Row, RowSection, Rows, shown } from "./Rows";
-import { type MapNode, resolve } from "./read";
+import type { MapNode } from "./read";
 import { hasTrials, type Reader, tallyOf, tallyText, taskOf } from "./trials";
 
 type Settings = Record<string, unknown>;
@@ -35,8 +35,9 @@ export function samplesOf(model: Model, thing: Thing): string[] {
   return [...new Set(thing.ids.flatMap((id) => model.map.nodes.get(id)?.sample ?? []))];
 }
 
-function settingsAt(model: Model, path: readonly (string | number)[]): Settings {
-  const held = resolve({ problem: model.definition }, [...path]);
+/** How the stage `node` of a sample is made. */
+function settingsOf(model: Model, node: MapNode): Settings {
+  const held = model.map.samples.get(node.sample ?? "")?.[node.name ?? ""];
   return held && typeof held === "object" && !Array.isArray(held) ? (held as Settings) : {};
 }
 
@@ -80,14 +81,14 @@ const gunLine = (settings: Settings): ReactNode =>
 
 /** How a stage is set up; `node` is the one of the sample chosen. */
 function stageRows(model: Model, node: MapNode): Row[] {
-  const { executor, ...settings } = settingsAt(model, node.defined);
+  const { executor, ...settings } = settingsOf(model, node);
   const gun = [...model.map.nodes.values()].find((n) => n.inside === node.id);
   const rows: Row[] =
     executor === "gun"
       ? [["Particle", gunLine(settings)]]
       : Object.entries(settings).map(([name, value]) => [NAMES[name] ?? name, shown(value)]);
   if (gun) {
-    const fired = settingsAt(model, gun.defined);
+    const fired = settingsOf(model, gun);
     if (fired.executor === "gun") rows.push(["Particle", gunLine(fired)]);
   }
   const events = node.events;
@@ -100,12 +101,7 @@ function stageRows(model: Model, node: MapNode): Row[] {
 function evaluatorRows({ model, thing, things, node, onSelect, reader }: Props): Row[] {
   const { evaluator } = thing;
   if (evaluator === undefined) return [];
-  const held = settingsAt(model, node.defined);
-  const { stage, collections, settings } = held;
-  const read = Object.entries((collections ?? {}) as Settings);
-  const reads = read.map(([role, name]) =>
-    read.length > 1 ? `${role} ${shown(name)}` : shown(name),
-  );
+  const settings = model.map.measurements.get(node.name ?? "")?.settings ?? {};
   const metrics = model.metrics.get(evaluator.title) ?? [];
   const source = model.sources.get(evaluator.title);
   const named = model.classes.get(evaluator.title);
@@ -121,11 +117,9 @@ function evaluatorRows({ model, thing, things, node, onSelect, reader }: Props):
       "Reads",
       evaluator.gathers > 0
         ? evaluatorSays(model, evaluator).replace(/^reads /, "")
-        : [shown(stage), reads.join(", ")].filter(Boolean).join(": "),
+        : shown(evaluator.reads),
     ],
-    ...Object.entries((settings ?? {}) as Settings).map(
-      ([name, value]): Row => [name, shown(value)],
-    ),
+    ...Object.entries(settings).map(([name, value]): Row => [name, shown(value)]),
     [
       "Measures",
       metrics.length > 0 && (

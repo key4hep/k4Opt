@@ -27,7 +27,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 
 from k4opt import ddsim, event_files, k4run
-from k4opt.evaluation import EvaluationContractError
+from k4opt.errors import EvaluationContractError
 from k4opt.frozen import Json
 from k4opt.program import Settable
 
