@@ -114,37 +114,43 @@ describe.each([
 });
 
 describe("what was measured beside the objectives", () => {
-  const measurement = (metric: string) => ({ metric, value: 2, unit: "mm", uncertainty: 0.5 });
+  const measurement = (name: string) => ({
+    name,
+    measurement: "test.trade_off",
+    metric: name.split("/").at(-1),
+    at: {},
+    unit: "mm",
+    status: "valid",
+    value: 2,
+    uncertainty: 0.5,
+  });
 
-  it("is listed with its words, but not what the study judges by", () => {
+  it("is listed, but not what the study judges by", () => {
     const data = copy();
-    const { measurements } = data.trials[0].tasks["test.trade_off"];
-    measurements.push(measurement("width"), measurement("width_at_10gev"), measurement("lost"));
-    data.study.implementations["test.trade_off"].description = {
-      title: null,
-      summary: null,
-      metrics: { width: "The width" },
-      diagnostics: { "wid*": "Any width", "width_*": "The width at this energy" }, // the longest
-    };
+    const names = ["width", "width_at_10gev", "lost"].map((m) => `test.trade_off/${m}`);
+    data.candidates[0].measured.push(...names.map(measurement));
     const [trial, next] = readResults(data).trials;
-    expect(trial?.others.map(({ called, about }) => [called, about])).toEqual([
-      ["width", "The width"],
-      ["width_at_10gev", "The width at this energy"],
-      ["lost", null],
-    ]);
+    expect(trial?.others.map(({ called }) => called)).toEqual(["width", "width_at_10gev", "lost"]);
     expect(trial?.others[0]).toMatchObject({ value: 2, unit: "mm", uncertainty: 0.5 });
     expect(next?.others).toEqual([]); // each trial has its own
     expect(trial?.limits[0]).toMatchObject({ value: 300, uncertainty: 12.5 });
   });
 
-  it("keeps what a trial measured that was not judged, and how the evaluation ended", () => {
+  it("shows the end of a limit with both ends that is missed, or the nearer one", () => {
     const data = copy();
-    const [trial] = data.trials;
-    Object.assign(trial, { status: "invalid", outcome: "invalid" });
-    trial.assessment.objectives = null;
-    for (const limit of trial.assessment.limits)
-      Object.assign(limit, { value: null, satisfied: null, margin: null, normalized: null });
-    trial.tasks["test.trade_off"].status = "invalid";
+    const [trial] = data.candidates;
+    Object.assign(trial.limits[0], { value: 0.8, min: 0.9, max: 1.1 });
+    expect(readResults(data).trials[0]?.limits[0]).toMatchObject({ bound: "min", limit: 0.9 });
+    Object.assign(trial.limits[0], { value: 1.05 });
+    expect(readResults(data).trials[0]?.limits[0]).toMatchObject({ bound: "max", limit: 1.1 });
+  });
+
+  it("keeps what a trial measured that was not judged, and how the measurement ended", () => {
+    const data = copy();
+    const [trial] = data.candidates;
+    Object.assign(trial, { outcome: "invalid", objectives: [] });
+    for (const limit of trial.limits) limit.value = null;
+    for (const each of trial.measured) each.status = "invalid";
     const [read, next] = readResults(data).trials;
     expect(read?.objectives.size).toBe(0);
     expect(read?.others.map(({ label, status }) => [label, status])).toEqual([
@@ -155,16 +161,30 @@ describe("what was measured beside the objectives", () => {
     expect(next?.others).toEqual([]); // judged
   });
 
-  it("says the sample where two samples measure the same", () => {
+  it("names it in full where two samples measure the same", () => {
     const data: Any = structuredClone(quickstart);
-    const { tasks } = data.trials[0];
-    tasks["gamma_10gev/calo.photon"].measurements.push(measurement("width"));
-    tasks["gamma_50gev/calo.photon"] = structuredClone(tasks["gamma_10gev/calo.photon"]);
+    data.candidates[0].measured.push(
+      measurement("gamma_10gev/calo.photon/width"),
+      measurement("gamma_50gev/calo.photon/width"),
+    );
     const names = readResults(data).trials[0]?.others.map(({ called }) => called);
-    expect(names?.filter((name) => name.startsWith("width"))).toEqual([
-      expect.stringMatching(/^width · /),
-      "width · gamma_50gev",
+    expect(names?.filter((name) => name.endsWith("width"))).toEqual([
+      "gamma_10gev/calo.photon/width",
+      "gamma_50gev/calo.photon/width",
     ]);
+  });
+});
+
+describe("the title of an objective", () => {
+  it("calls the objective by it, and its values wherever they are shown", () => {
+    const data = copy();
+    data.objectives[0].title = "Width of the shower";
+    const results = readResults(data);
+    expect(results.objectives.map(({ called }) => called)).toEqual(["Width of the shower", "b"]);
+    expect(results.trials[0]?.limits[0]).toMatchObject({
+      label: "test.trade_off/a",
+      called: "Width of the shower",
+    });
   });
 });
 
@@ -178,34 +198,34 @@ describe("a file that is no export Studio reads", () => {
   it.each([
     ["is cut short", () => parseResults('{"format": "k4opt'), /not JSON, or is cut short/],
     ["is another file", () => parseResults("[1]"), /not an object/],
-    ["is other JSON", () => parseResults('{"a": 1}'), /not the JSON export of a k4opt study/],
+    ["is other JSON", () => parseResults('{"a": 1}'), /not results.json of a k4opt study/],
     [
       "has another version",
       refused((d) => {
-        d.format = "k4opt.study-results/2";
+        d.format = "k4opt.results/2";
       }),
-      /has the format k4opt.study-results\/2; this version of Studio reads k4opt.study-results\/1$/,
+      /has the format k4opt.results\/2; this version of Studio reads k4opt.results\/1$/,
     ],
     [
-      "lacks its trials",
+      "lacks its candidates",
       refused((d) => {
-        delete d.trials;
+        delete d.candidates;
       }),
-      /trials is missing or is not a list/,
+      /candidates is missing or is not a list/,
     ],
     [
       "has two trials of one number",
       refused((d) => {
-        d.trials[1].number = 0;
+        d.candidates[1].number = 0;
       }),
-      /two trials of one number/,
+      /two candidates of one number/,
     ],
     [
       "has text for a value",
       refused((d) => {
-        d.trials[0].assessment.objectives[0].value = "300";
+        d.candidates[0].objectives[0].value = "300";
       }),
-      /trial 0's test.trade_off\/a is missing or is not a number/,
+      /candidate 0's test.trade_off\/a is missing or is not a number/,
     ],
   ])("is refused when it %s", (_, read, message) => expect(read).toThrow(message));
 });
@@ -220,21 +240,6 @@ describe("what a trial may lack", () => {
     expect(of(1)?.uncertainty).toBe(0);
     expect(of(4)).toMatchObject({ value: 350, uncertainty: null });
     expect(of(3)).toBeUndefined();
-  });
-
-  it("reads a trial that still runs, without a record", () => {
-    const data = copy();
-    Object.assign(data.trials[3], {
-      status: "running",
-      outcome: "running",
-      assessment: null,
-      elapsed_seconds: null,
-      message: null,
-      tasks: {},
-      record: null,
-    });
-    const running = readResults(data).trials[3];
-    expect(running).toMatchObject({ outcome: "running", seconds: null, record: null, limits: [] });
   });
 });
 
@@ -282,10 +287,10 @@ describe("values of one objective in several units", () => {
   const withUnits = (...units: (string | null)[]) => {
     const data = copy();
     for (const [trial, unit] of units.entries()) {
-      const [a] = data.trials[[0, 1, 4, 5][trial] as number].assessment.objectives;
+      const [a] = data.candidates[[0, 1, 4, 5][trial] as number].objectives;
       a.unit = unit;
     }
-    data.trials = [0, 1, 4, 5].map((n) => data.trials[n]);
+    data.candidates = [0, 1, 4, 5].map((n) => data.candidates[n]);
     const results = readResults(data);
     const column = columnsOf(results).find((c) => c.heading === "a");
     if (!column) throw new Error("no column");
@@ -309,8 +314,8 @@ describe("values of one objective in several units", () => {
   });
   it("keep a value whose words end as a missing unit would", () => {
     const data = copy();
-    data.study.problem.definition.parameters.radius.unit = "1";
-    data.trials[0].candidate.radius = "is null";
+    data.parameters[0].unit = "1";
+    data.candidates[0].values.radius = "is null";
     const results = readResults(data);
     const column = columnsOf(results).find((each) => each.heading === "radius");
     expect(column?.text(results.trials[0] as Trial)).toBe("is null");
@@ -326,40 +331,34 @@ describe("values of one objective in several units", () => {
  * and `field` is fixed. */
 const nested = (): Any => {
   const data = copy();
-  const { definition } = data.study.problem;
-  definition.parameters.threshold = { type: "continuous" };
-  definition.parameters.field = { type: "continuous", unit: "T" };
-  data.study.scope.fixed = { field: 2 };
-  data.study.optimization.inner = {
-    parameters: { threshold: { values: [0.1, 0.5] } },
-    objective: data.study.optimization.objectives[0],
-    strategy: { name: "grid" },
-  };
-  for (const trial of data.trials) {
-    Object.assign(trial.candidate, { threshold: 0.1, field: 2 }); // the same by chance
-    trial.inner = { ...copy(), trials: copy().trials.slice(0, 2) };
-    trial.selected = { study: "inner", trial: 0, values: { threshold: 0.1 } };
+  const blank = { title: null, unit: null, kind: "number", values: null, range: null, value: null };
+  data.parameters.push(
+    { ...blank, name: "threshold", role: "tuned", level: 1, values: [0.1, 0.5] },
+    { ...blank, name: "field", role: "fixed", level: null, unit: "T", value: 2 },
+  );
+  for (const trial of data.candidates) {
+    Object.assign(trial.values, { threshold: 0.1, field: 2 }); // the same by chance
+    trial.inner = { ...copy(), candidates: copy().candidates.slice(0, 2) };
+    trial.selected = 0;
   }
   return data;
 };
 
 describe("a nested study", () => {
-  const roles = (data: Any) =>
-    readResults(data).parameters.map((p) => [p.name, p.role, p.domain, p.held]);
+  const roles = (results: Results) =>
+    results.parameters.map((p) => [p.name, p.role, p.domain, p.held]);
 
-  it("tells what it searches, what is tuned below it, and what is fixed, by its record", () => {
-    expect(roles(nested())).toEqual([
+  it("tells what it searches, what is tuned below it, and what is fixed", () => {
+    expect(roles(readResults(nested()))).toEqual([
       ["radius", "searched", "8 values", null],
       ["threshold", "tuned", "0.1, 0.5", null],
       ["field", "fixed", null, 2],
     ]);
   });
 
-  it("knows the level of an inner study: what was searched above it is fixed in it", () => {
-    const data = nested();
-    const scope = { level: 1, searched: ["threshold"], fixed: { field: 2, radius: 300 } };
-    Object.assign(data.study.scope, scope);
-    expect(roles(data)).toEqual([
+  it("knows the level of an inner search: what was searched above it is fixed in it", () => {
+    const inner = readResults(nested()).trials[0]?.inner as Results;
+    expect(roles(inner)).toEqual([
       ["radius", "fixed", null, 300],
       ["threshold", "searched", "0.1, 0.5", null],
       ["field", "fixed", null, 2],
@@ -368,26 +367,15 @@ describe("a nested study", () => {
 
   const told = (change: object) => {
     const data = nested();
-    Object.assign(data.trials[0], change);
+    Object.assign(data.candidates[0], change);
     const results = readResults(data);
     return tuning(results, results.trials[0] as Trial);
   };
-  const unrecorded = { assessment: null, record: null, tasks: {}, elapsed_seconds: null };
   it.each([
     [
-      "still tuned",
-      { ...unrecorded, outcome: "running", selected: null },
-      "2 settings tried so far. The best is not chosen yet.",
-    ],
-    [
-      "without a feasible inner trial",
-      { ...unrecorded, outcome: "unscored", selected: null },
-      "2 settings tried, none of them feasible.",
-    ],
-    [
-      "selected, not yet evaluated",
-      { ...unrecorded, outcome: "running" },
-      "2 settings tried. The best (trial 0 of them) is used here. It is still to be evaluated on independent events.",
+      "without an inner trial that can be used",
+      { selected: null },
+      "2 settings tried. None of them could be used.",
     ],
     [
       "selected and evaluated again",
@@ -395,13 +383,8 @@ describe("a nested study", () => {
       "2 settings tried. The best (trial 0 of them) is used here. It was then evaluated on independent events, so the result above can differ from the one it was chosen by.",
     ],
     [
-      "stopped by an error before a selection",
-      { ...unrecorded, outcome: "error", selected: null },
-      "2 settings tried. None was chosen.",
-    ],
-    [
-      "without an inner study, which an interruption may leave",
-      { ...unrecorded, outcome: "running", inner: null, selected: null },
+      "without an inner search",
+      { inner: null, selected: null },
       "No settings are recorded as tried for this trial.",
     ],
   ])("says how far a trial got: %s", (_, change, words) => expect(told(change)).toBe(words));
@@ -418,21 +401,13 @@ describe("a nested study", () => {
     expect(tuning(results, results.trials[0] as Trial)).toBeNull();
   });
 
-  it("says in which inner study something is missing", () => {
+  it("says in which inner search something is missing", () => {
     const data = structuredClone(nestedStudy) as Any;
-    delete data.trials[1].inner.trials[0].inner.outcomes;
+    delete data.candidates[1].inner.candidates[0].inner.outcomes;
     expect(() => readResults(data)).toThrow(
-      "trial 1's inner study: trial 0's inner study: outcomes is missing",
+      "candidate 1's inner search: candidate 0's inner search: outcomes is missing",
     );
   });
-});
-
-it("reads a study whose problem also sets values in the geometry", () => {
-  const data = copy();
-  const file = data.study.problem.definition.geometry;
-  data.study.problem.definition.geometry = { file, set: { "constants.Size": "2*mm" } };
-  expect(readResults(data).detector).toBe("det_v1");
-  expect(readResults(copy()).detector).toBe("det_v1");
 });
 
 it("reads a parameter named as something every object of JavaScript has", () => {
@@ -440,13 +415,19 @@ it("reads a parameter named as something every object of JavaScript has", () => 
   const [parameter] = parseResults(source).parameters;
   expect(parameter).toMatchObject({ name: "constructor", role: "searched", domain: "8 values" });
   const without = JSON.parse(source);
-  without.study.optimization.parameters = {};
+  without.parameters[0].values = null;
   expect(readResults(without).parameters[0]).toMatchObject({ domain: null, held: null });
 });
 
+it("says whether a fixed class is measuring the results again", () => {
+  const data = copy();
+  expect(readResults(data).isMeasuredAgain).toBe(false);
+  data.study.measuring_again = true;
+  expect(readResults(data).isMeasuredAgain).toBe(true);
+});
+
 describe("whole numbers JavaScript cannot hold", () => {
-  const seeded = (seed: string) =>
-    JSON.stringify(copy()).replace(/"statistics":\{"seed":null/, `"statistics":{"seed":${seed}`);
+  const seeded = (seed: string) => JSON.stringify(copy()).replace(/"seed":null/, `"seed":${seed}`);
   const seedOf = (results: Results) =>
     results.provenance.find((fact) => fact.name === "Seed")?.value;
 
@@ -476,26 +457,29 @@ describe("whole numbers JavaScript cannot hold", () => {
 
 it("says the values a study searches with every digit", () => {
   const data = copy();
-  data.study.optimization.parameters.radius = { values: [10001, 10002] };
+  data.parameters[0].values = [10001, 10002];
   expect(readResults(data).parameters[0]?.domain).toBe("10001, 10002");
 });
 
-it("reads a study whose export writes null for what it has none of", () => {
+it("reads a study whose results write null for what it has none of", () => {
   const data = copy();
-  data.study.optimization.inner = null;
-  data.study.strategy.sampler = null;
-  expect(readResults(data).strategy).toBe("grid");
+  Object.assign(data.study, { confirm: null, title: null, detector: null });
+  expect(readResults(data)).toMatchObject({
+    strategy: "grid",
+    title: null,
+    detector: "no detector",
+  });
 });
 
 describe("the events of a trial", () => {
   const events = (counts: Record<string, number>) => {
     const data = copy();
-    data.study.statistics.events = counts;
+    data.study.events = counts;
     return readResults(data).events;
   };
   it("are listed, or told at once where many samples have as many", () => {
     expect(events({ a: 1, b: 1, c: 1 })).toBe("1 event of each of 3 samples");
-    expect(readResults(quickstart).events).toBe("50 × 10 GeV γ");
+    expect(readResults(quickstart).events).toBe("50 × gamma_10gev");
     expect(events({ a: 5, b: 7 })).toBe("5 × a, 7 × b");
     expect(events({ a: 5, b: 5, c: 5 })).toBe("5 events of each of 3 samples");
     expect(events({ a: 5, b: 5, c: 6 })).toBe("5 × a, 5 × b, 6 × c");

@@ -40,9 +40,8 @@ Verified against the ``k4run`` of the Key4hep nightly 2026-10-20 (k4FWCore's ``b
   events of an overlay): Marlin processors derive each event's from its event and run numbers and
   the seed of Gaudi's random engine (``RndmGenSvc.Engine.Seeds``), k4FWCore's functional
   algorithms from those and ``UniqueIDGenSvc.Seed``. The event numbers of new events are those of
-  the old, so a stage's ``seed``, which k4opt's options file gives both and a replicate derives
-  anew, is what gives a replicate new random numbers; those two properties are not arguments of
-  the stage.
+  the old, so a stage's ``seed``, which k4opt's options file gives both, is what gives new
+  random numbers; those two properties are not arguments of the stage.
 
 Everything here is pure: nothing is run or read.
 """
@@ -56,7 +55,6 @@ from pathlib import Path, PurePosixPath
 
 from k4opt.frozen import Json
 from k4opt.k4run.errors import K4runError
-from k4opt.program import Settable
 
 STAGE = "reconstruction"
 """The stage type k4run runs; the messages here name the options by it
@@ -70,10 +68,7 @@ files or directories of data the job reads (``data``), which k4opt identifies. E
 is an argument of the job."""
 
 _EVERY_EVENT = "k4opt reconstructs every event of the simulation it reads"
-_SEED = (
-    "k4opt gives the job the stage's seed, derived from the study's seed (seed: in the study), "
-    "and a replicate another"
-)
+_SEED = "k4opt gives the job the stage's seed, derived from the study's seed (seed: in the study)"
 _BATCH = "k4opt runs the job in batch, to its end"
 
 # the arguments of k4run itself that k4opt sets or that would not run the job to its end
@@ -216,6 +211,11 @@ def _map_value(key: str, value: Json) -> str | int | float | bool | list[Json]:
     return value
 
 
+def is_map_key(name: str) -> bool:
+    """Whether the option ``name`` sets a key of a map property, which no argument reaches."""
+    return _MAP_KEY.fullmatch(name) is not None
+
+
 def map_keys(
     options: Mapping[str, Json],
 ) -> dict[tuple[str, str], str | int | float | bool | list[Json]]:
@@ -252,7 +252,7 @@ def _text(value: Json, path: str) -> str:
 def options_files(options: Mapping[str, Json]) -> tuple[str, ...]:
     """The job's options files as the stage names them, in the order k4run loads them: ``options``
     is one file or a list of them. Relative to ``directory`` if the stage has one (then they must
-    lie inside it), otherwise to the problem file."""
+    lie inside it), otherwise to the study's workspace."""
     if OPTIONS not in options:
         raise _fail(
             "",
@@ -327,9 +327,9 @@ def data_arguments(options: Mapping[str, Json]) -> dict[str, str]:
     return named
 
 
-def settable_option(key: str) -> Settable:
-    """How a parameter sets the job argument ``key``: as its value itself, whose unit the job
-    decides; :class:`K4runError` for one it cannot set: what k4opt reads itself (the options
+def settable_option(key: str) -> None:
+    """Raise :class:`K4runError` unless a parameter can set the job argument ``key``, whose unit the
+    job decides; it cannot set what k4opt reads itself (the options
     files, the directory, the arguments that take the geometry, the input and data) and what k4opt
     manages."""
     if key in EXECUTOR_KEYS:
@@ -339,19 +339,6 @@ def settable_option(key: str) -> Settable:
             "session, not per candidate",
         )
     _check_name(key, key)
-    return Settable("value")
-
-
-def editable_files(options: Mapping[str, Json]) -> None:
-    """Raise :class:`K4runError` unless a parameter can set a value in a file of the job: k4opt
-    edits only the private copy it makes of the job's ``directory`` for each candidate, so the job
-    must run from one."""
-    if DIRECTORY not in options:
-        raise _fail(
-            DIRECTORY,
-            "a parameter sets a value in a file of the job's directory, which k4opt copies for "
-            "each candidate and edits there: name that directory with directory:",
-        )
 
 
 def check_options(options: Mapping[str, Json], pending: Collection[str] = ()) -> None:

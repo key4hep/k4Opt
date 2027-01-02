@@ -1,4 +1,4 @@
-"""An import hook for the tests of how k4opt imports evaluator code."""
+"""An import hook for the tests of how k4opt imports measurement code."""
 
 from __future__ import annotations
 

@@ -7,8 +7,8 @@ const WIDTH = 304;
 const HEIGHT = 124;
 /** What a column is wide at most: more of them stand closer together. */
 const WIDE = 72;
-/** From left to right: what uses it, and what it is made of. Samples stand above evaluators. */
-const COLUMNS = [["study"], ["problem"], ["samples", "evaluator"]];
+/** From left to right: what uses it, and what it is made of. Samples stand above measurements. */
+const COLUMNS = [["study"], ["problem"], ["samples", "measurement"]];
 
 interface Spot {
   mark: Mark;

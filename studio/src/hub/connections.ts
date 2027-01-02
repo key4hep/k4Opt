@@ -1,10 +1,10 @@
 // How the entries of the Hub are connected, both ways, from what they say themselves: a study names
-// its problems, a problem its samples and evaluators. The lists
+// its problems, a problem its samples and measurements. The lists
 // of files (`files`) only say what a recipe is made of: no connection comes from them.
 
-import type { Binding, Entry, Evaluator, Hub, Problem, Samples, Study } from "./read";
+import type { Binding, Entry, Hub, Measurement, Problem, Samples, Study } from "./read";
 
-type Held = Pick<Hub, "studies" | "problems" | "samples" | "evaluators">;
+type Held = Pick<Hub, "studies" | "problems" | "samples" | "measurements">;
 
 /** What an entry names: its key, and the entry, `null` if the Hub does not hold it. */
 export interface Named<T extends Entry> {
@@ -23,10 +23,10 @@ export interface SamplesPart extends Named<Samples> {
   physics: string[];
 }
 
-export interface EvaluatorPart extends Named<Evaluator> {
+export interface MeasurementPart extends Named<Measurement> {
   /** What the problem calls it: several names if it is used several times. */
   bindings: string[];
-  /** The evaluators whose results it reads, in this problem: by title, and also by what the problem
+  /** The measurements whose results it reads, in this problem: by title, and also by what the problem
    * calls it for one that is used several times. */
   reads: string[];
 }
@@ -35,7 +35,7 @@ export interface EvaluatorPart extends Named<Evaluator> {
 export interface Parts {
   samples: SamplesPart[];
   /** Those of the Hub, and the code of any other. */
-  evaluators: EvaluatorPart[];
+  measurements: MeasurementPart[];
   others: string[];
 }
 
@@ -56,13 +56,13 @@ const distinct = <T>(items: T[]) => [...new Set(items)];
 
 const byKey = <T extends Entry>(entries: T[]) => new Map(entries.map((each) => [each.key, each]));
 
-/** What a binding runs: an evaluator of the Hub, or the code of any other. */
-const codeOf = ({ evaluator, implementation }: Binding) => evaluator ?? implementation;
+/** What a binding runs: a measurement of the Hub, or the code of any other. */
+const codeOf = ({ measurement, implementation }: Binding) => measurement ?? implementation;
 
 function connect(hub: Held) {
   const problems = byKey(hub.problems);
   const samples = byKey(hub.samples);
-  const evaluators = byKey(hub.evaluators);
+  const measurements = byKey(hub.measurements);
   const missing = new Set<string>();
   const find = <T extends Entry>(entries: Map<string, T>, key: string): Named<T> => {
     const entry = entries.get(key) ?? null;
@@ -88,29 +88,29 @@ function connect(hub: Held) {
   const parts = new Map<string, Parts>();
   const uses = new Map<string, ProblemUse[]>();
   for (const problem of hub.problems) {
-    const keys = distinct(problem.bindings.flatMap(({ evaluator }) => evaluator ?? []));
+    const keys = distinct(problem.bindings.flatMap(({ measurement }) => measurement ?? []));
     const made: Parts = {
       samples: distinct(problem.samples.map(({ key }) => key)).map((key) => ({
         ...find(samples, key),
         physics: distinct(problem.samples.flatMap((use) => (use.key === key && use.physics) || [])),
       })),
-      evaluators: keys.map((key) => {
-        const bound = problem.bindings.filter(({ evaluator }) => evaluator === key);
+      measurements: keys.map((key) => {
+        const bound = problem.bindings.filter(({ measurement }) => measurement === key);
         const read = new Set(bound.flatMap(({ upstream }) => upstream));
         const reads = problem.bindings
           .filter(({ binding }) => read.has(binding))
           .map((each) => {
             const code = codeOf(each);
-            const title = evaluators.get(code)?.title ?? code;
+            const title = measurements.get(code)?.title ?? code;
             const alike = problem.bindings.filter((other) => codeOf(other) === code);
             return alike.length > 1 ? `${title} (${each.binding})` : title;
           });
         const bindings = bound.map(({ binding }) => binding);
-        return { ...find(evaluators, key), bindings, reads: distinct(reads) };
+        return { ...find(measurements, key), bindings, reads: distinct(reads) };
       }),
       others: distinct(
-        problem.bindings.flatMap(({ evaluator, implementation }) =>
-          evaluator === null ? implementation : [],
+        problem.bindings.flatMap(({ measurement, implementation }) =>
+          measurement === null ? implementation : [],
         ),
       ),
     };
@@ -118,7 +118,7 @@ function connect(hub: Held) {
     const of = { problem, studies: studies.get(problem.key) ?? [] };
     for (const { key, physics } of made.samples)
       uses.set(key, [...(uses.get(key) ?? []), { ...of, physics }]);
-    for (const { key } of made.evaluators)
+    for (const { key } of made.measurements)
       uses.set(key, [...(uses.get(key) ?? []), { ...of, physics: [] }]);
   }
 
@@ -144,9 +144,9 @@ export const problemsNamed = (hub: Held, study: Study): Named<Problem>[] =>
 
 /** What a problem is made of, by its key. */
 export const partsOf = (hub: Held, key: string): Parts =>
-  connectionsOf(hub).parts.get(key) ?? { samples: [], evaluators: [], others: [] };
+  connectionsOf(hub).parts.get(key) ?? { samples: [], measurements: [], others: [] };
 
-/** What uses the samples or the evaluator `key`. */
+/** What uses the samples or the measurement `key`. */
 export function usesOf(hub: Held, key: string): Uses {
   const problems = connectionsOf(hub).uses.get(key) ?? [];
   return {

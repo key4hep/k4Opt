@@ -2,7 +2,7 @@
 
 import type { Kind } from "./read";
 
-export const ORDER: Kind[] = ["study", "problem", "samples", "evaluator"];
+export const ORDER: Kind[] = ["study", "problem", "samples", "measurement"];
 
 /** The list: one kind of entry, or with `null`, what `query` finds among all. */
 export interface ListLink {
@@ -59,7 +59,7 @@ export function linkToHub(link: HubLink): string {
 /** The list from its start. */
 export const LIST = linkToHub({ query: "", kind: "study" });
 
-/** Names the class of an evaluator in a file of that content, which imports files of the contents
+/** Names the class of a measurement in a file of that content, which imports files of the contents
  * `helpers` beside it. */
 export const codeOf = (sha256: string, name: string, helpers: string[] = []) =>
   [sha256, name, ...helpers.toSorted()].join(" ");

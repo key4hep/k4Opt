@@ -54,7 +54,7 @@ def test_an_edit_a_new_file_or_a_rename_changes_the_digest(tmp_path: Path) -> No
 def test_the_code_of_the_stages_is_that_of_the_same_moment_without_what_no_stage_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    files = ("revision.py", "hub/a.py", "ddsim/a.py", "ddsim/hub/a.py")
+    files = ("revision.py", "run/a.py", "ddsim/a.py", "ddsim/run/a.py")
     package = write_tree(tmp_path, {f"pkg/{name}": "x = 1\n" for name in files}) / "pkg"
     monkeypatch.setattr(revision, "__file__", str(package / "revision.py"))
 
@@ -64,9 +64,9 @@ def test_the_code_of_the_stages_is_that_of_the_same_moment_without_what_no_stage
 
     try:
         whole, stages = identified()
-        (package / "hub" / "a.py").write_text("x = 2\n")
+        (package / "run" / "a.py").write_text("x = 2\n")
         assert identified()[0] != whole and identified()[1] == stages
-        (package / "ddsim" / "hub" / "a.py").write_text("x = 2\n")  # another directory hub
+        (package / "ddsim" / "run" / "a.py").write_text("x = 2\n")  # another directory run
         assert identified()[1] != stages
 
         revision._own_sources.cache_clear()
@@ -97,12 +97,12 @@ def test_the_geometry_component_still_exports_git_info() -> None:
 
 @requires_git
 def test_a_file_tracked_by_a_checkout_has_its_revision(tmp_path: Path) -> None:
-    commit = git_checkout(tmp_path, {"study/evaluator.py": "", "study/helper.py": ""})
-    revision = tracked_revision(tmp_path / "study" / "evaluator.py")
+    commit = git_checkout(tmp_path, {"study/measurement.py": "", "study/helper.py": ""})
+    revision = tracked_revision(tmp_path / "study" / "measurement.py")
     assert revision is not None
     assert (revision.commit, revision.dirty) == (commit, False)
     (tmp_path / "study" / "helper.py").write_text("changed = True\n")  # another tracked file
-    revision = tracked_revision(tmp_path / "study" / "evaluator.py")
+    revision = tracked_revision(tmp_path / "study" / "measurement.py")
     assert revision is not None and revision.dirty
 
 

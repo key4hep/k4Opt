@@ -13,6 +13,7 @@ import { type Asked, Explorer, viewAsked } from "./Explorer";
 import type { View } from "./FigurePanel";
 import { Overview } from "./Overview";
 import type { Rerun } from "./RunAgain";
+import type { Sheet } from "./Software";
 import { Splitter } from "./Splitter";
 
 interface Props {
@@ -39,7 +40,9 @@ interface Props {
   averages: Averages;
   /** The commands to run its trials again; `null` if there are none. */
   rerun: Rerun | null;
-  /** What k4OptHub holds of its evaluators, for a published study. */
+  /** The software sheet of a published study. */
+  sheet?: Sheet | null;
+  /** What k4OptHub holds of its measurements, for a published study. */
   shelf?: Shelf;
   /** The figure a link asks for, and what is told of the one shown (Explorer.tsx). */
   asked?: Asked | null;
@@ -99,6 +102,7 @@ export function StudyView(props: Props) {
         view={shown}
         onView={onView}
         refused={"problem" in map ? map.problem : null}
+        sheet={props.sheet ?? null}
       />
       {"model" in map && (
         <StudyMap model={map.model} theme={theme} isShown={shown === "study"} reader={reader} />

@@ -698,7 +698,7 @@ def test_a_submission_found_by_its_attempt_once_it_ended_is_read_as_query_reads_
 ) -> None:
     # sbatch made the job and its answer never came; the job ran out of memory in a step and
     # ended before the backend looked for it by its attempt. The queue's FAILED, with no exit
-    # status and no limit, used to win over the accounting's OUT_OF_MEMORY step
+    # status and no limit, does not win over the accounting's OUT_OF_MEMORY step
     fake.configure(calls={"sbatch": [None, "ambiguous"]}, step_oom=["gamma/simulation"])
     jobs = manager(fake, tmp_path)
     jobs._export_mode()
@@ -774,8 +774,8 @@ def accounting(*lines: dict[str, str]) -> str:
 def test_the_steps_of_an_id_slurm_gave_another_job_before_are_never_this_job_s(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # an id Slurm reused: the old job's record and the steps listed after it are its own. Its
-    # OUT_OF_MEMORY step used to be taken for the new job's, a failure read as a memory loss
+    # an id Slurm reused: the earlier job's record and the steps listed after it are its own.
+    # Its OUT_OF_MEMORY step is not taken for the new job's, a failure read as a memory loss
     jobs = SlurmJobs(SlurmSettings(tmp_path))
     jobs._user = "root"
     mine, theirs = job_name(OWNER, "a1"), job_name("an-earlier-study", "b2")
@@ -823,8 +823,8 @@ def test_a_script_ended_by_a_signal_has_no_status_and_is_no_success(
 def test_a_limit_the_accounting_says_is_taken_at_once_and_an_unfinished_record_not_forever(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # a record that says the job ran out of time needs no .batch step to say it: it used to be
-    # left aside until that step came, and once the job left the queue it never did
+    # a record that says the job ran out of time needs no .batch step to say it: it is not left
+    # aside until that step comes, which it never does once the job left the queue
     jobs = SlurmJobs(SlurmSettings(tmp_path))
     jobs._user = "root"
     name = job_name(OWNER, "a1")
@@ -872,8 +872,8 @@ def test_a_job_slurm_requeued_and_held_is_found_and_removed_never_taken_for_ende
 def test_a_job_whose_nodes_are_down_for_a_while_waits_for_them(
     tmp_path: Path, fake: FakeSlurm
 ) -> None:
-    # PartitionNodeLimit also says the nodes a job needs are down or drained: it used to be held
-    # and removed, a study's first check failing, or its retries spent, through a maintenance
+    # PartitionNodeLimit also says the nodes a job needs are down or drained: it is not held and
+    # removed, a study's first check failing, or its retries spent, through a maintenance
     fake.configure(faults={"gamma/simulation": [{"delay": 60.0}]})
     fake.configure(reasons={"gamma/simulation": "PartitionNodeLimit"})
     jobs = manager(fake, tmp_path)
@@ -883,12 +883,12 @@ def test_a_job_whose_nodes_are_down_for_a_while_waits_for_them(
     fake.jobs.shutdown()
 
 
-def test_a_job_found_by_its_attempt_under_a_reused_id_has_nothing_of_the_old_job(
+def test_a_job_found_by_its_attempt_under_a_reused_id_has_nothing_of_the_earlier_job(
     tmp_path: Path, fake: FakeSlurm
 ) -> None:
     # Slurm gave a new job the id of one this manager knew ended; the new one's submission had
-    # no answer, so it is found by its attempt. The old job's end, tags and starts were taken
-    # for it, the owner's search named it the old attempt's, and it could not be cancelled
+    # no answer, so it is found by its attempt. None of the earlier job's end, tags and starts
+    # is taken for it, the owner's search names it its own attempt's, and it can be cancelled
     fake.configure(calls={"sbatch": [None, "ambiguous"]})
     jobs = manager(fake, tmp_path)
     jobs._export_mode()
@@ -915,7 +915,7 @@ def test_slurm_s_commands_a_profile_names_are_where_a_resume_finds_them(
     tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Slurm reached through slurm: {commands: ...} alone, off every PATH: the manager a resume
-    # makes of where the study's jobs are (schedulers.json) used to look for them on its PATH
+    # makes of where the study's jobs are (schedulers.json) does not look for them on its PATH
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     monkeypatch.delenv(slurm_module.CLIENT, raising=False)
     jobs = manager(fake, tmp_path)
@@ -932,12 +932,12 @@ def test_slurm_s_commands_a_profile_names_are_where_a_resume_finds_them(
 # --- what a third review found (k4Opt#221)
 
 
-def test_a_job_found_in_the_accounting_alone_under_a_reused_id_has_nothing_of_the_old_job(
+def test_a_job_found_in_the_accounting_alone_under_a_reused_id_has_nothing_of_the_earlier_job(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # as above, but the new job left the queue before it was looked for: its accounting record
-    # was read with the old job's tags, and kept so, its memory loss then dropped as another
-    # attempt's (the submission taken for uncertain instead)
+    # is read with its own tags, not the earlier job's, so its memory loss is its own attempt's
+    # (not dropped as another's, the submission taken for uncertain instead)
     jobs = SlurmJobs(SlurmSettings(tmp_path))
     jobs._user = "root"
     old = JobInfo("1", JobTags(OWNER, "w", "t", "old"), JobState.ENDED, exit_code=9)
@@ -965,8 +965,8 @@ def test_a_job_found_in_the_accounting_alone_under_a_reused_id_has_nothing_of_th
 def test_slurm_s_commands_a_profile_names_are_the_only_ones_used(
     tmp_path: Path, fake: FakeSlurm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # a directory that holds some of Slurm's commands: the others used to be taken from the
-    # PATH, maybe another Slurm's, which submits to one cluster and looks at another
+    # a directory that holds some of Slurm's commands: the others are not taken from the PATH,
+    # maybe another Slurm's, which would submit to one cluster and look at another
     partial = tmp_path / "partial"
     partial.mkdir()
     (partial / "sbatch").symlink_to(fake.bin / "sbatch")
@@ -1056,8 +1056,8 @@ def test_a_job_found_by_its_name_under_an_id_given_to_another_since_changes_noth
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue: str
 ) -> None:
     # attempt A's submission had no answer; its job 100 ran and left the queue, and Slurm gave
-    # 100 to attempt B's job, submitted since. Found by A's name, the old job was registered
-    # under 100: B's tags and what was known of it were wiped, and B could no longer be read
+    # 100 to attempt B's job, submitted since. Found by A's name, A's job is not registered
+    # under 100: B's tags and what is known of it stay, and B can still be read
     jobs = SlurmJobs(SlurmSettings(tmp_path))
     jobs._user = "root"
     b = JobTags(OWNER, "w", "t", "B")
@@ -1086,8 +1086,8 @@ def test_a_job_found_by_its_name_under_an_id_given_to_another_since_changes_noth
 
 
 def test_the_job_script_is_named_by_what_it_holds(tmp_path: Path) -> None:
-    # another k4opt, older or newer, writes its own script beside it: a fixed name made every
-    # submission of a k4opt whose script changed fail until someone removed the old one
+    # another k4opt, older or newer, writes its own script beside it: each script has a name of
+    # its own, so a k4opt whose script differs never fails to submit beside it
     jobs = SlurmJobs(SlurmSettings(tmp_path))
     (tmp_path / "slurm-job.sh").write_text("#!/bin/sh\n# an older k4opt's\n")
     script = jobs._script()
@@ -1134,3 +1134,15 @@ def test_a_job_found_by_its_name_under_an_id_given_to_another_since_is_waited_fo
     (ended,) = other.find(OWNER, "A")
     assert (ended.state, ended.exit_code, ended.tags.attempt) == (JobState.ENDED, 3, "A")
     assert other._tags["100"] is b and "100" not in other._final and "100" not in other._ending
+
+
+def test_the_fake_sbatch_reads_memory_as_slurm_does() -> None:
+    from tests.support.fake_slurm import _mebibytes
+
+    assert [_mebibytes(each) for each in ("4G", "4096", "4096M", "512K", "1T")] == [
+        4096,
+        4096,
+        4096,
+        1,
+        1024**2,
+    ]

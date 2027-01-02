@@ -127,8 +127,9 @@ from k4opt.execution.errors import (
     RunError,
     UnfencedLossError,
 )
-from k4opt.problem.plan import ATTEMPTS, TaskId
+from k4opt.execution.tasks import ATTEMPTS, TaskId
 from k4opt.software.recipe import LOG_UNWRITABLE, RECIPE_FAILED, launcher
+from k4opt.terminal import duration
 
 _PROBE_TIMEOUT = 600.0  # seconds the recipe and the session's setup may take, checked once
 
@@ -262,8 +263,7 @@ class BatchBackend:
         if done.returncode == UNOBSERVABLE:
             raise RunError(
                 f"in the environment the batch recipe makes, {said[-1] if said else 'no message'}"
-                "; have the recipe provide strace, or observe at the libraries level (--observe "
-                "libraries)"
+                "; k4opt needs strace there, to see which files a job reads"
             )
         if done.returncode != 0:
             why = said[-1] if said else f"exit status {done.returncode}"
@@ -330,7 +330,7 @@ class BatchBackend:
                 *launcher(self._recipe, self._cwd, preflight_command(asked), log),
             ),
             log,
-            # it opens the session as a job does (the evaluators imported): what a job is given
+            # it opens the session as a job does (the measurements imported): what a job is given
             memory=self._batch.memory,
             disk=self._batch.disk,
             runtime=PREFLIGHT_RUNTIME,
@@ -751,7 +751,7 @@ class BatchBackend:
                     attempt,
                     InfrastructureLossError(
                         f"{_job(attempt, info)} ran {timing.overrun:g} s longer than its task's "
-                        f"limit ({limit:g} s), and was removed (its log: {_log(attempt)})"
+                        f"limit ({duration(limit)}), and was removed (its log: {_log(attempt)})"
                     ),
                 )
             return None
@@ -818,22 +818,21 @@ class BatchBackend:
             enough = -(-enough // MEMORY_STEP)  # whole gigabytes
             return ResourceLossError(
                 f"{said} went beyond its memory ({used}{what}); give every job more: "
-                f"k4opt optimize --resume --memory {enough}GB (or k4opt evaluate --memory "
-                f"{enough}GB)"
+                f"run the same command with --memory {enough}GB"
             )
         if info.exceeded == "disk":
             disk = _size(batch.disk) if batch.disk else "the batch system's default"
             return ResourceLossError(
                 f"{said} went beyond its scratch disk ({disk}); give the execution profile more "
-                "(resources: disk) and resume"
+                "(resources: disk) and run the same command again"
             )
         limit = batch.jobs.runtime
-        allowed = f" of {limit:g} s" if limit is not None else ""
+        allowed = f" of {duration(limit)}" if limit is not None else ""
         # how long a job may run is the person's to say, as its memory is: twice as long, say
         longer = f"{-(-2 * int(limit) // 3600)}h" if limit is not None else "1d"
         return ResourceLossError(
             f"{said} ran longer than the batch system allows{allowed}; give every job longer: "
-            f"k4opt optimize --resume --runtime {longer} (or k4opt evaluate --runtime {longer})"
+            f"run the same command with --runtime {longer}"
         )
 
     def states(self) -> dict[Handle, str]:

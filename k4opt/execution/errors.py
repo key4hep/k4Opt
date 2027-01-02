@@ -4,26 +4,41 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from k4opt.errors import K4OptError
+from k4opt.errors import ConfigError, K4OptError
 from k4opt.geometry.errors import GeometryIOError
 
 
+class ProblemConfigError(ConfigError):
+    """A problem is malformed, or does not fit its geometry or its statistics.
+
+    The message starts with the place of the offending value in the problem
+    (``parameters.radius.targets.geometry``, ``events.gamma``).
+    """
+
+
+class CandidateError(K4OptError):
+    """A candidate does not fit the problem it is evaluated for.
+
+    The message names the offending parameter(s).
+    """
+
+
 class RunError(K4OptError):
-    """A candidate cannot be evaluated: its run directory exists, a stage file supplied for it
-    is unusable, a worker process cannot be set up, or its geometry cannot be made."""
+    """A candidate cannot be evaluated: its run directory exists, a worker process cannot be set
+    up, or its geometry cannot be made."""
 
 
 class ProvenanceError(RunError):
     """What a session evaluates with changed, so a record could not say what was evaluated: a
     file the stages read, what the geometry's external references read, the environment, k4opt's
-    code or an evaluator's, or a file a task made, changed since it was identified; or a
+    code or a measurement's, or a file a task made, changed since it was identified; or a
     candidate's geometry is not the one the session resolved. Nothing is recorded for the
     candidate, and an optimizer stops: no later record could be trusted either."""
 
 
 class ChangedError(ProvenanceError):
     """What every candidate of the session is evaluated with changed since the session opened: the
-    software, k4opt's or an evaluator's code, a program, a file the problem names or one that
+    software, k4opt's or a measurement's code, a program, a file the problem names or one that
     earlier candidates read. It says nothing about the candidate under way. A session that opens
     later finds the change before it evaluates anything."""
 
@@ -105,7 +120,7 @@ class UnfencedLossError(InfrastructureLossError):
 
 def as_loss(error: Exception, where: str) -> Exception:
     """What ``error``, raised by k4opt's own work around a candidate (never by the problem's
-    code: an evaluator's ``evaluate()``, its ``check``), is: the loss it stands for, or itself.
+    code: a measurement's ``measure()``, its ``check()``), is: the loss it stands for, or itself.
 
     The one rule every boundary of the execution applies, so that no failure of the machine is
     ever taken for a verdict on the candidate: a loss stays one; the filesystem or the machine

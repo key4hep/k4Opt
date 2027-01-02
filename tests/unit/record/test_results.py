@@ -8,15 +8,15 @@ from collections.abc import Mapping
 
 import pytest
 
-from k4opt.evaluation import Status
-from k4opt.problem import EvaluatorSpec, Sample, Stage
-from k4opt.problem.plan import (
+from k4opt.execution.results import Status
+from k4opt.execution.spec import MeasurementSpec, Reference, Sample, Stage
+from k4opt.execution.tasks import (
     GEOMETRY,
     Kind,
     Plan,
     Task,
     TaskId,
-    evaluator_task,
+    measurement_task,
     plan_tasks,
     stage_task,
 )
@@ -35,10 +35,11 @@ GENERATION, SIMULATION = stage_task("generation", "gamma"), stage_task("simulati
 GAMMA = {"gamma": Sample("gamma", {"generation": GUN, "simulation": DDSIM})}
 
 
-def ev(binding: str, stage: str | None = None, *samples: str) -> EvaluatorSpec:
-    """An evaluator ``binding`` that reads ``stage`` of ``samples`` (``gamma`` by default), or
-    measures the candidate without a stage."""
-    return EvaluatorSpec(binding, stage=stage, samples=samples or (("gamma",) if stage else ()))
+def ev(binding: str, stage: str | None = None) -> MeasurementSpec:
+    """A measurement ``binding`` that reads ``stage`` of ``gamma``, or no stage."""
+    if stage is None:
+        return MeasurementSpec(binding)
+    return MeasurementSpec(binding, roles={"events": (Reference("gamma", stage=stage),)})
 
 
 def labels(plan: Plan) -> dict[str, list[str]]:
@@ -54,16 +55,16 @@ def done(task: TaskId, status: str = "done", message: str | None = None) -> Task
 
 
 def test_a_task_runs_only_when_everything_it_reads_succeeded() -> None:
-    calo = Task(evaluator_task("calo"), (GEOMETRY, SIMULATION))
+    calo = Task(measurement_task("calo"), (GEOMETRY, SIMULATION))
     ready = {GEOMETRY: done(GEOMETRY), SIMULATION: done(SIMULATION)}
     assert blocked(calo, ready) is None
     held = blocked(calo, ready | {SIMULATION: done(SIMULATION, "failed", "ddsim crashed")})
     assert held == TaskResult(
         calo.id, Status.BLOCKED, "not run: gamma/simulation failed", blocked_by=(SIMULATION,)
     )
-    # an evaluator is read as succeeded only when it is valid (combined evaluators, later)
-    rival = evaluator_task("rival")
-    reader = Task(evaluator_task("combined"), (rival,))
+    # a measurement is read as succeeded only when it is valid, by a measurement that reads it
+    rival = measurement_task("rival")
+    reader = Task(measurement_task("combined"), (rival,))
     assert blocked(reader, {rival: done(rival, "valid")}) is None
     assert blocked(reader, {rival: done(rival, "invalid", "too few events")}) is not None
 
@@ -72,44 +73,44 @@ def test_a_blocked_task_names_where_its_candidate_went_wrong_not_the_blocked_in_
     results = {GEOMETRY: done(GEOMETRY), GENERATION: done(GENERATION, "failed", "unreadable")}
     simulation = Task(SIMULATION, (GEOMETRY, GENERATION))
     results[SIMULATION] = blocked(simulation, results)  # type: ignore[assignment]
-    calo = blocked(Task(evaluator_task("calo"), (GEOMETRY, SIMULATION)), results)
+    calo = blocked(Task(measurement_task("calo"), (GEOMETRY, SIMULATION)), results)
     assert calo is not None
     assert (calo.blocked_by, calo.message) == ((GENERATION,), "not run: gamma/generation failed")
 
 
 def test_the_executor_runs_each_task_once_in_plan_order_with_only_what_it_reads() -> None:
-    plan = plan_tasks(GAMMA, [ev("a", "simulation"), ev("b")], references=())
+    plan = plan_tasks(GAMMA, [ev("a", "simulation"), ev("b")])
     seen: list[tuple[str, list[str]]] = []
 
     def run(task: Task, reads: Mapping[TaskId, TaskResult]) -> TaskResult:
         seen.append((task.id.label, [need.label for need in reads]))
-        return done(task.id, "valid" if task.id.kind is Kind.EVALUATOR else "done")
+        return done(task.id, "valid" if task.id.kind is Kind.MEASUREMENT else "done")
 
     results = run_in_order(plan, run)
     assert seen == [
         ("geometry", []),
+        ("b", ["geometry"]),
         ("gamma/generation", []),
         ("gamma/simulation", ["geometry", "gamma/generation"]),
-        ("gamma/a", ["geometry", "gamma/generation", "gamma/simulation"]),
-        ("b", ["geometry"]),
+        ("a", ["geometry", "gamma/simulation"]),
     ]
     assert list(results) == [task.id for task in plan.tasks]
 
 
 def test_the_executor_does_not_run_a_blocked_task() -> None:
-    plan = plan_tasks(GAMMA, [ev("a", "simulation"), ev("b")], references=())
+    plan = plan_tasks(GAMMA, [ev("a", "simulation"), ev("b")])
     ran: list[str] = []
 
     def run(task: Task, reads: Mapping[TaskId, TaskResult]) -> TaskResult:
         ran.append(task.id.label)
         if task.id == SIMULATION:
             return done(task.id, "failed", "ddsim crashed")
-        return done(task.id, "valid" if task.id.kind is Kind.EVALUATOR else "done")
+        return done(task.id, "valid" if task.id.kind is Kind.MEASUREMENT else "done")
 
     results = run_in_order(plan, run)
-    assert ran == ["geometry", "gamma/generation", "gamma/simulation", "b"]
-    assert results[evaluator_task("a", "gamma")].blocked_by == (SIMULATION,)
-    assert results[evaluator_task("b")].status == "valid"
+    assert ran == ["geometry", "b", "gamma/generation", "gamma/simulation"]
+    assert results[measurement_task("a")].blocked_by == (SIMULATION,)
+    assert results[measurement_task("b")].status == "valid"
 
 
 # --- the candidate's status and message, from its tasks ---
@@ -123,7 +124,7 @@ def required(*tasks: TaskId, diagnostics: tuple[TaskId, ...] = ()) -> Plan:
     )
 
 
-ECHO, CELLS = evaluator_task("echo"), evaluator_task("cells")
+ECHO, CELLS = measurement_task("echo"), measurement_task("cells")
 
 
 @pytest.mark.parametrize(
@@ -157,7 +158,7 @@ def test_a_diagnostic_never_changes_the_candidate_status_or_message(diagnostic: 
 
 
 def test_the_message_names_the_causes_then_what_they_blocked() -> None:
-    calo, energy = evaluator_task("calo"), evaluator_task("energy")
+    calo, energy = measurement_task("calo"), measurement_task("energy")
     results = {
         GEOMETRY: done(GEOMETRY),
         SIMULATION: done(SIMULATION, "failed", "ddsim crashed"),

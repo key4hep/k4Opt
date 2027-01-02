@@ -297,8 +297,8 @@
   --size: 72%;
   --point: 46%;
 }
-.atlas [data-kind="evaluator"] {
-  --k: var(--evaluator);
+.atlas [data-kind="measurement"] {
+  --k: var(--measurement);
   --core: color-mix(in srgb, var(--far) var(--gap), var(--k));
   --size: 82%;
   --point: 63%;

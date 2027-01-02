@@ -6,29 +6,29 @@ import random
 
 import pytest
 
-from k4opt.evaluation import Status
 from k4opt.execution._schedule import Scheduler
-from k4opt.problem.plan import GEOMETRY, Plan, Task, TaskId, evaluator_task, stage_task
+from k4opt.execution.results import Status
+from k4opt.execution.tasks import GEOMETRY, Plan, Task, TaskId, measurement_task, stage_task
 from k4opt.record.results import DONE, TaskResult
 
 GEN, SIM = stage_task("generation", "gamma"), stage_task("simulation", "gamma")
 PI_GEN, PI_SIM = stage_task("generation", "pi"), stage_task("simulation", "pi")
-SHAPE, PI_SHAPE = evaluator_task("shape", "gamma"), evaluator_task("shape", "pi")
-READOUT, SEPARATION = evaluator_task("readout"), evaluator_task("separation")
+SHAPE, PI_SHAPE = measurement_task("shape"), measurement_task("pi_shape")
+READOUT, SEPARATION = measurement_task("readout"), measurement_task("separation")
 
 
 def two_samples() -> Plan:
-    """Two samples simulated from one geometry, an evaluation of each, one of the geometry alone
-    and a combined evaluator that reads both evaluations."""
+    """Two samples simulated from one geometry, a measurement of each, one of the geometry alone
+    and a measurement that reads both measurements, as :func:`plan_tasks` plans them."""
     return Plan(
         (
             Task(GEOMETRY),
             Task(GEN),
             Task(SIM, (GEOMETRY, GEN)),
-            Task(SHAPE, (GEOMETRY, GEN, SIM)),
+            Task(SHAPE, (GEOMETRY, SIM)),
             Task(PI_GEN),
             Task(PI_SIM, (GEOMETRY, PI_GEN)),
-            Task(PI_SHAPE, (GEOMETRY, PI_GEN, PI_SIM)),
+            Task(PI_SHAPE, (GEOMETRY, PI_SIM)),
             Task(READOUT, (GEOMETRY,)),
             Task(SEPARATION, (GEOMETRY, SHAPE, PI_SHAPE)),
         )
@@ -36,7 +36,7 @@ def two_samples() -> Plan:
 
 
 def ok(task: TaskId) -> TaskResult:
-    return TaskResult(task, DONE if task.kind.value != "evaluator" else Status.VALID)
+    return TaskResult(task, DONE if task.kind.value != "measurement" else Status.VALID)
 
 
 def run_all(scheduler: Scheduler, *, pick: random.Random | None = None) -> list[tuple[str, TaskId]]:
@@ -83,7 +83,7 @@ def test_independent_tasks_start_together_once_what_they_read_has_ended() -> Non
     assert ready == {SIM, PI_SIM, READOUT}
 
 
-def test_a_combined_evaluator_starts_only_once_every_role_input_ended() -> None:
+def test_a_combined_measurement_starts_only_once_every_role_input_ended() -> None:
     scheduler = Scheduler(8)
     scheduler.add("a", two_samples())
     order = run_all(scheduler, pick=random.Random(3))
@@ -130,14 +130,14 @@ def test_a_task_whose_need_failed_is_blocked_at_once_takes_no_slot_and_never_sta
         started.append(item[1].id)
     assert set(started) == {SIM, PI_SIM, READOUT}
     decided = scheduler.finished("a", TaskResult(SIM, Status.FAILED, "ddsim exited with 1"))
-    # its evaluation is blocked by it, and the combined one by the stage, not the evaluation
+    # its measurement is blocked by it, and the combined one by the stage, not the measurement
     assert [(r.id, r.status, r.blocked_by) for r in decided] == [
         (SHAPE, Status.BLOCKED, (SIM,)),
     ]
     assert scheduler.busy == 2  # the blocked task took no slot
     for task in (PI_SIM, READOUT):
         scheduler.finished("a", ok(task))
-    assert scheduler.next() == ("a", Task(PI_SHAPE, (GEOMETRY, PI_GEN, PI_SIM)))
+    assert scheduler.next() == ("a", Task(PI_SHAPE, (GEOMETRY, PI_SIM)))
     held = scheduler.finished("a", ok(PI_SHAPE))
     assert [(r.id, r.blocked_by) for r in held] == [(SEPARATION, (SIM,))]
     assert scheduler.next() is None and scheduler.done("a")
@@ -261,7 +261,7 @@ def test_misuse_is_refused() -> None:
 
 
 def shared() -> Plan:
-    """A simulation, which other candidates make alike, and an evaluation that reads it."""
+    """A simulation, which other candidates make alike, and a measurement that reads it."""
     return Plan((Task(GEOMETRY), Task(SIM, (GEOMETRY,)), Task(SHAPE, (GEOMETRY, SIM))))
 
 

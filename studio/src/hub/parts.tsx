@@ -4,16 +4,16 @@ import { Fragment, type ReactNode } from "react";
 import { toneOf } from "../catalog/words";
 import { MapIcon } from "../map/Cards";
 import { linkToHub } from "./link";
-import type { Entry, Evaluator, Kind, Samples } from "./read";
+import type { Entry, Kind, Measurement, Samples } from "./read";
 import { particlesOf } from "./words";
 
 /** The sign of a kind of entry, that of the study map for what the map shows. */
 export function Sign({ entry, size = 18 }: { entry: Entry; size?: number }) {
   const icon =
-    entry.kind === "evaluator"
+    entry.kind === "measurement"
       ? combines(entry)
         ? "gather"
-        : "evaluator"
+        : "measurement"
       : entry.kind === "samples"
         ? "simulation"
         : entry.kind === "problem"
@@ -22,7 +22,8 @@ export function Sign({ entry, size = 18 }: { entry: Entry; size?: number }) {
   return <Tile kind={entry.kind} icon={icon} size={size} />;
 }
 
-const combines = (evaluator: Evaluator) => evaluator.roles.length > 0;
+const combines = (measurement: Measurement) =>
+  measurement.inputs.some(({ reads }) => reads === "results");
 
 function Tile({ kind, icon, size }: { kind: string; icon: string; size: number }) {
   return (

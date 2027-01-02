@@ -35,11 +35,11 @@ from k4opt.errors import K4OptError, is_io_failure
 from k4opt.execution._binding import _Binding, _implementations
 from k4opt.execution._stages import Resolved
 from k4opt.execution._work import content
+from k4opt.execution.candidate import Configuration
 from k4opt.execution.errors import ChangedError, ProvenanceError, RunError, as_loss
+from k4opt.execution.spec import ProblemSpec, ResolvedProblem
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.hashing import file_identity, readable_identity, sha256_of
-from k4opt.problem.candidate import Configuration
-from k4opt.problem.models import ProblemSpec, ResolvedProblem
 from k4opt.program import identify
 from k4opt.record.results import TaskResult
 from k4opt.revision import code_identity, code_unchanged, stage_fingerprint
@@ -125,10 +125,6 @@ class Baseline:
     def spec(self) -> ProblemSpec:
         return self.problem.spec
 
-    @property
-    def path(self) -> Path:
-        return self.problem.path
-
     @classmethod
     def take(
         cls,
@@ -181,7 +177,7 @@ class Baseline:
         )
         check_code()
         assert isinstance(process, Mapping)
-        classes = {b.entry.binding: b.implementation for b in binding.evaluators}
+        classes = {b.entry.binding: b.implementation for b in binding.measurements}
         for found in binding.edits:  # the values were found in the files identified here
             held = files.get(found.label, (None, None))[1]
             if held is None or plain(held) != plain(found.source):
@@ -208,14 +204,8 @@ class Baseline:
         assert isinstance(process, dict)
         return {
             "problem": {
-                "path": str(self.path),
-                # where its workspace is, and the files it was composed of: locations and
-                # provenance, never compared
+                # where its workspace is: a location, never compared
                 "root": str(self.problem.root),
-                "sources": [
-                    {"name": s.name, "path": s.path, "bytes": s.bytes, "sha256": s.sha256}
-                    for s in self.problem.sources
-                ],
                 "definition": self.spec.to_dict(),
             },
             "inputs": {
@@ -230,7 +220,7 @@ class Baseline:
                 "externals": thaw(self.externals),
                 "targets": self.targets(),
                 # what geometry.set writes for every candidate, resolved; none without one
-                **({"set": self.set_targets()} if self.spec.geometry_values else {}),
+                **({"set": self.set_targets()} if self.spec.geometry_set else {}),
             },
             # where the values parameters set in files of the stages are, if any
             **({"edits": [found.to_dict() for found in self.edits]} if self.edits else {}),
@@ -271,7 +261,7 @@ class Baseline:
                 "new_value": text,
             }
             for target, text in zip(
-                self.problem.set_targets, self.spec.geometry_values.values(), strict=True
+                self.problem.set_targets, self.spec.geometry_set.values(), strict=True
             )
         ]
 
@@ -458,9 +448,9 @@ class Baseline:
         changed = changed_inputs(inputs)
         if other or changed:
             raise ProvenanceError(
-                f"{', '.join(other or changed)}, read by a stage or an evaluator, is not the file "
+                f"{', '.join(other or changed)}, read by a stage or a measurement, is not the file "
                 f"{'earlier candidates read' if other else 'it read'}; the candidates of a session "
-                "read the same files (an evaluator that has a program make it should let it write "
+                "read the same files (a measurement that has a program make it should let it write "
                 "to self.workdir)"
             )
 
@@ -482,14 +472,14 @@ class Baseline:
             now = source_of(implementation)
             if any(now.get(key) != source.get(key) for key in ("path", "sha256", "helpers")):
                 raise ChangedError(
-                    f"evaluator {name!r}: its class was loaded again in this process, through "
+                    f"measurement {name!r}: its class was loaded again in this process, through "
                     f"{now.get('reference')}, which may have changed it; open the session in a new "
                     "process"
                 )
             changed = changed_code(implementation)
             if changed:
                 raise ChangedError(
-                    f"evaluator {name!r}: {', '.join(changed)} changed after the session loaded "
+                    f"measurement {name!r}: {', '.join(changed)} changed after the session loaded "
                     "it; evaluate with the code it was loaded with, or open a new session in a new "
                     "process"
                 )

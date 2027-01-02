@@ -16,13 +16,12 @@ from typing import Any
 
 import pytest
 
-from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome
 from k4opt.execution._attempts import new_attempt
 from k4opt.execution._backends import LEFT, Completion, Handle
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec, Workspace
-from k4opt.execution._worker import RemoteTraceback, SessionSpec
+from k4opt.execution._worker import SessionSpec
 from k4opt.execution.batch._job import (
     FENCED,
     TERMINATED,
@@ -33,15 +32,15 @@ from k4opt.execution.batch._job import (
 )
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
+from tests.support.alone import written
 from tests.support.common import accepted, scientific, tree_digest
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated
+from tests.support.specs import open_spec
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
-    classes_of,
     probe,
-    verified,
     write_problem,
 )
 
@@ -120,9 +119,7 @@ def sessions(problem: Path) -> Iterator[list[EvaluationSession]]:
 
 
 def opened(problem: Path, sessions: list[EvaluationSession]) -> EvaluationSession:
-    session = EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=1, observe="none"
-    )
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers=1, observe="none")
     sessions.append(session)
     return session
 
@@ -150,7 +147,7 @@ def test_a_candidate_whose_tasks_ran_as_jobs_has_the_record_of_one_a_worker_ran(
     there = evaluated(remote, {RADIUS: 450.0}, tmp_path / "there")
     assert isinstance(here, RunOutcome) and isinstance(there, RunOutcome)
     # the same configuration, results and statuses; only how and where it ran differ
-    assert scientific(verified(here)) == scientific(verified(there))
+    assert scientific(written(here)) == scientific(written(there))
     assert there.candidate.status == "valid"
     # every task that writes ran as a job, from a file only its owner can read
     ran = [task for task in there.candidate.plan.tasks if task.directory is not None]
@@ -202,24 +199,24 @@ def test_an_attempt_nobody_accepted_changes_no_record_and_is_never_reused(
     (stale / "events.edm4hep.root").write_bytes(b"not these events")
     stale.with_suffix(".outcome.json").write_text("{}")
     assert (tmp_path / "a" / SUMMARY_NAME).read_text() == recorded
-    verified(first)
+    written(first)
     # a later session (resuming the study it is part of) reuses the accepted output, never the
     # stale one
     later = opened(problem, sessions)
     assert later.reuse([tmp_path / "a"], resumed=True) > 0
     again = evaluated(later, {RADIUS: 450.0}, tmp_path / "b")
-    reused = verified(again)["samples"]["gamma"]["stages"]["simulation"]["reused"]
+    reused = written(again)["samples"]["gamma"]["stages"]["simulation"]["reused"]
     assert (
         reused["path"] == f"samples/gamma/simulation/attempts/{simulated.name}/events.edm4hep.root"
     )
     assert os.path.exists(tmp_path / "a" / reused["path"])
 
 
-PROBED = "samples/gamma/evaluators/p"
+PROBED = "measurements/p"
 
 
 class Delivers(Jobs):
-    """:class:`Jobs` that, for the evaluation ``p``, delivers ``outcome`` as what its job left
+    """:class:`Jobs` that, for the measurement ``p``, delivers ``outcome`` as what its job left
     instead of running it (a batch system that hands back the wrong job's file), changed by
     ``forge`` first."""
 
@@ -271,26 +268,26 @@ def test_the_outcome_of_another_candidate_s_attempt_is_never_taken(
     assert not (tmp_path / "b" / PROBED / "accepted.json").exists()
 
 
-def test_an_error_raised_where_a_job_ran_reaches_the_coordinator_as_itself(
+def test_a_measurement_that_fails_where_a_job_ran_fails_in_the_record(
     tmp_path: Path,
     problem: Path,
     sessions: list[EvaluationSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     stack.install(monkeypatch)
-    probe(monkeypatch, p={"contract": "the probe breaks its contract"})
+    probe(monkeypatch, p={"raise": "no measurement here"})
     session = opened(problem, sessions)
     as_jobs(session, tmp_path / "jobs")
-    with pytest.raises(EvaluationContractError, match="the probe breaks its contract") as raised:
-        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
-    # with the traceback the job wrote, from where the evaluator raised it
-    cause = raised.value.__cause__
-    assert isinstance(cause, RemoteTraceback) and "worker_probe.py" in str(cause)
-    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
+    outcome = evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
+    failed = outcome.candidate.record("p").result
+    assert failed.status == "failed" and "ValueError: no measurement here" in (failed.message or "")
+    # with the traceback the job wrote, in the log of the measurement
+    log = tmp_path / "a" / written(outcome)["measurements"]["p"]["log"]
+    assert "measured.py" in log.read_text()
 
 
 class Written(Jobs):
-    """:class:`Jobs` that writes the job of the evaluation ``p`` (``written``) and stops its
+    """:class:`Jobs` that writes the job of the measurement ``p`` (``written``) and stops its
     candidate there, leaving the job for the test to run as a batch system would."""
 
     written: Path | None = None
@@ -381,7 +378,7 @@ def test_a_job_that_cannot_claim_its_attempt_writes_nothing(
 ) -> None:
     # the filesystem fails the claim (EOS answers a link with EIO, and cannot be looked at):
     # another execution may hold it. This one holds nothing of the attempt, so it must not
-    # write its outcome either: it used to, giving up the attempt of the execution that ran
+    # write its outcome either, which would give up the attempt of the execution that ran
     from k4opt.execution.batch import _job
     from k4opt.execution.batch._job import UNCLAIMED, run_job
     from k4opt.execution.errors import UnfencedLossError
@@ -409,7 +406,7 @@ def test_a_job_whose_attempt_is_given_up_as_it_starts_runs_nothing(
 ) -> None:
     # the coordinator gives the attempt up after the job looked for its outcome and before it
     # claimed (it was reading the session's file): the job looks again once the claim is its
-    # own, and stops. It used to run the task for nothing
+    # own, and stops, without running the task for nothing
     from k4opt.execution._attempts import abandon
     from k4opt.execution.batch import _job
     from k4opt.execution.errors import LostError

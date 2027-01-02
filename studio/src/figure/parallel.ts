@@ -91,7 +91,7 @@ export function hasLines(quantities: Quantity[]): boolean {
 
 /** `keys` in the order the axes stand in. */
 export function inOrder(quantities: Quantity[], keys: ReadonlySet<string>): string[] {
-  const rank = { trial: 0, parameter: 1, objective: 2 };
+  const rank = { trial: 0, parameter: 1, objective: 2, measured: 3 };
   return quantities
     .filter((quantity) => keys.has(quantity.key))
     .sort((a, b) => rank[a.kind] - rank[b.kind])

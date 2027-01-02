@@ -6,6 +6,8 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url)).toSt
 const grid = JSON.parse(read("../tests/fixtures/grid.json"));
 const nested = JSON.parse(read("../tests/fixtures/nested.json"));
 const commands = JSON.parse(read("../tests/commands.json"));
+const again = JSON.parse(read("../tests/fixtures/run-again.json"));
+const software = JSON.parse(read("../tests/software.json"));
 const [listed] = JSON.parse(read("../tests/catalog.json")).studies;
 const { id } = grid.study;
 
@@ -30,11 +32,7 @@ async function open(page: Page, content: unknown, number = 0) {
     buffer: Buffer.from(JSON.stringify(content)),
   });
   await page.getByRole("button", { name: "Results" }).click();
-  await page
-    .locator("tbody tr")
-    .filter({ hasText: new RegExp(`^${number}\\D`) })
-    .first()
-    .click();
+  await page.locator(`tbody tr[data-trial="${number}"]`).click();
   await expect(page.getByRole("heading", { name: `Trial ${number}`, exact: true })).toBeVisible();
 }
 
@@ -47,7 +45,7 @@ test("the steps of a trial, each to copy as it is shown", async ({ page, context
   await unfold(page);
   await expect(steps(page).getByRole("heading")).toHaveText([
     "Prepare a folder",
-    "Add the changed files",
+    "Add the files",
     "Simulate",
     "Reconstruct",
   ]);
@@ -58,6 +56,21 @@ test("the steps of a trial, each to copy as it is shown", async ({ page, context
   expect(copied).toMatch(/^ddsim \\\n {2}--compactFile=geometry\//);
   expect(await simulate.locator("pre").textContent()).toBe(copied);
   await expect(simulate.locator("[data-part=name]")).toHaveText("ddsim");
+});
+
+test("the commands k4opt wrote, with a file of the study to copy by hand", async ({ page }) => {
+  await open(page, again, 2);
+  await unfold(page);
+  await expect(section(page)).toContainText("The simulation was reused from trial 1.");
+  await expect(steps(page).getByRole("heading")).toHaveText([
+    "Prepare a folder",
+    "Add the files",
+    "Simulate",
+    "Reconstruct",
+  ]);
+  await expect(steps(page).nth(1)).toContainText("Copy it from the study into the folder.");
+  await expect(steps(page).nth(1).locator("pre")).toContainText("reco.py");
+  await expect(steps(page).nth(3).locator("pre")).toContainText("k4run reco.py k4opt.opts.py");
 });
 
 test("a changed file is downloaded as it ran", async ({ page }) => {
@@ -84,19 +97,16 @@ test("values are named where a changed file is not there", async ({ page }) => {
   for (const file of Object.values<{ text: string | null; check: string }>(
     left.runs[id]["0"].pi0_50gev.files,
   ))
-    if ("values" in file) Object.assign(file, { text: null, check: "left_out" });
+    if ("values" in file) Object.assign(file, { text: null, check: "withheld" });
   await open(page, { ...grid, commands: left });
   await unfold(page);
-  await expect(section(page)).toContainText("Not here (not published). Set by hand");
+  await expect(section(page)).toContainText("what looks like a secret). Set by hand");
   await expect(section(page)).toContainText("ECal_cell_size: 5.1*mm → 2.5*mm");
 
   for (const file of Object.values<{ check: string; values?: unknown }>(
     left.runs[id]["0"].pi0_50gev.files,
   ))
-    if (file.check === "left_out") {
-      file.check = "withheld";
-      delete file.values;
-    }
+    delete file.values;
   await open(page, { ...grid, commands: left });
   await unfold(page);
   await expect(section(page)).toContainText("Ask the author which values k4Opt set in it.");
@@ -172,19 +182,22 @@ test.describe("of a published study", () => {
   const study = JSON.stringify(grid);
   const snapshot = digest(study);
   const file = JSON.stringify({ format: "k4opt.commands/1", snapshot, ...commands });
+  const sheet = JSON.stringify({ ...software, study: id, snapshot });
 
-  async function publish(page: Page, held: string, sha256 = digest(file)) {
+  async function publish(page: Page, held: string, sha256 = digest(file), withSheet = false) {
     const asked: string[] = [];
     const entry = {
       ...listed,
       id,
       snapshot: { sha256: snapshot },
       commands: { sha256 },
+      software: withSheet ? { sha256: digest(sheet) } : null,
     };
     const files: Record<string, string> = {
       "catalog.json": JSON.stringify({ format: "k4opt.catalog/1", studies: [entry] }),
       [`studies/${id}/snapshots/${snapshot.slice(0, 16)}.json`]: study,
       [`studies/${id}/commands/${sha256.slice(0, 16)}.json`]: held,
+      [`studies/${id}/software/${digest(sheet).slice(0, 16)}.json`]: sheet,
     };
     await page.route("**/data/**", (route) => {
       const path = new URL(route.request().url()).pathname.replace(/^.*\/data\//, "");
@@ -210,7 +223,7 @@ test.describe("of a published study", () => {
     await expect(whole).toContainText("ddsim");
     await expect(whole).toContainText("k4run");
     await expect(section(page)).toContainText("Simulate and reconstruct");
-    await expect(section(page)).toContainText("Downloads what k4Opt changed: ECalBarrel");
+    await expect(section(page)).toContainText("Downloads the files: ECalBarrel");
     await expect(section(page)).not.toContainText("not checked");
     await page.locator("tbody tr").filter({ hasText: /^1\D/ }).first().click();
     await expect(section(page)).toContainText("cd trial-1-pi0_50gev");
@@ -226,16 +239,12 @@ test.describe("of a published study", () => {
     const left = structuredClone(commands);
     const files = left.runs[id]["0"].pi0_50gev.files;
     for (const [path, file] of Object.entries<object>(files))
-      Object.assign(
-        file,
-        path === "k4opt.opts.py" ? { check: "unverified" } : { text: null, check: "left_out" },
-      );
+      if (path !== "k4opt.opts.py") Object.assign(file, { text: null, check: "withheld" });
     const held = JSON.stringify({ format: "k4opt.commands/1", snapshot, ...left });
     await publish(page, held, digest(held));
     await unfold(page);
     await expect(steps(page)).toHaveCount(4);
-    await expect(steps(page).first()).toContainText("Downloads what k4Opt changed: k4opt.opts.py.");
-    await expect(steps(page).first()).toContainText("k4opt.opts.py: This run did not record");
+    await expect(steps(page).first()).toContainText("Downloads the files: k4opt.opts.py.");
     await expect(steps(page).nth(1)).toContainText("Set by hand before you run");
     await expect(page.getByRole("button", { name: /^Download k4opt/ })).toHaveCount(0);
   });
@@ -245,5 +254,27 @@ test.describe("of a published study", () => {
     await unfold(page);
     await expect(section(page)).toContainText("their checksum differs");
     await expect(section(page).locator("pre")).toHaveCount(0);
+  });
+
+  test("the software and the files of the study are shown once they are opened", async ({
+    page,
+  }) => {
+    const asked = await publish(page, file, digest(file), true);
+    expect(asked()).toBe(0);
+    await page.getByRole("button", { name: "Provenance" }).click();
+    const sheet = page.locator("#provenance");
+    await expect(sheet).toContainText("nightly devkey-head of 2026-12-30 · x86_64-el9-gcc16-opt");
+    await expect(sheet).toContainText("0.1.0, commit feacb07fe907");
+    await expect(sheet).toContainText("Also needs the local build of DD4hep.");
+    await expect(sheet).toContainText("Looks like it holds a secret: log.txt.");
+    const yaml = sheet.getByRole("link", { name: "one.yaml" });
+    const [sha256] = software.files.map((each: { sha256: string }) => each.sha256);
+    await expect(yaml).toHaveAttribute("href", `data/studies/${id}/files/${sha256.slice(0, 16)}`);
+    await expect(yaml).toHaveAttribute("download", "one.yaml");
+    await expect(sheet.getByText("hits.plot, trial 1")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await unfold(page);
+    await expect(section(page)).toContainText("Files of the study: one.yaml, m.py,");
+    expect(asked()).toBe(1);
   });
 });

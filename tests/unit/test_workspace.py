@@ -3,7 +3,6 @@ references a place may hold, and the files that belong to a workspace."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -17,7 +16,6 @@ from k4opt.workspace import (
     check_belongs,
     check_reference,
     find_root,
-    same_root,
 )
 
 
@@ -84,7 +82,7 @@ def test_the_working_directory_does_not_change_the_root(
 # --- check_reference -----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("value", ["evaluators/pfo_pi0.py", "a.yaml", "./a.yaml", "x/y/z.yaml"])
+@pytest.mark.parametrize("value", ["measurements/pfo_pi0.py", "a.yaml", "./a.yaml", "x/y/z.yaml"])
 def test_a_relative_reference_below_the_root_is_one_anywhere(value: str) -> None:
     assert check_reference(value, external=False) is None
     assert check_reference(value, external=True) is None
@@ -145,10 +143,10 @@ def test_a_link_to_a_file_outside_the_workspace_is_refused(tmp_path: Path) -> No
 
 def test_a_linked_directory_leading_outside_the_workspace_is_refused(tmp_path: Path) -> None:
     root = workspace(tmp_path / "space")
-    file(tmp_path / "outside" / "evaluators" / "mine.py", "class Mine: ...\n")
-    (root / "evaluators").symlink_to(tmp_path / "outside" / "evaluators")
+    file(tmp_path / "outside" / "measurements" / "mine.py", "class Mine: ...\n")
+    (root / "measurements").symlink_to(tmp_path / "outside" / "measurements")
     with pytest.raises(WorkspaceError, match="outside the workspace"):
-        check_belongs(root, root / "evaluators" / "mine.py", "evaluator 'mine'")
+        check_belongs(root, root / "measurements" / "mine.py", "measurement 'mine'")
 
 
 def test_a_file_of_a_workspace_nested_in_the_root_belongs_to_that_one(tmp_path: Path) -> None:
@@ -182,39 +180,6 @@ def test_a_root_reached_through_a_link_holds_the_files_below_where_it_really_is(
 
 
 # --- a problem of another workspace ---------------------------------------------------------------
-
-
-def test_a_problem_a_study_names_relatively_must_share_its_root(tmp_path: Path) -> None:
-    root = workspace(tmp_path / "space")
-    problem = file(root / "problems" / "p.yaml")
-    assert same_root(root, problem, "problems/p.yaml") == root
-
-
-def test_a_problem_of_a_nested_workspace_named_relatively_is_refused_with_what_to_do(
-    tmp_path: Path,
-) -> None:
-    root = workspace(tmp_path / "space")
-    nested = workspace(root / "imported")
-    problem = file(nested / "p.yaml")
-    with pytest.raises(WorkspaceError) as caught:
-        same_root(root, problem, "imported/p.yaml")
-    message = str(caught.value)
-    assert message.startswith("problem: imported/p.yaml: ")
-    assert str(nested) in message and "absolute path" in message and ROOT_MARKER in message
-
-
-def test_an_external_problem_named_absolutely_keeps_the_root_of_its_own_workspace(
-    tmp_path: Path,
-) -> None:
-    study_root = workspace(tmp_path / "mine")
-    other = workspace(tmp_path / "theirs")
-    problem = file(other / "problems" / "p.yaml")
-    reference = str(problem)
-    assert os.path.isabs(reference)
-    assert check_reference(reference, external=True) is None  # a place for data or a problem
-    assert find_root(problem) == other != study_root  # its references read against its own root
-    with pytest.raises(WorkspaceError):
-        check_belongs(study_root, problem, "problem")  # it is no file of the study's workspace
 
 
 # --- a workspace read from its copy ---------------------------------------------------------------

@@ -1,5 +1,4 @@
-// What parameters, samples, objectives and constraints are called: the rules of
-// k4opt/problem/names.py, which tests/expected.json checks these against. Change both together.
+// What parameters, samples, objectives and constraints are called.
 
 /** For each key, the first of its options no other key is called by: keys called alike each take
  * their next option, until none are. */

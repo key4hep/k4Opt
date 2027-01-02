@@ -28,7 +28,6 @@ import { useEscape } from "../useEscape";
 import {
   EndCard,
   EndsCard,
-  EvaluatorPart,
   FoldedPass,
   GeometryCard,
   type Live,
@@ -36,6 +35,7 @@ import {
   LoopFrame,
   LoopName,
   MapIcon,
+  MeasurementPart,
   ParamCard,
   PassFrame,
   PipelineCard,
@@ -245,9 +245,9 @@ function Stack({ model, lit, selected, onSelect }: Selection) {
             {pass.strips.map((strip) => (
               <FlatPipeline key={strip.key} strip={strip} />
             ))}
-            {pass.evaluators.length > 0 && <h3>Evaluate</h3>}
-            {pass.evaluators.map((evaluator) => (
-              <EvaluatorPart key={evaluator.key} evaluator={evaluator} className="card" />
+            {pass.measurements.length > 0 && <h3>Measure</h3>}
+            {pass.measurements.map((measurement) => (
+              <MeasurementPart key={measurement.key} measurement={measurement} className="card" />
             ))}
             {pass.ends.length > 0 && <h3>Decide</h3>}
             {decidersOf(pass, folds).map((item) =>
@@ -299,7 +299,7 @@ function Stack({ model, lit, selected, onSelect }: Selection) {
   );
 }
 
-/** A pipeline on a phone: its stages and evaluators one below the other. */
+/** A pipeline on a phone: its stages and measurements one below the other. */
 function FlatPipeline({ strip }: { strip: Strip }) {
   const live = useLive();
   const isShut = live.folds.pipes.has(strip.key);
@@ -358,8 +358,8 @@ function FlatPipeline({ strip }: { strip: Strip }) {
               {stage.planned && <mark data-level={stage.fresh ?? "none"}>{stage.planned}</mark>}
             </button>
           ))}
-          {strip.evaluators.map((evaluator) => (
-            <EvaluatorPart key={evaluator.key} evaluator={evaluator} />
+          {strip.measurements.map((measurement) => (
+            <MeasurementPart key={measurement.key} measurement={measurement} />
           ))}
         </>
       )}
@@ -384,8 +384,8 @@ function CardNode({ data }: NodeProps<Node<{ box: Box }>>) {
     case "pipeline":
       inside = <PipelineCard strip={box.strip} />;
       break;
-    case "evaluator":
-      inside = <EvaluatorPart evaluator={box.evaluator} className="card" />;
+    case "measurement":
+      inside = <MeasurementPart measurement={box.measurement} className="card" />;
       break;
     case "end":
       inside = <EndCard end={box.end} />;
@@ -425,7 +425,7 @@ function HeadNode({ data }: NodeProps<Node<{ text: string }>>) {
 
 const NODE_TYPES = { card: CardNode, wires: WiresNode, head: HeadNode };
 
-/** The keys of the parts drawn on the canvas: its cards, the stages, evaluators and samples of the
+/** The keys of the parts drawn on the canvas: its cards, the stages, measurements and samples of the
  * pipelines that are open, and the objectives and constraints of the open cards several share. */
 function partsOf(deck: Deck, folds: Folds): Set<string> {
   const keys = new Set<string>();
@@ -434,7 +434,7 @@ function partsOf(deck: Deck, folds: Folds): Set<string> {
     if (box.kind === "ends" && !folds.ends.has(box.key))
       for (const end of box.group.ends) keys.add(end.key);
     if (box.kind !== "pipeline" || folds.pipes.has(box.key)) continue;
-    for (const part of [...box.strip.stages, ...box.strip.evaluators]) keys.add(part.key);
+    for (const part of [...box.strip.stages, ...box.strip.measurements]) keys.add(part.key);
     if (box.strip.members.length > 1)
       for (const member of box.strip.members) keys.add(`${box.key}/${member}`);
   }
@@ -702,7 +702,7 @@ function Canvas({ model, lit, selected, onSelect, theme, isShown, isInPage }: Ca
     if (model.map.nodes.has(hovered)) return new Set([hovered]);
     for (const pass of model.passes)
       for (const strip of pass.strips) {
-        for (const part of [...strip.stages, ...strip.evaluators])
+        for (const part of [...strip.stages, ...strip.measurements])
           if (part.key === hovered) return new Set(part.ids);
         if (hovered.startsWith(`${strip.key}/`)) {
           const member = hovered.slice(strip.key.length + 1);

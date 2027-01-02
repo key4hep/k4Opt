@@ -14,15 +14,11 @@
    "published": "2026-12-01T12:00:00+00:00",
    "trials": 2,
    "outcomes": {
-    "feasible": 2,
+    "complete": 2,
     "infeasible": 0,
+    "inconclusive": 0,
     "invalid": 0,
-    "failed": 0,
-    "rejected": 0,
-    "malformed": 0,
-    "unscored": 0,
-    "error": 0,
-    "running": 0
+    "failed": 0
    },
    "detector": {
     "concept": "CLD",
@@ -73,7 +69,7 @@
     }
    ],
    "problem": "cld-ecal-granularity",
-   "evaluators": [
+   "measurements": [
     {
      "binding": "calo.photon",
      "class": "CaloPhoton"
@@ -116,11 +112,10 @@
     "outside": 0
    },
    "snapshot": {
-    "sha256": "b284ce61e01ba4a6db2ff2a2aab19dec96ff6c0fb5d9a104b37f7218bb498a06",
-    "bytes": 16353
+    "sha256": "93dfda616b7968d0fdcb9203b7485ff362886e81d80481eec0c9ae2892801346",
+    "bytes": 6784
    },
    "software": null,
-   "effects": null,
    "commands": null
   },
   {
@@ -136,15 +131,11 @@
    "published": "2026-12-02T12:00:00+00:00",
    "trials": 8,
    "outcomes": {
-    "feasible": 4,
+    "complete": 4,
     "infeasible": 2,
+    "inconclusive": 0,
     "invalid": 1,
-    "failed": 1,
-    "rejected": 0,
-    "malformed": 0,
-    "unscored": 0,
-    "error": 0,
-    "running": 0
+    "failed": 1
    },
    "detector": {
     "concept": null,
@@ -198,7 +189,7 @@
     }
    ],
    "problem": "trade",
-   "evaluators": [
+   "measurements": [
     {
      "binding": "test.trade_off",
      "class": "TradeOff"
@@ -241,11 +232,10 @@
     "outside": 2
    },
    "snapshot": {
-    "sha256": "89efc041c3dbf82bc94659dec8ddddac32bd3b65e3116b5989b8529cf2a21e4e",
-    "bytes": 26268
+    "sha256": "7e2ab8652c00f2fd844cd68178813464c7266345e010f616592b1cadb7d55d38",
+    "bytes": 10698
    },
    "software": null,
-   "effects": null,
    "commands": null
   }
  ]

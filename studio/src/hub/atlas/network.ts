@@ -20,7 +20,7 @@ export interface Mark {
   /** How many problems and studies use it, also through others. */
   problems: number;
   studies: number;
-  /** Samples or an evaluator that no problem uses. */
+  /** Samples or a measurement that no problem uses. */
   isUnused: boolean;
 }
 
@@ -73,14 +73,14 @@ export function networkOf(hub: Hub): Network {
       return { ...mark, line, uses, detector: shared(uses) };
     }
     if (entry.kind === "problem") {
-      const { samples, evaluators } = partsOf(hub, key);
+      const { samples, measurements } = partsOf(hub, key);
       return {
         ...mark,
         line:
           entry.parameters.length === 0
             ? ""
             : `Varies ${listed(entry.parameters.map(parameterName), 2)}`,
-        uses: there([...samples, ...evaluators]),
+        uses: there([...samples, ...measurements]),
         detector: detectors.get(key) ?? null,
       };
     }

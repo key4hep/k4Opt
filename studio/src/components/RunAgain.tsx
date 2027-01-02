@@ -2,15 +2,19 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type ChangedFile, type Commands, type Run, runsOf, type Step } from "../results/commands";
 import type { Level } from "../results/levels";
 import { ReadError, type Trial } from "../results/read";
+import { ownFiles, type Software } from "../results/software";
 import { Colored } from "./Colored";
 import { CopyText } from "./CopyText";
 import { Icon } from "./Icon";
+import { FileLink, type Sheet, useSoftware } from "./Software";
 
 /** Where the commands of a file are read from, when they are asked for. */
 export interface Rerun {
   load: () => Promise<Commands>;
   /** Where k4opt published them; `null` for those the reader's own file holds. */
   address: string | null;
+  /** The software sheet beside them, which names the files of the study published. */
+  sheet?: Sheet | null;
 }
 
 const TITLES: Record<string, string> = { simulation: "Simulate", reconstruction: "Reconstruct" };
@@ -21,6 +25,7 @@ export function RunAgain(props: { level: Level; trial: Trial; rerun: Rerun }) {
   const [isOpen, setOpen] = useState(false);
   const [found, setFound] = useState<{ of: Rerun; held: Commands | string } | null>(null);
   const held = found?.of === rerun ? found.held : null;
+  const software = useSoftware(rerun.sheet ?? null, isOpen);
   useEffect(() => {
     if (!isOpen) return;
     let isWanted = true;
@@ -53,8 +58,29 @@ export function RunAgain(props: { level: Level; trial: Trial; rerun: Rerun }) {
             address={rerun.address}
           />
         )}
+        {rerun.sheet && typeof software === "object" && software !== null && (
+          <StudyFiles study={rerun.sheet.study} software={software} />
+        )}
       </details>
     </section>
+  );
+}
+
+/** The files of the study that its author published, which a rerun needs. */
+function StudyFiles({ study, software }: { study: string; software: Software }) {
+  const files = ownFiles(software);
+  if (files.length === 0) return null;
+  return (
+    <p className="note">
+      Files of the study:{" "}
+      {files.map((file, index) => (
+        <span key={`${file.sha256} ${file.name}`}>
+          {index > 0 && ", "}
+          <FileLink study={study} file={file} />
+        </span>
+      ))}
+      .
+    </p>
   );
 }
 
@@ -131,7 +157,7 @@ function Downloads({ run: { isFetching, files } }: { run: Run }) {
   const fetched = files.filter(({ content }) => content !== null);
   return (
     <>
-      <p className="note">Downloads what k4Opt changed: {fetched.map(nameOf).join(", ")}.</p>
+      <p className="note">Downloads the files: {fetched.map(nameOf).join(", ")}.</p>
       {fetched.map(
         (file) =>
           file.said && (
@@ -159,12 +185,12 @@ function Steps({ run, study }: { run: Run; study: string }) {
       </li>
       {files.length > 0 && (
         <li>
-          <h4>Add the changed files</h4>
+          <h4>Add the files</h4>
           {check && <p className="note">Put each at the path shown, inside the folder.</p>}
           {files.map((file) => (
             <Changed key={file.path} file={file} />
           ))}
-          {check && <Command title="Check the downloaded files" text={check} isMinor />}
+          {check && <Command title="Check the files" text={check} isMinor />}
         </li>
       )}
       {steps.map((step) => (
@@ -202,10 +228,17 @@ const Reused = ({ step: { stage, reused }, study }: { step: Step; study: string 
 
 const nameOf = ({ path }: ChangedFile) => path.slice(path.lastIndexOf("/") + 1);
 
-/** One file k4opt changed: to download, or what to change in it by hand. */
+/** One file the commands need: to download, or what to change in it by hand. */
 function Changed({ file }: { file: ChangedFile }) {
-  const { path, content, said, values } = file;
+  const { path, content, sha256, said, values } = file;
   const name = nameOf(file);
+  if (content === null && sha256 !== null)
+    return (
+      <div className="changed-file" data-missing>
+        <code>{path}</code>
+        <p>Not here ({said}). Copy it from the study into the folder.</p>
+      </div>
+    );
   return (
     <div className="changed-file" data-missing={content === null}>
       <code>{path}</code>

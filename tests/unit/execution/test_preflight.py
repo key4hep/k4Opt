@@ -266,13 +266,14 @@ def test_an_output_the_jobs_would_not_see_is_refused_as_the_session_is_owned(
 def test_a_task_that_may_outlast_a_job_is_refused_and_one_without_a_limit_is_not_warned_of(
     tmp_path: Path, problem: Path, jobs: FakeJobs, sessions: list[EvaluationSession]
 ) -> None:
-    # the geometry may take 600 s and a job is left 60 s beyond a task's limit (FAST): a job
+    # the geometry may take 10 min and a job is left 60 s beyond a task's limit (FAST): a job
     # that may run 660 s holds it, one of 659 s would be removed first
     jobs.runtime = 659.0
-    with pytest.raises(RunError, match=r"the geometry may run for 600 s .* may run for 659 s"):
+    said = r"the geometry may run for 10 min \(its timeout\), and its job 1 min beyond .* 659 s"
+    with pytest.raises(RunError, match=said):
         on_batch(problem, jobs, sessions)
     jobs.runtime = 660.0
-    # the evaluators have no timeout: the run time the person chose for a job bounds them,
+    # the measurements have no timeout: the run time the person chose for a job bounds them,
     # nothing they could act on
     assert not [w for w in on_batch(problem, jobs, sessions).warnings if "timeout" in w]
 

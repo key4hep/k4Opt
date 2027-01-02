@@ -14,7 +14,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readCommands, readPublishedCommands, runsOf, shell } from "../src/results/commands";
+import { parseResults } from "../src/results/read";
 import grid from "./commands.json";
+import again from "./fixtures/run-again.json";
 
 // biome-ignore lint/suspicious/noExplicitAny: a test changes any part of a file
 type Any = any;
@@ -245,13 +247,23 @@ describe("a trial run again", () => {
     expect(whole(() => {})?.whole).toContain(`curl -fsS ${address} |`);
     expect(whole(() => {}, null)).toMatchObject({ whole: null, isFetching: false });
     const left = whole((entry) =>
-      Object.assign(entry.files[BARREL], { text: null, check: "left_out" }),
+      Object.assign(entry.files[BARREL], { text: null, check: "withheld" }),
     );
     expect(left).toMatchObject({ whole: null, isFetching: true, check: null });
     expect(left?.prepare).toContain("k4opt.opts.py");
     expect(left?.prepare).not.toContain(BARREL);
+    const tooLarge = whole((entry) =>
+      Object.assign(entry.files[BARREL], { text: null, check: "left_out" }),
+    );
+    expect(tooLarge).toMatchObject({ whole: null, check: null });
+    expect(tooLarge?.files.find((file) => file.path === BARREL)?.said).toBe("too large to add");
+    const bad = whole((entry) => {
+      for (const key of Object.keys(entry)) delete entry[key];
+      entry.none = "record";
+    });
+    expect(bad?.fault).toContain("record");
     const failed = whole((entry) => {
-      entry.steps[1] = { stage: "reconstruction", none: "options" };
+      entry.steps[1] = { stage: "reconstruction", none: "changed" };
     });
     expect(failed?.whole).toBeNull();
     for (const at of [address, null]) {
@@ -327,9 +339,9 @@ describe("a trial run again", () => {
 
   it("names the values to set where a file is not there, and does not check for it", () => {
     const { files, check } = run(0, (_, entry) => {
-      Object.assign(entry.files[BARREL], { text: null, check: "left_out" });
+      Object.assign(entry.files[BARREL], { text: null, check: "withheld" });
     });
-    expect(files[0]).toMatchObject({ content: null, said: "not published" });
+    expect(files[0]).toMatchObject({ content: null, said: expect.stringContaining("private") });
     expect(files[0]?.values).toHaveLength(1);
     expect(check).not.toContain(BARREL);
     expect(check).toContain("k4opt.opts.py");
@@ -337,9 +349,9 @@ describe("a trial run again", () => {
 
   it("says why there is no command", () => {
     const { steps } = run(0, (_, entry) => {
-      entry.steps[1] = { stage: "reconstruction", none: "options" };
+      entry.steps[1] = { stage: "reconstruction", none: "changed" };
     });
-    expect(steps[1]?.fault).toContain("k4opt.opts.py");
+    expect(steps[1]?.fault).toContain("changed since the run");
     const [none] = runsOf(
       readCommands({ ...grid, runs: { [STUDY]: { "0": { [SAMPLE]: { none: "setup" } } } } }),
       STUDY,
@@ -394,5 +406,31 @@ describe("a file that is not k4opt's", () => {
     expect(() => readPublishedCommands({ ...published, format: "x" }, sha256)).toThrow("format");
     expect(() => run(0, (d) => (d.commands = []))).toThrow("missing");
     expect(() => run(0, (_, entry) => (entry.files[BARREL].check = "constructor"))).toThrow();
+  });
+});
+
+describe("the commands k4opt writes into results.json", () => {
+  const results = parseResults(JSON.stringify(again));
+  const commands = readCommands(results.commands);
+
+  it("simulate and reconstruct each candidate in a folder of its own", () => {
+    const [found] = runsOf(commands, results.id, [1], "https://example.org/data/c.json");
+    expect(found?.sample).toBe("g");
+    expect(found?.steps.map(({ stage }) => stage)).toEqual(["simulation", "reconstruction"]);
+    expect(found?.steps[0]?.command).toMatch(/^ddsim \\\n {2}--compactFile=geometry\/compact\//);
+    expect(found?.steps[1]?.command).toMatch(/^k4run reco\.py k4opt\.opts\.py \\\n/);
+    expect(found?.prepare).toContain("mkdir trial-1-g &&");
+    expect(found?.prepare).toContain("compact/det_v1");
+    // the study's own file is copied by hand and checked; k4opt's options file is downloaded
+    expect(found?.whole).toBeNull();
+    expect(found?.isFetching).toBe(true);
+    expect(found?.files.find(({ path }) => path === "reco.py")).toMatchObject({ content: null });
+    expect(found?.check).toMatch(/^sha256sum --check <<'END'\n[0-9a-f]{64} {2}reco\.py\nEND$/);
+  });
+
+  it("say which simulation a candidate reused", () => {
+    const [found] = runsOf(commands, results.id, [2]);
+    expect(found?.steps[0]?.reused).toEqual({ study: results.id, trial: 1 });
+    expect(found?.check).toContain("k4opt.opts.py");
   });
 });

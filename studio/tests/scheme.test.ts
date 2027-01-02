@@ -49,7 +49,7 @@ it("has signs of the kinds that can be read in the light theme", () => {
   const styles = readFileSync(new URL("../src/styles/hub.css", import.meta.url)).toString();
   const deep = Number(/--deep: (\d+)%/.exec(styles)?.[1]) / 100;
   for (const { name, colors } of ofLight)
-    for (const kind of ["study", "problem", "samples", "evaluator"]) {
+    for (const kind of ["study", "problem", "samples", "measurement"]) {
       const color = rgb(colors.get(kind) ?? "");
       const tile = color.map((each) => each * 0.12 + 255 * 0.88);
       const letters = color.map((each) => each * deep);

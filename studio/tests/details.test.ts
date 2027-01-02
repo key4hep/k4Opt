@@ -57,7 +57,7 @@ function keysOf(data: Any) {
 
 describe("the trial the details lead to", () => {
   const nested = read("nested");
-  const inner = (n: number) => nested.trials[n].inner.study.id;
+  const inner = (n: number) => `${nested.study.id}-${nested.candidates[n].number}`;
 
   it("is the one selected in the results, else the first, and none where none is", () => {
     const grid = read("grid");
@@ -110,7 +110,7 @@ describe("the details of a stage", () => {
 
   it("count what failed, and what never ran", () => {
     const study = structuredClone(grid);
-    const { tasks } = study.trials[5];
+    const tasks = Object.fromEntries(study.candidates[5].tasks.map((t: Any) => [t.label, t]));
     Object.assign(tasks["pi0_50gev/reconstruction"], { status: "failed", reused: false });
     tasks["pi0_50gev/pi0"].status = "blocked";
     const said = (key: string) => pageOf(study, key).text;
@@ -166,47 +166,46 @@ describe("the details of an objective", () => {
     const synthetic = read("synthetic");
     expect(pageOf(synthetic, "0/objective:test.trade_off/a").text).toContain("Unit mm");
     expect(pageOf(synthetic, "0/constraint:test.trade_off/a").text).toContain("Accepted if ≤");
-    Object.assign(grid, { trials: [], pareto: [] });
+    Object.assign(grid, { candidates: [] });
     expect(pageOf(grid, "0/objective:pi0_50gev/pi0/pi0.resolved").text).not.toContain(
       "View in Results",
     );
   });
 });
 
-describe("what an evaluator says of itself", () => {
+describe("what a measurement says of itself", () => {
   const grid = read("grid");
   const told = structuredClone(grid);
-  const held = told.study.implementations.pi0;
-  held.description = {
-    summary: "Uses the pions <b>that</b> decayed into two photons.",
-    metrics: { "pi0.resolved": "Share of these pions with both photons found." },
-  };
-  const evaluator = "0/pi0_50gev/pi0";
+  const held = told.map.measurements.pi0;
+  held.about = "Uses the pions <b>that</b> decayed into two photons.";
+  held.metrics.find((m: { metric: string }) => m.metric === "pi0.resolved").about =
+    "Share of these pions with both photons found.";
+  const measurement = "0/pi0_50gev/pi0";
   const objective = [...keysOf(told)].find((key) => key.startsWith("0/objective")) ?? "";
 
-  it("stands with the evaluator and with what its metric decides, as plain text", () => {
-    const { html, text } = pageOf(told, evaluator);
+  it("stands with the measurement and with what its metric decides, as plain text", () => {
+    const { html, text } = pageOf(told, measurement);
     expect(html).toContain("Uses the pions &lt;b&gt;that&lt;/b&gt; decayed");
     expect(text).toContain("pi0.resolved Share of these pions with both photons found.");
     expect(pageOf(told, objective).text).toContain("Share of these pions with both photons found.");
   });
 
   it("is left out where it says nothing", () => {
-    expect(pageOf(grid, evaluator).html).not.toContain('class="about"');
+    expect(pageOf(grid, measurement).html).not.toContain('class="about"');
     expect(pageOf(grid, objective).html).not.toContain('class="about"');
   });
 
   it("leads to k4OptHub only for the same code", () => {
-    const { sha256 } = held.source;
+    const { sha256 } = held;
     const shelf = (code: string) => ({
-      evaluators: new Map([[code, "evaluators/pfo_pi0.py:PfoPi0"]]),
+      measurements: new Map([[code, "measurements/pfo_pi0.py:PfoPi0"]]),
       onGo: () => {},
     });
     const link = "View in k4OptHub";
-    expect(pageOf(grid, evaluator, [], shelf(codeOf(sha256, "PfoPi0"))).text).toContain(link);
-    expect(pageOf(grid, evaluator, [], shelf(codeOf("0".repeat(64), "PfoPi0"))).text).not.toContain(
-      link,
-    );
-    expect(pageOf(grid, evaluator).text).not.toContain(link);
+    expect(pageOf(grid, measurement, [], shelf(codeOf(sha256, "PfoPi0"))).text).toContain(link);
+    expect(
+      pageOf(grid, measurement, [], shelf(codeOf("0".repeat(64), "PfoPi0"))).text,
+    ).not.toContain(link);
+    expect(pageOf(grid, measurement).text).not.toContain(link);
   });
 });

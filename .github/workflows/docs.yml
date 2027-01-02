@@ -1,8 +1,7 @@
 name: Documentation
 
 # Builds the site strictly on every pull request (broken links and anchors fail it) and publishes
-# it to GitHub Pages from main. Daily too, since links to other sites break and k4OptHub changes
-# its k4opt. Needs no Key4hep stack. Pages must be enabled in the repository's settings with
+# it to GitHub Pages from main. Daily too, since links to other sites break. Needs no Key4hep stack. Pages must be enabled in the repository's settings with
 # "GitHub Actions" as its source.
 on:
   push:
@@ -10,7 +9,7 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: "0 6 * * *"  # daily: k4OptHub's pages and, in a job of its own, external links
+    - cron: "0 6 * * *"  # daily: external links, in a job of its own
   workflow_dispatch:
 
 permissions:
@@ -41,20 +40,6 @@ jobs:
 
       - name: Build (strict)
         run: zensical build --strict
-
-      - uses: actions/checkout@v7
-        with:
-          repository: key4hep/k4OptHub
-          path: k4OptHub
-
-      # k4OptHub's pages here are written for the k4opt k4OptHub pins, which may be older than
-      # this one: their commands and YAML are checked against it, as k4OptHub's own CI does
-      - name: k4OptHub's pages against k4OptHub's pinned k4opt
-        run: |
-          python -m venv "${RUNNER_TEMP}/pinned"
-          "${RUNNER_TEMP}/pinned/bin/pip" install --quiet "$(grep '^k4opt @' k4OptHub/requirements.txt)" pytest
-          cd k4OptHub
-          K4OPTHUB_GUIDES=../docs/hub "${RUNNER_TEMP}/pinned/bin/python" -m pytest --noconftest tests/test_readmes.py
 
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'

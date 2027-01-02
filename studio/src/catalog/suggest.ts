@@ -30,7 +30,7 @@ export interface Offered extends Value {
 }
 
 /** What is offered before a word is typed, in this order. */
-const FIRST: Facet[] = ["detector", "sample", "evaluator", "parameter"];
+const FIRST: Facet[] = ["detector", "sample", "measurement", "parameter"];
 const MOST = 8;
 const MOST_OF_SEVERAL = 3;
 const MOST_STUDIES = 3;
@@ -55,7 +55,7 @@ export function valuesOf(studies: Indexed[]): Value[] {
 }
 
 /** How closely `words` name a value, 0 the closest; `null` if they do not. The name of its facet
- * counts as well: `evaluator` finds every evaluator. */
+ * counts as well: `measurement` finds every measurement. */
 function rankOf({ facet, value, text }: Value, words: string[]): number | null {
   const [only = ""] = words;
   const isIt = (word: string) => facet === "sample" && particlesOf(word).includes(value);

@@ -43,10 +43,10 @@ export function hubAt(hub: Hub, { added }: Period, day: number): Hub {
     problems: hub.problems.filter(isThere).map((problem) => ({
       ...problem,
       samples: problem.samples.filter(isThere),
-      bindings: problem.bindings.filter(({ evaluator }) => !isLater(evaluator ?? "")),
+      bindings: problem.bindings.filter(({ measurement }) => !isLater(measurement ?? "")),
     })),
     samples: hub.samples.filter(isThere),
-    evaluators: hub.evaluators.filter(isThere),
+    measurements: hub.measurements.filter(isThere),
   };
 }
 
@@ -56,7 +56,7 @@ export function barsOf(hub: Hub, { added, days }: Period, n: number): Record<Kin
     study: 0,
     problem: 0,
     samples: 0,
-    evaluator: 0,
+    measurement: 0,
   }));
   for (const { key, kind } of entriesOf(hub)) {
     const bar = bars[Math.min(n - 1, Math.floor(((added.get(key) ?? 0) / days) * n))];

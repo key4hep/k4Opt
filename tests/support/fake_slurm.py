@@ -18,6 +18,7 @@ environment it was given). What they do besides is said by ``ROOT/config.json``
   a caller's timeout kills it), ``"reject"`` (``sbatch`` refuses the job), ``"ambiguous"``
   (``sbatch`` makes the job, then fails as if its answer was lost), ``"late"`` (``sbatch`` fails,
   and its job is made by a later command, ``late`` seconds on);
+* ``max_memory``: the most MiB a job may ask for (``--mem``): ``sbatch`` refuses more;
 * ``submit_limit``: how many jobs the user may have in the queue: ``sbatch`` refuses one more;
 * ``faults``: by task label, the faults of :class:`~tests.support.batch.FakeJobs` of each
   submission;
@@ -43,6 +44,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import json
+import math
 import os
 import pwd
 import shlex
@@ -62,6 +64,7 @@ DEFAULTS: dict[str, Any] = {
     "reply_cluster": False,
     "calls": {},
     "submit_limit": None,
+    "max_memory": None,
     "faults": {},
     "hang": 30.0,
     "late": 0.3,
@@ -158,6 +161,16 @@ def _when(seconds: float | None) -> str:
     return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%S")
 
 
+def _mebibytes(memory: str) -> int:
+    """``--mem`` in MiB, as Slurm reads it: a number with ``K``, ``M`` (the default), ``G`` or
+    ``T``."""
+    unit = memory[-1:].upper()
+    scale = {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024**2}
+    if unit not in scale:
+        return int(memory)
+    return math.ceil(float(memory[:-1]) * scale[unit])
+
+
 def _options(args: list[str]) -> tuple[dict[str, str], list[str]]:
     """``--name=value`` options (``--flag`` alone: ``""``), until the first other argument."""
     options: dict[str, str] = {}
@@ -223,6 +236,10 @@ class _Command:
         if not rest or not os.access(rest[0], os.R_OK):  # read where sbatch runs, as Slurm reads it
             print(f"sbatch: error: Unable to open file {rest[:1]}", file=sys.stderr)
             return 1
+        most, asked = self.config.get("max_memory"), _mebibytes(options.get("mem", "0"))
+        if most is not None and asked > most:
+            print("sbatch: error: Memory specification can not be satisfied", file=sys.stderr)
+            return 1
         if "test-only" in options:
             if how == "reject":
                 print(refusal, file=sys.stderr)
@@ -274,7 +291,7 @@ class _Command:
             ("/bin/sh", *rest),  # the script, and the command it runs
             Path(options.get("output", "/dev/null")),
             int(options.get("cpus-per-task", "1")),
-            None if memory is None else int(memory.rstrip("M")) * 1024**2,
+            None if memory is None else _mebibytes(memory) * 1024**2,
         )
         self.fake.faults = self.config["faults"]
         self.fake._made = state.setdefault("made", {})

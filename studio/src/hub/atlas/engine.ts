@@ -782,7 +782,7 @@ export class Engine {
       (connected ? 0.25 : look.kind ? 0.4 : 1) *
       (isDark ? 1 : 1.6) *
       (this.glide?.isFirst ? fade : 1);
-    for (const kind of ["study", "samples", "evaluator", "problem"] as const) {
+    for (const kind of ["study", "samples", "measurement", "problem"] as const) {
       g.strokeStyle = ink[kind];
       g.beginPath();
       for (const wire of this.wires)

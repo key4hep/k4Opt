@@ -1,5 +1,5 @@
 """Running one program of the Key4hep stack (``ddsim``, ``k4run``) as a stage of a candidate runs
-it, and how a parameter's value is written into one of its options.
+it.
 
 Shared by the components that run a program (:mod:`k4opt.ddsim`, :mod:`k4opt.k4run`): each
 builds its command, says where it keeps the logs and checks what the program wrote; :func:`run`
@@ -47,6 +47,7 @@ from typing import IO, Literal
 
 from k4opt.errors import FULL, MACHINE, K4OptError, is_file, is_io_failure
 from k4opt.jsonio import write_json
+from k4opt.terminal import duration
 
 LOG_TAIL = 15
 """Lines of standard error quoted in the message of a program that failed."""
@@ -136,8 +137,8 @@ TERMINAL = (
 """The environment variables of the terminal k4opt is started from; a name that ends in ``*``
 stands for every name it starts. They differ from one login, or one pane of ``tmux``, to the next,
 so neither ``ddsim``, ``k4run`` nor a worker process is given them (:func:`handed_on`), and two
-sessions do not compare them (:data:`k4opt.software.IGNORED`). An evaluator that runs in k4opt's own
-process does see them, as it sees the others that are not compared, such as ``COLUMNS``."""
+sessions do not compare them (:data:`k4opt.software.IGNORED`). A measurement that runs in k4opt's
+own process does see them, as it sees the others that are not compared, such as ``COLUMNS``."""
 
 _TERMINAL = frozenset(name for name in TERMINAL if not name.endswith("*"))
 _TERMINALS = tuple(name[:-1] for name in TERMINAL if name.endswith("*"))
@@ -157,25 +158,6 @@ class ProgramError(K4OptError):
     """The settings of a stage cannot be turned into a command of the program that runs it, or set
     what k4opt manages. Raised before anything runs; each program's component has its own
     (:class:`~k4opt.ddsim.DdsimError`, :class:`~k4opt.k4run.K4runError`)."""
-
-
-@dataclass(frozen=True, slots=True)
-class Settable:
-    """How a parameter's value is written into an option of an executor that it sets: as
-    ``text`` (a particle name), as a ``quantity`` ``{value, unit}`` with a unit of ``units``, as an
-    ``expression``, the text ddsim's command line reads (a number, ``<value>*<unit>`` for a
-    number with a unit, a text or a boolean), or as the ``value`` itself, a number, a text or a
-    boolean without a unit, whose unit the program decides (a k4run argument).
-
-    Whether a value is valid is decided by the check of that option alone, a test of its one
-    value that an interval or a set decides (positive, finite, a unit of a list, a nonblank
-    name): the ends of a parameter's domain decide it for every value between them, so a
-    problem is checked at those ends, before any candidate. An option whose check is not of
-    that kind is not settable.
-    """
-
-    form: Literal["text", "quantity", "expression", "value"]
-    units: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -734,8 +716,10 @@ def run(
         how = ended(returncode) if returncode else "could not write its output"
         error = f"the machine failed {name}, which {how} (logs in {workdir}): {broken}"
     elif returncode is None:
-        error = f"{name} ran longer than {timeout:g} s and was killed (logs in {workdir}):\n"
-        error += tail(stderr)
+        assert timeout is not None  # only its limit stops it
+        said = tail(stderr)
+        error = f"{name} ran longer than {duration(timeout)} and was killed (logs in {workdir})"
+        error += f":\n{said}" if said.strip() else ""
     elif returncode != 0:
         error = f"{name} {ended(returncode)} (logs in {workdir}):\n" + tail(stderr)
         if observed == "files" and returncode < 0 and returncode != -signal.SIGKILL:

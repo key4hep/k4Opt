@@ -17,7 +17,7 @@
   --level-3: #0f8577;
   --level-none: #8793a5;
   --sample: #6554d9;
-  --evaluator: #0c8577;
+  --measurement: #0c8577;
   --decides: #33415c;
   --map-shadow: 0 1px 2px #1018280f;
   --map-shadow-up: 0 2px 4px #10182812, 0 8px 20px -8px #10182826;
@@ -47,7 +47,7 @@
   --level-3: #4cc4b3;
   --level-none: #7b8797;
   --sample: #a497ff;
-  --evaluator: #4cc4b3;
+  --measurement: #4cc4b3;
   --decides: #b9c6dd;
   --map-shadow: 0 1px 0 #ffffff0a inset, 0 8px 24px -8px #000000b3;
   --map-shadow-up: 0 1px 0 #ffffff14 inset, 0 22px 48px -14px #000000e6;
@@ -202,7 +202,7 @@
   font-size: 12px;
 }
 .map .card header b,
-.map button.card.evaluator b {
+.map button.card.measurement b {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -576,11 +576,11 @@
   background: var(--c);
 }
 .map .tile:hover,
-.at .evaluator:hover {
+.at .measurement:hover {
   box-shadow: inset 0 0 0 1px var(--map-wire);
 }
 .map .tile[aria-pressed="true"],
-.at .evaluator[aria-pressed="true"] {
+.at .measurement[aria-pressed="true"] {
   box-shadow: inset 0 0 0 2.5px var(--map-text);
 }
 
@@ -588,8 +588,8 @@
   color: var(--c);
 }
 
-/* Evaluators */
-.canvas button.card.evaluator small,
+/* Measurements */
+.canvas button.card.measurement small,
 .map .uses span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -602,8 +602,8 @@
 .map .uses span {
   min-width: 0;
 }
-.map .part.evaluator {
-  --c: var(--evaluator);
+.map .part.measurement {
+  --c: var(--measurement);
   display: flex;
   flex-direction: row;
   gap: 9px;
@@ -611,30 +611,30 @@
   padding: 0 9px;
   border-radius: 6px;
 }
-.map .evaluator b {
+.map .measurement b {
   display: block;
   font-size: 13px;
 }
-.map .evaluator > div {
+.map .measurement > div {
   min-width: 0;
   overflow: hidden;
 }
-.at .evaluator b,
-.at .evaluator small {
+.at .measurement b,
+.at .measurement small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.map .evaluator .icon[data-role="diagnostic"] {
+.map .measurement .icon[data-role="diagnostic"] {
   background: none;
   outline: 1.5px dashed var(--c);
   outline-offset: -1.5px;
   opacity: 0.8;
 }
-.at .evaluator {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--evaluator) 35%, var(--map-edge));
+.at .measurement {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--measurement) 35%, var(--map-edge));
 }
-.map button.card.evaluator {
+.map button.card.measurement {
   padding: 0 9px;
   border-radius: 8px;
 }
@@ -674,8 +674,8 @@
   background: var(--sample);
   box-shadow: 0 0 0 3px var(--map-card);
 }
-.line .evaluates {
-  background: var(--evaluator);
+.line .measures {
+  background: var(--measurement);
 }
 .line:hover {
   background: color-mix(in srgb, var(--sample) 9%, transparent);
@@ -1413,7 +1413,7 @@
   color: var(--map-text);
   font-size: 13px;
 }
-/* What an evaluator says of itself or of a metric */
+/* What a measurement says of itself or of a metric */
 .map .details p.about {
   margin: 0 0 12px;
   overflow-wrap: anywhere;
@@ -1583,11 +1583,11 @@
   align-self: center;
   margin: 0;
 }
-.map .stack button.evaluator {
+.map .stack button.measurement {
   padding: 9px 11px;
 }
-.stack .flat .evaluator {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--evaluator) 35%, var(--map-edge));
+.stack .flat .measurement {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--measurement) 35%, var(--map-edge));
 }
 .stack .alike .one {
   height: auto;

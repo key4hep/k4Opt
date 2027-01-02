@@ -247,7 +247,7 @@ function mapPlan(network: Network): Plan {
   };
 }
 
-/** Studies, problems, then their samples and evaluators, each near what it is connected to. */
+/** Studies, problems, then their samples and measurements, each near what it is connected to. */
 function columnsPlan({ marks, size }: Network): Plan {
   const isFew = size === "few";
   const row = isFew ? 120 : size === "some" ? 62 : 46;
@@ -300,8 +300,8 @@ function columnsPlan({ marks, size }: Network): Plan {
   );
   put(problems, "Problems", gap);
   put(
-    [...used("samples"), ...used("evaluator")],
-    "Samples and evaluators",
+    [...used("samples"), ...used("measurement")],
+    "Samples and measurements",
     isFew ? 420 : size === "some" ? 400 : 260,
   );
   put(marks.filter(({ isUnused }) => isUnused).sort(byKind), "Not used yet", 0);
