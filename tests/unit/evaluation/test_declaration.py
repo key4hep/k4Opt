@@ -166,18 +166,6 @@ def test_the_roles_of_a_declaration_keep_each_kind() -> None:
     assert roles["events"].stage == "simulation"
 
 
-@pytest.mark.parametrize(
-    ("declared", "message"),
-    [
-        ({"required": "yes"}, "required must be True or False"),
-        ({"required": None}, "required must be True or False"),
-    ],
-)
-def test_required_is_true_or_false(declared: dict[str, Any], message: str) -> None:
-    with pytest.raises(EvaluationContractError, match=message):
-        check_class(type("Wrong", (Plain,), declared))
-
-
 def test_the_collections_of_an_evaluator_are_those_of_all_its_inputs() -> None:
     inputs = {
         "one": Events("simulation", hits="SimCalorimeterHit"),
@@ -231,7 +219,7 @@ def test_data_that_is_no_declaration_raises_the_error_asked_for(change: Any, mes
 
 
 def test_a_class_that_inherits_evaluate_without_implementing_it_is_no_evaluator() -> None:
-    from k4opt.evaluation import EvaluationContractError, check_class
+    from k4opt.evaluation import EvaluationContractError
 
     class Unfinished(Evaluator):
         pass

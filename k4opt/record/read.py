@@ -614,12 +614,8 @@ def _evaluations(
         for name, part in samples.items()
     }
     held[None] = _mapping(record.get("evaluations"), "evaluations")
-    ids = {task.id for task in plan.tasks}
-    planned = [
-        (task, entry)
-        for task, entry in evaluations(configuration.samples, configuration.evaluators)
-        if task in ids
-    ]
+    entries = dict(evaluations(configuration.samples, configuration.evaluators))
+    planned = [(task.id, entries[task.id]) for task in plan.tasks if task.id in entries]
     for sample, found in held.items():
         expected = [entry.binding for task, entry in planned if task.sample == sample]
         if list(found) != expected:

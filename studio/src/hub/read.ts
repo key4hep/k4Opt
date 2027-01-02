@@ -258,7 +258,7 @@ const others = (held: Fields, name: string, where: string) =>
 
 function plan(value: unknown, where: string): Plan {
   const held = fields(value, where);
-  return { map: held.map, study: fields(held.study, where) };
+  return { map: held.map, parameters: held.parameters };
 }
 
 const flag = (value: unknown) => value === true;

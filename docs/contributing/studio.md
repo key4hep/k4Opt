@@ -2,8 +2,8 @@
 
 [k4Opt Studio](https://k4opt-dashboard.app.cern.ch/) is the web interface of k4Opt: static files in
 `studio/`, written in TypeScript with React. Its server runs no code of its own. It serves these files,
-and passes on the published studies from where [`k4opt publish`](../guides/share-and-reproduce.md) put
-them: a study published there is in Studio at once, and nothing of it is in this repository.
+and passes on the published studies from where they were
+published: a study published there is in Studio at once, and nothing of it is in this repository.
 
 `studio/README.md` says how to install, run, test and build it. Neither k4Opt nor its Python package
 needs any of it, and developing Studio needs neither the Key4hep stack nor CERN.
@@ -12,7 +12,7 @@ needs any of it, and developing Studio needs neither the Key4hep stack nor CERN.
 
 | Page | Shows | May connect to |
 | --- | --- | --- |
-| `index.html` | the published studies (Results) and k4OptHub (Hub) | its own server, for the catalog, the snapshots, the parameter effects, the commands and the catalog of k4OptHub |
+| `index.html` | the published studies (Results) and k4OptHub (Hub) | its own server, for the catalog, the snapshots, the commands, the software sheets and files, and the catalog of k4OptHub |
 | `local.html` | results someone opens from their disk | nothing, not even its own server |
 
 The browser enforces this: each page has a content security policy of its own, written into it by the
@@ -21,10 +21,19 @@ second.
 
 A published study is shown only if its bytes have the checksum the catalog names. `?study=ID` opens its latest
 results. With the snapshot, a link keeps showing what it showed:
-`?study=ID&snapshot=DIGITS&inner=ID&trial=N&effects=DIGITS&view=study`. `inner` is there for a trial of an inner
-study alone, and names the study that holds it. `effects` is there while the parameter effects are shown, and
-names the averages. `view` is there only where it differs from what the link shows by itself: the map without a
+`?study=ID&snapshot=DIGITS&inner=ID&trial=N&effects=1&view=study`. `inner` is there for a trial of an inner
+study alone, and names the study that holds it. `effects=1` is there while the parameter effects are shown; the
+snapshot holds them. `view` is there only where it differs from what the link shows by itself: the map without a
 trial, `inner` or `effects`, the results with one.
+
+## What it reads
+
+Studio reads `results.json`, which `k4opt run` writes beside the results of every study
+(`k4opt/run/export.py`, format `k4opt.results/1`): what the study is, what it varies and decides, and each
+candidate with what it measured, what ran for it, what was tried inside it and what it was measured again as. Its
+reader is `src/results/read.ts`, and the two change together.
+
+It also holds the parameter effects (`effects`) and the commands to run a trial again (`commands`), both below.
 
 ## The list of studies
 
@@ -32,8 +41,8 @@ Without `study`, the address is that of the list, and says what is searched, fil
 `?q=pi0&detector=CLD&detector=IDEA&sort=trials&as=table`. All of it happens in the browser (`src/catalog/`):
 
 - **The catalog says everything.** The list reads no snapshot. A study's title, description, topics and authors,
-  what it varies and what it is built of are in its entry, and so is its small plot. k4opt decides what is plotted
-  and which trials are best (`k4opt/publication/preview.py`).
+  what it varies and what it is built of are in its entry, and so is its small plot. Python decides what is
+  plotted and which trials are best.
 - **Nothing is listed by hand.** The choices of a filter are the values the studies have. A detector's color follows
   from the name of its concept.
 - **Search** needs every word, each at the start of a word of the study, or within one if it is longer than two
@@ -48,7 +57,7 @@ Without `study`, the address is that of the list, and says what is searched, fil
 for all (`?hub&q=photon`). `?hub=KEY` opens an entry, by the file and class of an evaluator, the file of a problem,
 the key of samples, or the directory of a study.
 
-- **Everything comes from `hub.json`**, which [k4OptHub publishes](documentation.md#k4opthub-as-one-file) with each
+- **Everything comes from `hub.json`**, which k4OptHub publishes with each
   merge into its `main`. A new entry is in Studio soon after, without a change here.
 - **It is apart from Results.** Either works while the other is out of reach, and neither list asks for the files of
   the other. Only a published study asks for `hub.json`, once it is shown, for its link "Recipe in k4OptHub"
@@ -78,13 +87,17 @@ the key of samples, or the directory of a study.
 
 ## The map of a study
 
-The export holds a `map` beside the study (`study_map` in `k4opt/optimization/studymap.py`): what runs at each
-level, what each task reads, what each parameter sets and what is measured to decide. Studio draws it
-(`src/map/`) and decides nothing of it.
+The export holds a `map` beside the parameters, which `k4opt run` makes from the plan when the study starts
+(`k4opt/run/studymap.py`): what runs at each level, what each task reads, what each parameter sets and what is
+measured to decide, with how each sample is made, what each measurement declares and the geometry. Its task nodes
+are named as the candidates' `tasks` name them (`0/g_1/simulation`), so the cards show how each task went. Studio
+draws it (`src/map/`) and decides nothing of it.
 
-- `read.ts` checks the map before it is drawn: every edge between two of its nodes, no cycle, every pointer into
-  the definition beside it, alike samples that are alike, at most 2,000 nodes and 10,000 edges. A map that does
+- `read.ts` checks the map before it is drawn: every edge between two of its nodes, no cycle, every sample and
+  parameter it names known, alike samples that are alike, at most 2,000 nodes and 10,000 edges. A map that does
   not hold together is refused alone: the results open, with a note that says why.
+- `tests/fixtures/mapped-*.json` are what k4opt writes; `K4OPT_STUDIO_FIXTURES=1` with
+  `tests/unit/run/test_studymap.py` writes them again.
 - `model.ts` makes the cards of it, with what the trials of the top study recorded; `layout.ts` places them in
   columns, the same in every pass, so that folding moves only what is below. A pass is a step on the page, and
   each level with levels below it is a frame around the steps it repeats. React Flow
@@ -98,9 +111,8 @@ The export of a nested study holds its inner studies whole, each within the tria
 them once, with the same reader, and finds them by their ids (`src/results/levels.ts`):
 
 - An `inner` id is looked up in the snapshot that is open. It is never asked for from a server.
-- A file is refused if two of its studies have one id, or if a study is not linked to the trial that holds it, as
-  `check_inner` (`k4opt/optimization/_results.py`) has it. Whether the selected trial is the best one is
-  Python's to check. A trial that was interrupted may have no inner study, no selection or no measurement yet.
+- A file is refused if two of its studies have one id, or if a study is not linked to the trial that holds it. Whether
+  the selected trial is the best one is for the exporter to check. A trial that was interrupted may have no inner study, no selection or no measurement yet.
 - What the reader chose to see is kept for each study of the open file, in memory alone (`Explorer.tsx`), and
   goes with the file. The view chosen last (`StudyView.tsx`) is where a study not seen before starts, in the next
   file as well, as the sizes of the panels are. The
@@ -111,28 +123,39 @@ them once, with the same reader, and finds them by their ids (`src/results/level
 
 ## Commands to run a trial again
 
-k4opt makes them from the records of a study (`k4opt/optimization/commands.py`), and Studio only shows them:
+A publication brings them, and Studio only shows them:
 
 - An export holds them as `commands`. A publication holds them in a file of its own, `commands/`, which is read
   when someone opens **Run this trial yourself**.
-- k4opt leaves out what is private or was changed since the run, and gives the reason. A new reason needs its text
-  in `src/results/commands.ts`.
+- What is private or was changed since the run is left out, with the reason. A new reason needs its text in
+  `src/results/commands.ts`.
 - `src/results/commands.ts` makes the text for the shell. A file may come from anyone, so it quotes every value and
   refuses what could run or write anything else. Studio runs nothing.
 - `tests/commands.json` holds the commands of the study in `tests/fixtures/grid.json`.
 
+## Software sheet
+
+A publication holds it in `software/`, beside the snapshot (`k4opt/run/sheet.py`), read when someone opens
+**Provenance** or **Run this trial yourself**. `src/results/software.ts` reads it; `tests/software.json` is one that
+k4opt wrote. It names the files published with the study by their SHA-256: Studio links to them as downloads under
+their own names, and never shows their content.
+
 ## Parameter effects
 
-k4opt averages (`k4opt/optimization/effects.py`), and Studio draws (`src/figure/effects.ts`):
+k4opt computes the averages (`k4opt/run/effects.py`), and Studio draws them (`src/figure/effects.ts`):
 
-- An export holds the averages as `effects`. A publication holds them in a file of its own, `effects/`, since they
-  can be made again for the same snapshot. The page asks for that file once the tab is opened.
+- `results.json` holds them as `effects`, and so does each published snapshot. They are of the objectives of a
+  search, or of each value a scan measured. `tests/fixtures/scan-effects.json` is written by
+  `tests/unit/run/test_effects.py` (`K4OPT_STUDIO_FIXTURES=1`).
+- They take at most 8 MiB (`MOST_BYTES`), and no more than leaves the file below the 50 MB Studio opens. Beyond
+  that the averages by two parameters inside candidates go first, then all averages inside candidates, then the
+  study's own averages by two parameters, each with the reason `size`.
+- `effects.made_from` is a digest of what they are made from: the parameters, the candidates and the settings,
+  not the software. `k4opt run` and `k4opt publish` keep those of the `results.json` there while it matches, and
+  make them again otherwise.
 - `src/results/effects.ts` checks them against the study before they are drawn. If they do not fit, they are refused
   alone, and the trials are shown.
 - `src/figure/effectsText.ts` holds what is said of them, for the page and for the image alike.
-
-`tests/benchmarks/effects.py` measures how well the averages describe known functions. Run it after a change of the
-model or of what decides whether averages are shown: `python tests/benchmarks/effects.py --help`.
 
 ## What is Python's and what is Studio's
 
@@ -141,33 +164,9 @@ model or of what decides whether averages are shown: `python tests/benchmarks/ef
   and says which trial is which. It works out no scientific value. An analysis that does, such as the
   importance of parameters or their effects, belongs in Python.
 
-Four things are in both languages, because Studio needs them for files Python has not seen. Change them
-together; the tests compare Studio with Python:
-
-| In Python | In Studio |
-| --- | --- |
-| `trials_figure` (`k4opt/visualization/trials.py`) | `src/figure/draw.ts` |
-| `parallel_figure` (`k4opt/visualization/analysis.py`) | `src/figure/parallel.ts` |
-| how a number reads (`k4opt/visualization/text.py`) | `src/results/format.ts` |
-| what a thing is called (`k4opt/problem/names.py`) | `src/results/names.ts` |
-
-`parallel.ts` differs from its Python counterpart on purpose. It also draws infeasible trials and those without a
-result, and has no axes for how far a constraint is met. Numbers a study lists keep their distances on an axis,
-so that a range can be drawn along it. It paints on a canvas itself: Plotly's parallel coordinates need `eval`,
-which the content security policy forbids, and do not say which trial a line is.
-
-After a change of one of them in Python, write down again what Studio is compared with:
-
-```bash
-pip install -r studio/requirements.txt && pip install --no-deps -e .
-pip install pytest pytest-cov
-K4OPT_WRITE_STUDIO=1 python -m pytest tests/unit/visualization/test_studio.py
-```
-
-Without the variable, the same test fails while that is not current.
-
-`studio/tests/hub.json`, the catalog of a k4OptHub, is written in the same way by
-`tests/unit/hub/test_export.py`, after a change of `k4opt/hub` or of `examples/workspace`.
+The parallel coordinates (`src/figure/parallel.ts`) also draw infeasible trials and those without a result. Numbers a study lists keep their distances on an axis,
+so that a range can be drawn along it. They are painted on a canvas: Plotly's need `eval`, which the content
+security policy forbids, and do not say which trial a line is.
 
 ## The container
 
@@ -182,13 +181,15 @@ K4OPT_STUDIO_IMAGE=k4opt-studio python -m pytest tests/unit/test_studio_containe
 Node.js builds the files and an unprivileged Nginx serves them on port 8080, as any user and with
 nothing writable but `/tmp`. `/healthz` answers the probes.
 
-Nginx passes on three kinds of files, below `/data/`: the catalog, the snapshots of studies, and their parameter
-effects. It asks for
+Nginx passes on the kinds of files k4opt publishes, below `/data/`: the catalog, the snapshots of studies, the
+commands of their trials, their software sheets, and the files their authors published. Those last are always
+downloads (`application/octet-stream`, `Content-Disposition: attachment`, a sandboxing policy), never a page of
+Studio's origin. It asks for
 them by their names alone, without anything of the reader's request, and keeps those it read at hand while
 the publication does not answer. `STUDIO_PUBLICATION` names another publication, by its address.
 
-It passes on the catalog of k4OptHub in the same way, as `/data/hub.json`. k4OptHub publishes that file
-([k4OptHub as one file](documentation.md#k4opthub-as-one-file)); `STUDIO_HUB` names another one, by the full address of the file.
+It passes on the catalog of k4OptHub in the same way, as `/data/hub.json`. k4OptHub publishes that file.
+`STUDIO_HUB` names another one, by the full address of the file.
 
 ## Deployment on CERN OpenShift
 

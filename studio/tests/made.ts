@@ -34,7 +34,6 @@ export function averages(id: string, status = "predicted") {
   const of = (name: string) => [...(GRIDS[name] ?? [])];
   const objective = {
     label: LABEL,
-    direction: "maximize",
     left_out: { invalid: 4 },
     status,
     reason: null,
@@ -63,50 +62,48 @@ export function averages(id: string, status = "predicted") {
     ),
   };
   return {
-    made_with: { k4opt: "0.1.0", code: { sha256: "ab".repeat(32) }, "scikit-learn": "1.9.0" },
+    made_with: { k4opt: "0.1.0", "scikit-learn": "1.9.0" },
     settings: { model: "Gaussian process, squared exponential", starts: 2, nearby: 0.125 },
-    studies: [{ id, level: 0, objectives: [objective] }],
+    studies: [{ id, level: 0, quantities: [objective] }],
   };
 }
 
 /** The export of the study, with `effects` or without. */
 export function made(effects: Any = averages(grid.study.id)): Any {
   const data: Any = structuredClone(grid);
-  const { definition } = data.study.problem;
   const kinds: Record<string, string> = { layers: "integer", material: "categorical" };
-  definition.parameters = Object.fromEntries(
-    Object.keys(DOMAINS).map((name) => [
-      name,
-      {
-        title: `The ${name}`,
-        type: kinds[name] ?? "continuous",
-        unit: name === "size" ? "mm" : undefined,
-      },
-    ]),
-  );
-  data.study.scope.searched = Object.keys(DOMAINS);
-  data.study.optimization.parameters = DOMAINS;
-  data.study.optimization.objectives = data.study.optimization.objectives.slice(0, 1);
-  const [first] = data.trials;
-  data.trials = Array.from({ length: 40 }, (_, number) => {
+  data.parameters = Object.entries(DOMAINS).map(([name, domain]) => ({
+    name,
+    title: `The ${name}`,
+    unit: name === "size" ? "mm" : null,
+    role: "searched",
+    level: 0,
+    kind: kinds[name] ?? "number",
+    values: "values" in domain ? domain.values : null,
+    range: "range" in domain ? domain.range : null,
+    value: null,
+  }));
+  data.objectives = data.objectives.slice(0, 1);
+  const [first] = data.candidates;
+  data.candidates = Array.from({ length: 40 }, (_, number) => {
     const trial = structuredClone(first);
     const part = (step: number) => ((number * step) % 40) / 40; // each value once, in an order of its own
     trial.number = number;
-    trial.candidate = {
+    trial.values = {
       size: 20 * part(7),
       layers: 10 + Math.round(30 * part(11)),
       thickness: LISTED[number % 3],
       material: NAMES[Math.floor(number / 3) % 3],
     };
     if (number % 10 === 9) {
-      Object.assign(trial, { status: "invalid", outcome: "invalid", assessment: null });
+      Object.assign(trial, { outcome: "invalid", objectives: [], limits: [] });
       return trial;
     }
-    trial.assessment.objectives = trial.assessment.objectives.slice(0, 1);
-    trial.assessment.objectives[0].value = 0.2 + 0.6 * part(7);
+    trial.objectives = trial.objectives.slice(0, 1);
+    trial.objectives[0].value = 0.2 + 0.6 * part(7);
     return trial;
   });
-  data.outcomes = { feasible: 36, invalid: 4 };
+  data.outcomes = { complete: 36, invalid: 4 };
   data.map = undefined;
   if (effects !== null) data.effects = effects;
   return data;

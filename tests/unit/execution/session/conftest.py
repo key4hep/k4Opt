@@ -1,30 +1,24 @@
-"""Fixtures and helpers of the session tests: ``run_candidate``, ``k4opt evaluate``
-and ``EvaluationSession`` with a fake ddsim, on the mini geometry."""
+"""Fixtures and helpers of the session tests: ``run_candidate`` and ``EvaluationSession`` with a
+fake ddsim, on the mini geometry."""
 
 from __future__ import annotations
 
 import copy
-import io
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from k4opt.cli import main
 from k4opt.evaluation import Setting
 from k4opt.execution import RunOutcome
 from k4opt.geometry import GeometrySource
-from k4opt.optimization import evaluate as evaluate_study
-from k4opt.optimization import load_study
-from k4opt.optimization._config import is_study
-from k4opt.optimization.cli import _inputs as parse_inputs
 from k4opt.problem import Criteria, Objective, parse_problem
-from k4opt.problem.candidate import parse_candidate
 from k4opt.problem.plan import Judging
 from tests.support import simulation
+from tests.support.alone import evaluate_alone
 from tests.support.evaluators import (
-    CELL_COUNT,
     Log,
     by_name,
     cell_count,
@@ -35,7 +29,6 @@ from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.given import request_of
 from tests.support.problems import add_targets, judging
 from tests.support.simulation import COLLECTION, events_with
-from tests.support.studies import evaluation_study
 
 RADIUS = "radius"
 
@@ -51,17 +44,11 @@ UNEXPECTED = (
 def run_candidate(
     problem: Path, assignments: list[str], output: Path, **changes: Any
 ) -> RunOutcome:
-    """``k4opt evaluate`` from Python: the candidate of ``NAME=VALUE`` strings of the problem file
-    ``problem``, evaluated by the study beside it that fixes nothing
-    (:func:`~tests.support.studies.evaluation_study`, its ``events`` if given), with the test
-    evaluator unless the test passes ``evaluators`` of its own (classes, or instances to watch);
-    ``inputs`` as ``SAMPLE/STAGE=FILE`` strings. The other ``changes`` are those of
-    :func:`k4opt.optimization.evaluate`."""
-    changes["implementations"] = changes.pop("evaluators", by_name(cell_count()))
-    study = load_study(evaluation_study(problem, changes.pop("events", None)))
-    values = parse_candidate(study.problem, assignments)
-    inputs = parse_inputs(changes.pop("inputs", [])) or None  # as k4opt evaluate reads them
-    return evaluate_study(study, output, values=values, inputs=inputs, **changes)
+    """The candidate of ``NAME=VALUE`` strings of the problem file ``problem``
+    (:func:`~tests.support.alone.evaluate_alone`), with the test evaluator unless the test passes
+    ``evaluators`` of its own (classes, or instances to watch)."""
+    implementations = changes.pop("evaluators", by_name(cell_count()))
+    return evaluate_alone(problem, assignments, output, implementations=implementations, **changes)
 
 
 @pytest.fixture(autouse=True)
@@ -94,6 +81,12 @@ BY_CELLS = Judging(
     Criteria((Objective("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize", "gamma"),))
 )
 """How a study judges a candidate of :func:`problem_file`: by its mean hit cells, minimized."""
+
+
+def requiring(*bindings: str) -> Judging:
+    """:data:`BY_CELLS`, where these evaluators have to succeed as well."""
+    assert BY_CELLS.criteria is not None
+    return Judging(replace(BY_CELLS.criteria, required=bindings))
 
 
 def judged(
@@ -129,24 +122,6 @@ def guard(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(GeometrySource, "discover", spy_discover)
     monkeypatch.setattr(GeometrySource, "materialize", spy_materialize)
     return calls
-
-
-def errors(err: str) -> str:
-    """``err`` without the warnings printed before the run."""
-    return "".join(line for line in err.splitlines(True) if not line.startswith("k4opt: warning:"))
-
-
-def evaluate(*argv: str) -> tuple[int, str, str]:
-    """``k4opt evaluate`` with the test evaluator; a problem file in ``argv`` stands for the
-    study beside it that fixes nothing (:func:`~tests.support.studies.evaluation_study`)."""
-    out, err = io.StringIO(), io.StringIO()
-    flag = f"test.cell_count={CELL_COUNT}"
-    given = [
-        str(evaluation_study(arg)) if arg.endswith(".yaml") and not is_study(arg) else arg
-        for arg in argv
-    ]
-    code = main(["evaluate", "--evaluator", flag, *given], stdout=out, stderr=err)
-    return code, out.getvalue(), err.getvalue()
 
 
 class Spy(cell_count()):  # type: ignore[misc]
