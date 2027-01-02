@@ -1,8 +1,9 @@
 """Candidates evaluated with workers: their tasks in worker processes, on a fake stack.
 
-The fake ``ddsim`` and ``podio`` (:mod:`tests.support.stack`) and ``test.worker_probe`` do in the
-workers what a test tells them through the environment, which the workers inherit; markers in a
-directory, never sleeps, say when a simulation started or ended.
+The fake ``ddsim`` and ``podio`` (:mod:`tests.support.stack`) and the measurement
+:class:`~tests.support.measured.Probe` do in the workers what a test tells them through the
+environment, which the workers inherit; markers in a directory, never sleeps, say when a
+simulation started or ended.
 """
 
 from __future__ import annotations
@@ -33,8 +34,7 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.cli import main
-from k4opt.evaluation import EvaluationContractError, load_evaluator
+from k4opt.errors import K4OptError
 from k4opt.execution import (
     WAIT,
     EvaluationSession,
@@ -51,6 +51,7 @@ from k4opt.execution import (
     _session,
     _worker,
 )
+from k4opt.execution._measure import load_measurement
 from k4opt.execution._publish import observed_inputs
 from k4opt.execution._reuse import REUSED
 from k4opt.execution._tasks import TaskSpec
@@ -60,21 +61,20 @@ from k4opt.execution.errors import (
     UnfencedLossError,
 )
 from k4opt.frozen import FrozenMap
-from k4opt.problem import CandidateError, Criteria, Objective, Statistics, load_problem
+from k4opt.problem import CandidateError, Criteria, Statistics, load_problem
 from k4opt.problem.plan import GEOMETRY, Judging, Task, stage_task
 from k4opt.program import Observation
 from k4opt.record import SUMMARY_NAME, CheckedRecord
 from k4opt.record.results import DONE, TaskResult
 from k4opt.software.observe import FOOTPRINT
 from tests.support import stack
+from tests.support.alone import evaluate_in
 from tests.support.common import accepted, scientific
-from tests.support.evaluators import CELL_COUNT, cell_count, fresh, worker_probe
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.imports import FromFile
-from tests.support.in_place import K4OPT
+from tests.support.measurements import beside, entry, measured
 from tests.support.problems import EVENTS, SEED, add_targets, evaluated, statistics
 from tests.support.stack import alive, eventually
-from tests.support.studies import evaluation_study
 from tests.support.tracing import needs_tracing
 
 RADIUS = "radius"
@@ -104,12 +104,11 @@ def write_problem(
     path: Path,
     doc: dict[str, Any],
     probes: tuple[str, ...] = (),
-    required: bool = True,
     probed: tuple[str, ...] = ("gamma",),
 ) -> Path:
-    """The problem ``doc`` on the mini geometry with the samples ``gamma`` and ``pion``, each
-    measured by ``test.cell_count``, and the samples ``probed`` by a ``test.worker_probe`` bound
-    as each of ``probes`` (``required`` or a diagnostic): judged by :data:`GAMMA_CELLS`."""
+    """The problem ``doc`` on the mini geometry with the samples ``gamma`` and ``pion``, whose cells
+    ``test.cell_count`` and ``pion.cells`` count, and the events of ``probed`` (one sample)
+    read by a :class:`~tests.support.measured.Probe` bound as each of ``probes``."""
     doc = copy.deepcopy(doc)
     doc["geometry"] = MINI_COMPACT
     doc["parameters"] = {
@@ -124,31 +123,21 @@ def write_problem(
     pion["generation"]["particle"] = "pi-"
     pion["generation"]["momentum"] = pion["generation"].pop("energy")
     doc["samples"]["pion"] = pion
+    (sample,) = probed
     doc["evaluators"] = {
-        "test.cell_count": {
-            "stage": "simulation",
-            "samples": ["gamma", "pion"],
-            "collections": {"hits": "ECalBarrelCollection"},
-        },
-        **{
-            name: {
-                "stage": "simulation",
-                "samples": list(probed),
-                "settings": {"binding": name},
-            }
-            | ({"required": True} if required else {})
-            for name in probes
-        },
+        "test.cell_count": entry("CellCount", {"events": "gamma"}),
+        "pion.cells": entry("CellCount", {"events": "pion"}),
+        **{name: entry("Probe", {"events": sample}) for name in probes},
     }
     path.write_text(yaml.safe_dump(doc))
+    beside(path.parent)
     return path
 
 
-GAMMA_CELLS = Judging(
-    Criteria((Objective("test.cell_count", "ecal_barrel.mean_hit_cells", "minimize", "gamma"),))
-)
-"""What the sessions of these tests judge a candidate by: the mean hit cells of ``gamma``, so
-that a probe not ``required`` is a diagnostic."""
+CELLS = ("test.cell_count", "pion.cells")
+GAMMA_CELLS = Judging(Criteria(CELLS))
+"""What the sessions of these tests judge a candidate by: its cell counts, so that a probe that
+they do not require is a diagnostic."""
 
 
 @pytest.fixture
@@ -157,34 +146,43 @@ def problem(tmp_path: Path, doc: dict[str, Any]) -> Path:
 
 
 def probe(monkeypatch: pytest.MonkeyPatch, **told: dict[str, Any]) -> None:
-    """Tell ``test.worker_probe`` what to do, by binding or ``<run>.<binding>``."""
+    """Tell the probes what to do, by binding or ``<run>.<binding>``."""
     monkeypatch.setenv("PYTEST_WORKER_PROBE", json.dumps(told))
 
 
-def classes_of(path: Path) -> dict[str, type[Any]]:
-    """The class of each binding of the problem file ``path`` (:func:`write_problem`'s):
-    ``test.cell_count``, and ``test.worker_probe`` for each probe."""
-    bindings = yaml.safe_load(path.read_text())["evaluators"]
-    return {
-        binding: cell_count() if binding == "test.cell_count" else worker_probe()
-        for binding in bindings
-    }
+def implemented(problem: Path, module: Path | str, binding: str = "test.cell_count") -> None:
+    """Make ``binding`` of ``problem`` measure with the class ``CellCount`` of ``module``: a file
+    beside it, or a module by its name."""
+    doc = yaml.safe_load(problem.read_text())
+    where = module.name if isinstance(module, Path) else module
+    doc["evaluators"][binding]["implementation"] = f"{where}:CellCount"
+    problem.write_text(yaml.safe_dump(doc))
+
+
+def probes_of(path: Path) -> tuple[str, ...]:
+    """The probes of the problem file ``path`` (:func:`write_problem`'s)."""
+    return tuple(
+        name for name in yaml.safe_load(path.read_text())["evaluators"] if name not in CELLS
+    )
 
 
 @pytest.fixture
 def session_of(problem: Path) -> Iterator[Opener]:
-    """Open sessions of ``problem`` (or ``path``) with ``test.cell_count``, and
-    ``test.worker_probe`` if it binds that, each closed after the test. Their stages are observed
-    at ``observe``, ``none`` by default: the fake ddsim of these tests waits for others by listing
-    a directory they change, which observation would rightly take for an input that changed."""
+    """Open sessions of ``problem`` (or ``path``), each closed after the test. Their stages are
+    observed at ``observe``, ``none`` by default: the fake ddsim of these tests waits for others
+    by listing a directory they change, which observation would rightly take for an input that
+    changed."""
     opened: list[EvaluationSession] = []
 
     def open_(
-        workers: int | str, path: Path = problem, observe: Observation = "none"
+        workers: int | str,
+        path: Path = problem,
+        observe: Observation = "none",
+        required: bool = True,
     ) -> EvaluationSession:
-        session = EvaluationSession.open(
-            path, classes_of(path), judgings=[GAMMA_CELLS], workers=workers, observe=observe
-        )
+        probes = probes_of(path)
+        judging = Judging(Criteria((*CELLS, *(probes if required else ()))))
+        session = EvaluationSession.open(path, judgings=[judging], workers=workers, observe=observe)
         opened.append(session)
         return session
 
@@ -198,8 +196,7 @@ def verified(outcome: RunOutcome) -> dict[str, Any]:
     """The summary on disk, which verifies as a record of its problem without the session."""
     summary = json.loads(outcome.summary_path.read_text())
     spec = load_problem(Path(summary["problem"]["path"]))
-    assessment = CheckedRecord.from_summary(spec, summary).assessment
-    assert (None if assessment is None else assessment.to_dict()) == summary["assessment"]
+    CheckedRecord.from_summary(spec, summary)
     return summary
 
 
@@ -210,9 +207,9 @@ def files_of(summary: dict[str, Any]) -> list[str]:
         for stage in sample["stages"].values():
             found += [output["path"] for output in stage["outputs"].values()]
             found += list(stage["logs"].values())
-        for evaluation in sample["evaluations"].values():
-            found += [artifact["path"] for artifact in evaluation["artifacts"].values()]
-            found += [evaluation["log"]] if evaluation["log"] else []
+    for evaluation in summary["evaluations"].values():
+        found += [artifact["path"] for artifact in evaluation["artifacts"].values()]
+        found += [evaluation["log"]] if evaluation["log"] else []
     return found
 
 
@@ -249,8 +246,7 @@ def test_the_evaluations_of_one_simulation_run_at_once_each_on_an_instance_it_ch
     outcome = evaluated(session_of(3, problem), {RADIUS: 450.0}, tmp_path / "a")
     assert outcome.candidate.status == "valid", outcome.candidate.message
     for name in names:
-        (measured,) = outcome.candidate.record(f"gamma/{name}").result.measurements
-        assert (measured.metric, measured.value) == ("checked", 1)
+        assert measured(outcome, name) == {"checked": 1}
     verified(outcome)
 
 
@@ -268,12 +264,12 @@ def test_a_task_that_sets_a_variable_in_its_worker_fails_its_candidate_and_ends_
     # one worker: without the check, b's simulation would run with MY_SCALE=2 under a's software
     probe(monkeypatch, **{"a.p": {"setenv": {"MY_SCALE": "2"}, "mark": str(marks / "a")}})
     session = session_of(1, problem)
-    message = r"gamma/p: the worker process that ran it no longer runs as .* differs in MY_SCALE"
+    message = r"p: the worker process that ran it no longer runs as .* differs in MY_SCALE"
     with pytest.raises(ProvenanceError, match=message):
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert not (tmp_path / "a" / "summary.json").exists()
     probe(monkeypatch, p={"mark": str(marks / "b")})
-    outcome = session.evaluate({RADIUS: 500.0}, tmp_path / "b", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 500.0}, tmp_path / "b", statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
     assert (marks / "a").read_text() != (marks / "b").read_text()  # another worker
     software = verified(outcome)["environment"]["observed"]["software"]
@@ -290,16 +286,14 @@ def test_what_an_evaluator_prints_in_a_worker_goes_to_its_log(
     stack.install(monkeypatch)
     probe(monkeypatch, p={"print": "measured in a worker"})
     outcome = evaluated(session_of(2, problem), {RADIUS: 450.0}, tmp_path / "a")
-    evaluation = verified(outcome)["samples"]["gamma"]["evaluations"]["p"]
-    own = accepted(tmp_path / "a", "samples/gamma/evaluators/p")
-    assert evaluation["log"] == f"samples/gamma/evaluators/p/attempts/{own.name}/evaluator.log"
+    evaluation = verified(outcome)["evaluations"]["p"]
+    own = accepted(tmp_path / "a", "evaluators/p")
+    assert evaluation["log"] == f"evaluators/p/attempts/{own.name}/evaluator.log"
     log = (tmp_path / "a" / evaluation["log"]).read_text()
     assert log == "measured in a worker\n" * 2
-    cells = verified(outcome)["samples"]["gamma"]["evaluations"]["test.cell_count"]
-    own = accepted(tmp_path / "a", "samples/gamma/evaluators/test.cell_count")
-    assert cells["log"] == (
-        f"samples/gamma/evaluators/test.cell_count/attempts/{own.name}/evaluator.log"
-    )
+    cells = verified(outcome)["evaluations"]["test.cell_count"]
+    own = accepted(tmp_path / "a", "evaluators/test.cell_count")
+    assert cells["log"] == (f"evaluators/test.cell_count/attempts/{own.name}/evaluator.log")
 
 
 def test_a_candidate_gives_the_same_record_with_one_job_and_with_four(
@@ -326,9 +320,9 @@ def test_a_candidate_gives_the_same_record_with_one_job_and_with_four(
         "backend": "process",
         "workers": 4,
     }
-    assert first["samples"]["gamma"]["evaluations"]["p"]["log"] is None
-    assert second["samples"]["gamma"]["evaluations"]["p"]["log"] is not None
-    assert first["status"] == "valid" and first["metrics"][0]["value"] == 2.0
+    assert first["evaluations"]["p"]["log"] is None
+    assert second["evaluations"]["p"]["log"] is not None
+    assert first["status"] == "valid" and measured(one, "test.cell_count") == {"cells": 2.0}
     # both verify without the session, and without an optimizer
     check = (
         "import json, sys\n"
@@ -338,8 +332,7 @@ def test_a_candidate_gives_the_same_record_with_one_job_and_with_four(
         "for path in sys.argv[1:]:\n"
         "    summary = json.load(open(path))\n"
         "    spec = load_problem(summary['problem']['path'])\n"
-        "    checked = CheckedRecord.from_summary(spec, summary)\n"
-        "    assert checked.assessment.to_dict() == summary['assessment']\n"
+        "    CheckedRecord.from_summary(spec, summary)\n"
     )
     paths = [str(one.summary_path), str(four.summary_path)]
     done = subprocess.run([sys.executable, "-c", check, *paths], capture_output=True, text=True)
@@ -438,10 +431,10 @@ def test_an_output_inside_a_recorded_run_directory_is_refused(
 ) -> None:
     stack.install(monkeypatch)
     session = session_of("inline")
-    recorded = session.evaluate({RADIUS: 300.0}, tmp_path / "a", statistics(session.spec))
+    recorded = evaluate_in(session, {RADIUS: 300.0}, tmp_path / "a", statistics(session.spec))
     for inside in (tmp_path / "a" / "b", tmp_path / "a" / "gamma" / "simulation" / "b"):
         with pytest.raises(RunError, match=r"inside .*the run directory of a recorded candidate"):
-            session.evaluate({RADIUS: 400.0}, inside, statistics(session.spec))
+            evaluate_in(session, {RADIUS: 400.0}, inside, statistics(session.spec))
         assert not inside.exists()
     assert verified(recorded)["candidate"] == {RADIUS: 300.0}  # left as it was
 
@@ -609,7 +602,7 @@ def test_a_simulation_on_several_threads_holds_as_many_workers(
     stack.install(monkeypatch, marks)
     session = session_of(2, problem)  # the gamma simulation takes both workers: it runs alone
     assert not [warning for warning in session.warnings if "threads" in warning]
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
     times = {name: (marks / f"b.{name}.started").stat().st_mtime_ns for name in ("gamma", "pion")}
     ended = {name: (marks / f"b.{name}.ended").stat().st_mtime_ns for name in times}
@@ -639,9 +632,11 @@ def test_each_task_records_its_own_peak_memory_in_reused_workers(
     stack.install(monkeypatch, marks, **{"a.gamma": {"allocate": 300}})
     probe(monkeypatch, **{"a.p": {"allocate": 200}})
     session = session_of(2, problem)
-    big = verified(session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)))
+    big = verified(evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)))
     # the same two workers, another geometry (the same one would reuse a's simulations)
-    small = verified(session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec)))
+    small = verified(
+        evaluate_in(session, {RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
+    )
     for summary in (big, small):
         for sample in ("gamma", "pion"):
             simulated = summary["samples"][sample]["stages"]["simulation"]["peak_memory_bytes"]
@@ -653,7 +648,7 @@ def test_each_task_records_its_own_peak_memory_in_reused_workers(
     }
     assert stages["a"] >= 300 * MIB > stages["b"] + 200 * MIB  # ddsim, and only ddsim
     probed = {
-        run: summary["samples"]["gamma"]["evaluations"]["p"]["peak_memory_bytes"]
+        run: summary["evaluations"]["p"]["peak_memory_bytes"]
         for run, summary in (("a", big), ("b", small))
     }
     assert probed["a"]["process"] >= 200 * MIB > probed["b"]["process"] + 100 * MIB
@@ -678,7 +673,7 @@ def test_with_one_job_the_session_records_its_own_peak_memory(
         for sample in ("gamma", "pion")
     }
     assert memory["gamma"]["program"] >= told * MIB > memory["pion"]["program"]
-    assert summary["samples"]["gamma"]["evaluations"]["test.cell_count"]["peak_memory_bytes"][
+    assert summary["evaluations"]["test.cell_count"]["peak_memory_bytes"][
         "process"
     ] == pytest.approx(memory["pion"]["process"], rel=0.5)  # this process, not ddsim
 
@@ -686,39 +681,29 @@ def test_with_one_job_the_session_records_its_own_peak_memory(
 # --- what fails where ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("told", "error"), [("raise", "ValueError: "), ("contract", "evaluate() failed: ")]
-)
-def test_an_exception_in_a_worker_stops_its_candidate_with_its_traceback(
-    tmp_path: Path,
-    doc: dict[str, Any],
-    session_of: Opener,
-    monkeypatch: pytest.MonkeyPatch,
-    told: str,
-    error: str,
+def test_an_exception_in_a_worker_fails_its_measurement_with_its_traceback(
+    tmp_path: Path, doc: dict[str, Any], session_of: Opener, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
     stack.install(monkeypatch)
-    probe(monkeypatch, **{"a.p": {told: "no measurement here"}})
-    session = session_of(2, problem)
-    with pytest.raises(EvaluationContractError, match="no measurement here") as raised:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    # the line of the evaluator, and where the traceback is
-    message = str(raised.value)
-    said = re.search(r"\((/.*worker_probe\.py):(\d+)\); see (.*/evaluator\.log)$", message)
-    assert said is not None and f"{error}no measurement here" in message
-    line = Path(said[1]).read_text().splitlines()[int(said[2]) - 1]
-    assert "raise " in line or "EvaluationContractError" in line
-    log = (tmp_path / "a" / said[3]).read_text()
-    assert log.startswith("Traceback") and f"line {said[2]}, in evaluate" in log
-    cause = raised.value.__cause__
-    assert isinstance(cause, _worker.RemoteTraceback) and "worker_probe.py" in str(cause)
-    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
-    # the session goes on, with the same worker processes
-    assert (
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec)).candidate.status
-        == "valid"
+    probe(monkeypatch, **{"a.p": {"raise": "no measurement here"}})
+    session = session_of(2, problem, required=False)
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    (failed,) = outcome.candidate.diagnostics
+    assert (failed.id.label, failed.status) == ("p", "failed")
+    # the line of the measurement, its file as the study names it, and its traceback in its log
+    said = re.search(
+        r"ValueError: no measurement here \(([^/()]*measured\.py):(\d+)\)$", failed.message or ""
     )
+    assert said is not None, failed.message
+    assert "raise " in (tmp_path / said[1]).read_text().splitlines()[int(said[2]) - 1]
+    log = tmp_path / "a" / verified(outcome)["evaluations"]["p"]["log"]
+    assert (
+        log.read_text().startswith("Traceback") and f"line {said[2]}, in measure" in log.read_text()
+    )
+    # the session goes on, with the same worker processes
+    again = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
+    assert again.candidate.status == "valid"
 
 
 @needs_tracing
@@ -744,7 +729,7 @@ def test_two_stages_of_a_candidate_that_read_an_input_as_two_files_refuse_its_re
     session = session_of(2, observe="files")
     # pion began before the change: what it read is not known, and the change is seen at publish
     with pytest.raises(ProvenanceError, match=re.escape(str(calibration))):
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     changing.join()
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
@@ -851,11 +836,11 @@ def test_a_process_killed_from_outside_once_runs_again_as_a_new_attempt(
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
     _kill(monkeypatch, marks, killed, tmp_path / "killed-once")
     session = session_of(workers, problem, observe)
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
     summary = verified(outcome)
     task = (
-        summary["samples"]["gamma"]["evaluations"]["p"]
+        summary["evaluations"]["p"]
         if "evaluation" in killed
         else summary["samples"]["gamma"]["stages"]["simulation"]
     )
@@ -863,9 +848,7 @@ def test_a_process_killed_from_outside_once_runs_again_as_a_new_attempt(
     assert lost["cause"] == "unexplained" and _KILLS[killed][1] in lost["message"]
     assert lost["attempt"] != task["attempt"]
     assert task["ran"]["host"]
-    directory = (
-        "samples/gamma/evaluators/p" if "evaluation" in killed else "samples/gamma/simulation"
-    )
+    directory = "evaluators/p" if "evaluation" in killed else "samples/gamma/simulation"
     left = json.loads(
         (outcome.run_dir / directory / "attempts" / f"{lost['attempt']}.outcome.json").read_text()
     )
@@ -887,15 +870,15 @@ def test_a_process_always_killed_from_outside_stops_its_candidate_without_a_reco
     # no verdict without evidence: a task whose every attempt is killed from outside never
     # fails, not even a diagnostic; its candidate stops without a record, for its caller to
     # evaluate again, and the session goes on
-    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",), required=required)
+    problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
     _kill(monkeypatch, marks, killed, None)
-    session = session_of(2, problem)
+    session = session_of(2, problem, required=required)
     with pytest.raises(UnexplainedLossError, match="attempt 3; the 2 before it lost too") as raised:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert _KILLS[killed][1] in str(raised.value)
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
     assert eventually(lambda: not any(alive(pid) for pid in stack.started(marks).values()))
-    again = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
+    again = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert again.candidate.status == "valid", again.candidate.message
 
 
@@ -951,7 +934,7 @@ def test_a_worker_that_cannot_be_started_loses_its_attempt_and_fails_nothing(
         return spawn(self)
 
     monkeypatch.setattr(_process.ProcessBackend, "_spawn", spawning)
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
     (lost,) = _lost_in(verified(outcome))
     assert lost["cause"] == "infrastructure"
@@ -993,10 +976,10 @@ def test_a_run_directory_that_cannot_be_written_loses_the_candidate_and_fails_no
 
     monkeypatch.setattr(where, name, failing)
     with pytest.raises(UnfencedLossError, match=says) as raised:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert "Input/output error" in str(raised.value) and failed
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
-    again = session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
+    again = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert again.candidate.status == "valid", again.candidate.message
 
 
@@ -1017,13 +1000,13 @@ def test_a_process_that_crashes_on_its_own_fails_its_task(
         stack.install(monkeypatch)
         probe(monkeypatch, **{"a.p": {"crash": True}})
     session = session_of(2, problem)
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "failed"
     summary = verified(outcome)
     task = (
         summary["samples"]["gamma"]["stages"]["simulation"]
         if crashed == "ddsim"
-        else summary["samples"]["gamma"]["evaluations"]["p"]
+        else summary["evaluations"]["p"]
     )
     assert task["status"] == "failed" and "SIGSEGV" in task["message"]
     assert "lost" not in task
@@ -1037,7 +1020,7 @@ def test_a_worker_that_died_while_idle_is_replaced_without_failing_a_task(
     (idle,) = stack.workers()  # the one the session started when it opened
     os.kill(idle, signal.SIGKILL)
     assert eventually(lambda: not alive(idle))
-    outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
 
 
@@ -1076,84 +1059,10 @@ def test_closing_stops_every_worker_and_simulation_still_running(
     assert list(evaluations) == []
     # a closed session starts new workers when it evaluates again
     assert (
-        session.evaluate({RADIUS: 450.0}, tmp_path / "c", statistics(session.spec)).candidate.status
+        evaluate_in(
+            session, {RADIUS: 450.0}, tmp_path / "c", statistics(session.spec)
+        ).candidate.status
         == "valid"
-    )
-
-
-@pytest.mark.parametrize(
-    "signum",
-    [pytest.param(signal.SIGINT, id="SIGINT"), pytest.param(signal.SIGTERM, id="SIGTERM")],
-)
-def test_interrupting_the_command_leaves_no_worker_nor_simulation(
-    tmp_path: Path,
-    problem: Path,
-    marks: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    signum: signal.Signals,
-) -> None:
-    stack.install(monkeypatch, marks, **{"*": {"sleep": 600}})
-    path = os.pathsep.join(
-        [str(stack.FAKE_STACK / "python"), str(REPO), os.environ.get("PYTHONPATH", "")]
-    )
-    command = [*K4OPT, "evaluate", str(evaluation_study(problem))]
-    command += [
-        "--evaluator",
-        f"test.cell_count={CELL_COUNT}",
-        "--param",
-        f"{RADIUS}=450",
-        "--workers",
-        "2",
-    ]
-    command += ["--output", str(tmp_path / "a")]
-    process = subprocess.Popen(
-        command, env=os.environ | {"PYTHONPATH": path}, stderr=subprocess.PIPE
-    )
-    try:
-        assert eventually(lambda: len(stack.started(marks)) == 2), process.stderr
-        running = stack.workers(process.pid)
-        sleeping = list(stack.started(marks).values())
-        assert len(running) == 2
-        process.send_signal(signum)
-        process.wait(timeout=30)
-    finally:
-        process.kill()
-        process.wait()
-        assert process.stderr is not None
-        process.stderr.close()
-    assert eventually(lambda: not any(alive(pid) for pid in [*running, *sleeping]))
-    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
-
-
-def test_the_command_evaluates_with_several_workers(
-    tmp_path: Path,
-    problem: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    stack.install(monkeypatch, **{"pion": {"allocate": 300}})
-    output = tmp_path / "a"
-    argv = [
-        "evaluate",
-        str(evaluation_study(problem)),
-        "--evaluator",
-        f"test.cell_count={CELL_COUNT}",
-        "--param",
-        f"{RADIUS}=450",
-    ]
-    assert main([*argv, "--workers", "2", "--output", str(output)]) == 0, capsys.readouterr().err
-    if sys.platform.startswith("linux"):  # the task that needs most: the pions' ddsim
-        line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("memory:"))
-        assert " per task (estimate), for pion/simulation (k4opt " in line and ", ddsim 3" in line
-    summary = json.loads((output / SUMMARY_NAME).read_text())
-    assert summary["environment"]["observed"]["execution"] == {
-        "backend": "process",
-        "workers": 2,
-    }
-    assert stack.workers() == []  # the command's session closed its workers
-    assert main([*argv, "--workers", "0", "--output", str(tmp_path / "b")]) == 1
-    assert (
-        "workers must be a positive integer, 'auto' or 'inline', got 0" in capsys.readouterr().err
     )
 
 
@@ -1168,21 +1077,21 @@ def test_a_worker_runs_with_what_the_session_identified_not_what_a_library_set_b
     # ROOT's interpreter sets CLING_PREBUILT_MODULE_PATH so, once the coordinator used it; a
     # session starts one worker when it opens, which refuses another environment than its own
     with set_beneath_python("CLING_PREBUILT_MODULE_PATH", "/cvmfs/root/lib:"):
-        EvaluationSession.open(problem, {"test.cell_count": cell_count()}, workers=2).close()
+        EvaluationSession.open(problem, workers=2).close()
 
 
 def test_a_worker_whose_evaluator_sets_a_variable_when_imported_refuses_to_start(
     tmp_path: Path, problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = REPO / "tests" / "support" / "cell_count.py"
+    source = REPO / "tests" / "support" / "measured.py"
     module = tmp_path / "count_setting_a_variable.py"
     setting = 'import os\nos.environ["IMPORTED_IN"] = str(os.getpid())\n'
     module.write_text(setting + source.read_text())
     monkeypatch.setenv("IMPORTED_IN", "")  # restored after the test, whatever the import sets
-    implementation = load_evaluator(f"{module}:CellCount")  # here, with this process's id
+    implemented(problem, module)  # here, with this process's id
     message = "once it loaded the evaluators: its software differs: .* differs in IMPORTED_IN"
     with pytest.raises(RunError, match=message):
-        EvaluationSession.open(problem, {"test.cell_count": implementation}, workers=2)
+        EvaluationSession.open(problem, workers=2)
     assert stack.workers() == []
 
 
@@ -1190,7 +1099,7 @@ def test_a_worker_rebuilds_the_session_from_plain_data(
     problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sys, "path", list(sys.path))  # which a worker takes the session's of
-    with EvaluationSession.open(problem, {"test.cell_count": cell_count()}) as session:
+    with EvaluationSession.open(problem) as session:
         environment = session.identity()["environment"]
         assert isinstance(environment, dict)
         described = _worker.session_spec(
@@ -1251,12 +1160,12 @@ def test_a_worker_that_crashes_while_it_sets_up_loses_its_attempt_and_fails_noth
     stack.install(monkeypatch)
     marker = tmp_path / "crash"
     crashing = tmp_path / "crashing_count.py"
-    source = (REPO / "tests" / "support" / "cell_count.py").read_text()
+    source = (REPO / "tests" / "support" / "measured.py").read_text()
     crashing.write_text(CRASHING.format(parent=os.getpid(), marker=str(marker)) + source)
-    implementation = load_evaluator(f"{crashing}:CellCount")
-    with EvaluationSession.open(problem, {"test.cell_count": implementation}, workers=2) as session:
+    implemented(problem, crashing)
+    with EvaluationSession.open(problem, workers=2) as session:
         marker.touch()  # the second worker starts once both simulations are ready, and crashes
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         assert outcome.candidate.status == "valid", outcome.candidate.message
         assert not marker.exists()  # a worker did crash as it was set up
         (lost,) = _lost_in(verified(outcome))
@@ -1272,23 +1181,23 @@ def test_a_worker_that_hangs_while_it_sets_up_is_stopped(
     stack.install(monkeypatch)
     marker = tmp_path / "hang"
     hanging = tmp_path / "hanging_count.py"
-    source = (REPO / "tests" / "support" / "cell_count.py").read_text()
+    source = (REPO / "tests" / "support" / "measured.py").read_text()
     hanging.write_text(HANGING.format(parent=os.getpid(), marker=str(marker)) + source)
-    implementation = load_evaluator(f"{hanging}:CellCount")
+    implemented(problem, hanging)
     message = r"a worker process did not set up the session within 2 s .* and was stopped"
     if hangs == "the first worker":
         marker.touch()
         monkeypatch.setattr(_process, "_SETUP", 2.0)
         with pytest.raises(RunError, match=message):
-            EvaluationSession.open(problem, {"test.cell_count": implementation}, workers=2)
+            EvaluationSession.open(problem, workers=2)
         assert stack.workers() == []
         return
-    with EvaluationSession.open(problem, {"test.cell_count": implementation}, workers=2) as session:
+    with EvaluationSession.open(problem, workers=2) as session:
         marker.touch()  # the second worker starts once both simulations are ready
         monkeypatch.setattr(_process, "_SETUP", 2.0)
         # a worker that never sets up says nothing about the candidate: it is stopped, the
         # attempt it was to run is lost, and its task runs again, on the worker that works
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         assert outcome.candidate.status == "valid", outcome.candidate.message
         lost = [each for each in _lost_in(verified(outcome)) if re.search(message, each["message"])]
         assert lost and all(each["cause"] == "unexplained" for each in lost)
@@ -1325,11 +1234,13 @@ def test_a_task_that_cannot_be_sent_whole_stops_its_candidate_and_its_worker(
     monkeypatch.setattr(Connection, "send", stalled)
     message = r"geometry could not be sent to its worker process \(.*\); the worker was stopped"
     with pytest.raises(RunError, match=message):
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert not alive(ready)  # never written to again, and stopped
     monkeypatch.setattr(Connection, "send", sent)
     assert (
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec)).candidate.status
+        evaluate_in(
+            session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec)
+        ).candidate.status
         == "valid"
     )
 
@@ -1345,12 +1256,14 @@ def test_a_worker_that_sends_part_of_an_answer_is_stopped_with_its_candidate(
     probe(monkeypatch, **{"a.p": {"stall": True}})
     monkeypatch.setattr(_process, "_MESSAGE", 1.0)  # taken by each worker as it starts
     session = session_of(2, problem)
-    message = r"gamma/p: a worker process sent part of an answer and nothing more for 1 s"
+    message = r"p: a worker process sent part of an answer and nothing more for 1 s"
     with pytest.raises(RunError, match=message):
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
     assert (
-        session.evaluate({RADIUS: 450.0}, tmp_path / "b", statistics(session.spec)).candidate.status
+        evaluate_in(
+            session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec)
+        ).candidate.status
         == "valid"
     )
 
@@ -1373,29 +1286,6 @@ def test_a_worker_found_dead_as_its_setup_deadline_passes_is_ended_once(tmp_path
     assert backend._workers == []
 
 
-@pytest.mark.parametrize("workers", [1, 2, "auto"])
-def test_an_evaluator_a_worker_cannot_load_again_is_refused_when_the_session_opens(
-    problem: Path, workers: int | str
-) -> None:
-    # never evaluated inline instead: the session runs where it was asked to, or not at all
-    with pytest.raises(RunError, match=r"was not loaded that way by k4opt\.evaluation.*inline"):
-        EvaluationSession.open(problem, {"test.cell_count": fresh(cell_count())}, workers=workers)  # type: ignore[arg-type]
-    assert stack.workers() == []
-
-
-def test_a_class_that_was_not_loaded_from_its_file_evaluates_inline(
-    tmp_path: Path, problem: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    stack.install(monkeypatch)
-    with EvaluationSession.open(problem, {"test.cell_count": fresh(cell_count())}) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    assert outcome.candidate.status == "valid", outcome.candidate.message
-    assert outcome.summary["environment"]["observed"]["execution"] == {
-        "backend": "inline",
-    }  # type: ignore[index]
-    assert stack.workers() == []
-
-
 @pytest.mark.parametrize(
     "differs", ["evaluator file", "evaluator helper", "k4opt code", "KEY4HEP_STACK", "a variable"]
 )
@@ -1406,7 +1296,7 @@ def test_a_worker_that_would_not_run_what_the_session_runs_refuses_to_start(
     request: pytest.FixtureRequest,
     differs: str,
 ) -> None:
-    source = REPO / "tests" / "support" / "cell_count.py"
+    source = REPO / "tests" / "support" / "measured.py"
     # one name per file: a module is imported once per path, and a test's directory may be
     # another's again once that one passed
     edited = tmp_path / f"edited_count_{differs.replace(' ', '_')}.py"
@@ -1414,8 +1304,9 @@ def test_a_worker_that_would_not_run_what_the_session_runs_refuses_to_start(
     helper.write_text("value = 1\n")
     edited.write_text(f"import {helper.stem}\n" + source.read_text())
     request.addfinalizer(lambda: sys.modules.pop(helper.stem, None))
-    implementation = load_evaluator(f"{edited}:CellCount")
-    changed = rf"evaluator {edited}:CellCount: {edited} or a module it imports changed after the"
+    implemented(problem, edited)
+    load_measurement(f"{edited}:CellCount")  # as the session loads it, before it changes
+    changed = "changed"
     if differs == "evaluator file":
         edited.write_text(edited.read_text() + "# edited after it was loaded\n")
         message = changed
@@ -1446,8 +1337,8 @@ def test_a_worker_that_would_not_run_what_the_session_runs_refuses_to_start(
             ),
         )
         message = "does not run as the session: KEY4HEP_STACK is .*, not '/other/stack'"
-    with pytest.raises(RunError, match=message):
-        EvaluationSession.open(problem, {"test.cell_count": implementation}, workers=2)
+    with pytest.raises(K4OptError, match=message):
+        EvaluationSession.open(problem, workers=2)
     assert stack.workers() == []
 
 
@@ -1459,12 +1350,12 @@ def test_workers_refuse_an_evaluator_whose_code_here_is_not_known(
     module = "count_through_a_hook"
     request.addfinalizer(lambda: sys.modules.pop(module, None))
     file = tmp_path / f"{module}.py"
-    file.write_bytes((REPO / "tests" / "support" / "cell_count.py").read_bytes())
+    file.write_bytes((REPO / "tests" / "support" / "measured.py").read_bytes())
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(sys, "meta_path", [FromFile(module, file), *sys.meta_path])
-    implementation = load_evaluator(f"{module}:CellCount")
+    implemented(problem, module)
     with pytest.raises(RunError, match="the code it runs here is not known to be the source"):
-        EvaluationSession.open(problem, {"test.cell_count": implementation}, workers=2)
+        EvaluationSession.open(problem, workers=2)
     assert stack.workers() == []
 
 
@@ -1554,9 +1445,7 @@ def test_concurrent_candidates_each_run_with_their_own_stage_options(
     radii = {"a": 300.0, "b": 400.0, "c": 500.0, "d": 350.0}
     requests = [RunRequest({RADIUS: r}, tmp_path / n, BOTH, {"name": n}) for n, r in radii.items()]
     with (  # unobserved: the fake ddsim waits for the other by listing a directory it changes
-        EvaluationSession.open(
-            path, {"test.cell_count": cell_count()}, workers=2, observe="none"
-        ) as session,
+        EvaluationSession.open(path, workers=2, observe="none") as session,
         session.evaluate_each(requests) as evaluations,
     ):
         ended = list(evaluations)

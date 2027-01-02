@@ -64,12 +64,6 @@ def unreadable(message: str, error: OSError) -> IncludeError:
     return (IncludeIOError if is_io_failure(error) else IncludeError)(message)
 
 
-def parse_xml_file(path: Path, *, label: str | None = None) -> etree._ElementTree:
-    """Parse the XML file at ``path``."""
-    label = label or str(path)
-    return parse_xml_bytes(read_xml_file(path, label=label), label=label)
-
-
 def element_locator(tree: etree._ElementTree, element: etree._Element) -> str:
     """Return the structural XPath identifying ``element`` within ``tree``."""
     return tree.getpath(element)

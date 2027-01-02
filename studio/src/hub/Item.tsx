@@ -135,9 +135,7 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
         </header>
         {geometry !== null && <Nominal key={geometry} geometry={geometry} />}
       </div>
-      {entry.kind === "evaluator" && (
-        <EvaluatorPage hub={hub} evaluator={entry} theme={theme} onGo={onGo} />
-      )}
+      {entry.kind === "evaluator" && <EvaluatorPage hub={hub} evaluator={entry} onGo={onGo} />}
       {entry.kind === "problem" && (
         <ProblemPage hub={hub} problem={entry} theme={theme} onGo={onGo} />
       )}
@@ -222,21 +220,13 @@ function Lead(props: { hub: Hub; entry: Entry; onGo: (search: string) => void })
                 Method and checks
               </a>
             </Named>
-            <PublishedResults
-              names={problemsOf(hub, entry).flatMap(({ name }) => name ?? [])}
-              onGo={onGo}
-            />
+            <PublishedResults names={problemsOf(hub, entry).map(({ key }) => key)} onGo={onGo} />
           </Facts>
         </>
       );
     case "problem":
       return (
         <Facts>
-          {entry.name !== null && (
-            <Named name="Name">
-              <code>{entry.name}</code>
-            </Named>
-          )}
           <Named name="Source">
             <Source hub={hub} file={entry.key} />
           </Named>
@@ -247,7 +237,7 @@ function Lead(props: { hub: Hub; entry: Entry; onGo: (search: string) => void })
   }
 }
 
-/** Leads from a study to the published ones of the problems it is about, by their `names`. */
+/** Leads from a study to the published ones of the problems it is about, by their files `names`. */
 function PublishedResults({ names, onGo }: { names: string[]; onGo: (search: string) => void }) {
   if (names.length === 0) return null;
   const to = resultsWith("problem", names);
@@ -255,7 +245,7 @@ function PublishedResults({ names, onGo }: { names: string[]; onGo: (search: str
     <Named name="Results">
       <a
         href={to}
-        title="Published studies of the same problem, by its name. Their code may differ."
+        title="Published studies of the same problem file. Their code may differ."
         onClick={(event) => {
           if (isPlain(event)) follow(event, () => onGo(to));
         }}
@@ -345,68 +335,54 @@ function ToConnections(props: { hub: Hub; entry: Entry; onGo: (search: string) =
   );
 }
 
-// ------------------------------------------------------------------------------------- evaluators
+// ----------------------------------------------------------------------------------- measurements
 
-function EvaluatorPage(props: {
-  hub: Hub;
-  evaluator: Evaluator;
-  theme: Theme;
-  onGo: (search: string) => void;
-}) {
-  const { hub, evaluator, theme, onGo } = props;
+function EvaluatorPage(props: { hub: Hub; evaluator: Evaluator; onGo: (search: string) => void }) {
+  const { hub, evaluator, onGo } = props;
   const others = hub.evaluators.filter((each) => each !== evaluator);
   const names = new Map(others.map(({ name, key }) => [name, key]));
   return (
-    <>
-      <Labels hub={hub} evaluator={evaluator} onList={(to) => onGo(linkToHub(to))} />
-      {evaluator.map && (
-        <Section title="How it works">
-          <PlanMap plan={evaluator.map} theme={theme} />
-        </Section>
-      )}
-      <div className="hub-columns">
-        <div>
-          {evaluator.applies !== null && (
-            <div className="hub-folds">
-              <Fold title="Applicability">
-                <Prose text={evaluator.applies} names={names} />
-              </Fold>
-            </div>
-          )}
-          <Section title="Use it">
-            <Usage hub={hub} evaluator={evaluator} />
-          </Section>
-          <Section title="Metrics">
-            <Metrics hub={hub} evaluator={evaluator} />
-          </Section>
+    <div className="hub-columns">
+      <div>
+        {evaluator.applies !== null && (
           <div className="hub-folds">
-            {evaluator.settings.length > 0 && <Settings evaluator={evaluator} />}
-            <Texts title="Diagnostics" held={evaluator.diagnostics} />
-            <Texts title="Output files" held={evaluator.artifacts} />
-            <SourceCode
-              hub={hub}
-              file={evaluator.file}
-              parts={evaluator.helpers}
-              partsAre="Helper code it imports"
-              importedBy={(part) =>
-                hub.evaluators.filter((each) => each !== evaluator && each.helpers.includes(part))
-              }
-            />
+            <Fold title="Applicability">
+              <Prose text={evaluator.applies} names={names} />
+            </Fold>
           </div>
-        </div>
-        <aside>
-          <Section title="Used in" id={CONNECTIONS}>
-            <UsedIn hub={hub} entry={evaluator} />
-          </Section>
-          <Results
-            facet="evaluator"
-            name={evaluator.class}
-            isUnused={usesOf(hub, evaluator.key).problems.length === 0}
-            onGo={onGo}
+        )}
+        <Section title="Use it">
+          <Usage evaluator={evaluator} />
+        </Section>
+        <Section title="Metrics">
+          <Metrics evaluator={evaluator} />
+        </Section>
+        <div className="hub-folds">
+          {evaluator.settings.length > 0 && <Settings evaluator={evaluator} />}
+          <Texts title="Output files" held={evaluator.artifacts} />
+          <SourceCode
+            hub={hub}
+            file={evaluator.file}
+            parts={evaluator.helpers}
+            partsAre="Helper code it imports"
+            importedBy={(part) =>
+              hub.evaluators.filter((each) => each !== evaluator && each.helpers.includes(part))
+            }
           />
-        </aside>
+        </div>
       </div>
-    </>
+      <aside>
+        <Section title="Used in" id={CONNECTIONS}>
+          <UsedIn hub={hub} entry={evaluator} />
+        </Section>
+        <Results
+          facet="evaluator"
+          name={evaluator.class}
+          isUnused={usesOf(hub, evaluator.key).problems.length === 0}
+          onGo={onGo}
+        />
+      </aside>
+    </div>
   );
 }
 
@@ -429,7 +405,7 @@ function Results(props: {
           if (isPlain(event)) follow(event, () => onGo(to));
         }}
       >
-        Published studies with this {facet === "evaluator" ? "class" : "name"}
+        Published studies with this {facet === "evaluator" ? "class" : "file"}
         <Icon name="next" />
       </a>
       <p className="hub-hint">
@@ -438,39 +414,6 @@ function Results(props: {
           : "Their code may differ."}
       </p>
     </Section>
-  );
-}
-
-/** What an evaluator is for, as k4OptHub labels it: each label finds the others with it. */
-function Labels(props: { hub: Hub; evaluator: Evaluator; onList: (to: ListLink) => void }) {
-  const { hub, evaluator, onList } = props;
-  if (evaluator.labels.length === 0) return null;
-  return (
-    <dl className="hub-labels">
-      {evaluator.labels.map(({ group, labels }) => (
-        <div key={group} data-tone={hub.groups.indexOf(group) % 4}>
-          <dt>{group}</dt>
-          <dd>
-            {labels.map((label) => {
-              const to: ListLink = { query: label, kind: "evaluator" };
-              return (
-                <a
-                  key={label}
-                  className="hub-label"
-                  href={linkToHub(to)}
-                  title={`Evaluators for “${label}”`}
-                  onClick={(event) => {
-                    if (isPlain(event)) follow(event, () => onList(to));
-                  }}
-                >
-                  {label}
-                </a>
-              );
-            })}
-          </dd>
-        </div>
-      ))}
-    </dl>
   );
 }
 
@@ -485,25 +428,16 @@ function Fold({ title, n, children }: { title: string; n?: number | string; chil
   );
 }
 
-/** What a problem writes to use `evaluator`, and what goes in the blanks. */
-function Usage({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
+/** What a study writes to use `evaluator`, and what goes in the blanks. */
+function Usage({ evaluator }: { evaluator: Evaluator }) {
   const code = useRef<HTMLElement>(null);
-  const { text, blanks, reads } = usageOf(hub, evaluator);
+  const { text, blanks } = usageOf(evaluator);
   return (
     <>
-      {reads.map((each) => (
-        <p key={each.key} className="hub-first">
-          It works on the results of{" "}
-          <a href={linkToHub({ key: each.key })} data-key={each.key}>
-            {each.title}
-          </a>
-          : add that one to your problem too.
-        </p>
-      ))}
       <div className="hub-code">
         <header>
           <span>
-            In a problem file of k4OptHub, under <code>evaluators:</code>
+            In a study or a problem file, under <code>measurements:</code>
           </span>
           <CopyText isMain text={text} label="Copy" name="The YAML" source={code} />
         </header>
@@ -552,16 +486,8 @@ function Texts({ title, held }: { title: string; held: Described[] }) {
   );
 }
 
-function Metrics({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
+function Metrics({ evaluator }: { evaluator: Evaluator }) {
   const { metrics } = evaluator;
-  const own = new Set(metrics.map(({ name }) => name));
-  // those the settings of a problem add, which differ from problem to problem
-  const added = new Set(
-    hub.problems
-      .flatMap(({ bindings }) => bindings.filter((each) => each.evaluator === evaluator.key))
-      .flatMap((binding) => binding.metrics.map(({ name }) => name))
-      .filter((name) => !own.has(name)),
-  );
   return (
     <>
       <ul className="hub-metrics">
@@ -574,40 +500,18 @@ function Metrics({ hub, evaluator }: { hub: Hub; evaluator: Evaluator }) {
             <span>{unitText(unit)}</span>
           </li>
         ))}
-        {evaluator.metricPatterns.map(({ name, about }) => (
-          <li key={name}>
-            <div>
-              <code>{name}</code>
-              <p>{about}</p>
-            </div>
-          </li>
-        ))}
       </ul>
-      {metrics.length === 0 && !evaluator.namesMetrics && (
-        <p className="hub-hint">It declares no metrics.</p>
-      )}
-      {evaluator.namesMetrics && (
-        <p className="hub-hint">
-          Its settings add further ones
-          {added.size > 0 && ", such as "}
-          {[...added].slice(0, 3).map((name, i) => (
-            <Fragment key={name}>
-              {i > 0 && ", "}
-              <code>{name}</code>
-            </Fragment>
-          ))}
-          .
-        </p>
-      )}
+      {metrics.length === 0 && <p className="hub-hint">It declares no metrics.</p>}
     </>
   );
 }
 
 const isEmpty = (value: string | null) => value === null || /^(null|""|\[\]|\{\})?$/.test(value);
 
-/** What a setting is where a problem says nothing: `2 mm`, `none, in GeV` or `required`. */
+/** What a setting is where a study says nothing: `2 mm` as the class writes it, `none, in GeV` or
+ * `required`. */
 function defaultOf({ required, unit, default: value }: Evaluator["settings"][number]): string {
-  if (!required && !isEmpty(value)) return unit === null ? `${value}` : `${value} ${unit}`;
+  if (!required && value !== null && !isEmpty(value)) return value;
   return `${required ? "required" : "none"}${unit === null ? "" : `, in ${unit}`}`;
 }
 
@@ -712,7 +616,7 @@ function ProblemPage(props: {
           <Section title="Made of">
             <MadeOfProblem hub={hub} problem={problem} />
           </Section>
-          {problem.name !== null && <Results facet="problem" name={problem.name} onGo={onGo} />}
+          <Results facet="problem" name={problem.key} onGo={onGo} />
         </aside>
       </div>
     </>
@@ -872,11 +776,7 @@ function StudyPage(props: {
         title="Run it"
         about={
           <>
-            <a
-              href="https://key4hep.github.io/k4Opt/hub/run-a-study/"
-              target="_blank"
-              rel="noreferrer"
-            >
+            <a href="https://github.com/key4hep/k4OptHub#readme" target="_blank" rel="noreferrer">
               In a k4OptHub checkout
             </a>
             . Add --workers N for N tasks at once; each needs its own memory.

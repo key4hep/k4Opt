@@ -1,0 +1,9 @@
+k4opt: 1
+title: Single muons at two angles
+
+samples:
+  muons:
+    particle: mu-
+    momentum: [1 GeV, 2 GeV, 5 GeV, 10 GeV, 20 GeV, 50 GeV, 100 GeV]
+    theta: [{min: 88.5 deg, max: 89.5 deg}, {min: 29.5 deg, max: 30.5 deg}]
+    distribution: uniform

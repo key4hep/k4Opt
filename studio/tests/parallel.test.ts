@@ -37,25 +37,16 @@ type Any = any;
 /** A made-up study of as many parameters and objectives as asked for. */
 function wide(parameters: number, objectives: number) {
   const data: Any = structuredClone(grid);
-  const { definition } = data.study.problem;
   const names = Array.from({ length: parameters }, (_, at) => `p${at}`);
-  const [cell] = Object.values(definition.parameters);
-  definition.parameters = Object.fromEntries(
-    names.map((name) => [name, { ...(cell as object), title: undefined }]),
-  );
-  data.study.scope.searched = names;
-  data.study.optimization.parameters = {};
-  const [goal] = data.study.optimization.objectives;
+  const [cell] = data.parameters;
+  data.parameters = names.map((name) => ({ ...cell, name, title: null, values: null }));
   const of = (held: Any) =>
-    Array.from({ length: objectives }, (_, at) => ({
-      ...held,
-      metric: `m${at}`,
-      title: undefined,
-    }));
-  data.study.optimization.objectives = of(goal);
-  for (const trial of data.trials) {
-    trial.candidate = Object.fromEntries(names.map((name, at) => [name, trial.number + at]));
-    trial.assessment.objectives = of(trial.assessment.objectives[0]);
+    Array.from({ length: objectives }, (_, at) => ({ ...held, name: `m${at}` }));
+  data.objectives = of(data.objectives[0]);
+  for (const trial of data.candidates) {
+    trial.values = Object.fromEntries(names.map((name, at) => [name, trial.number + at]));
+    trial.objectives = of(trial.objectives[0]);
+    trial.measured = []; // only what is judged
   }
   return readResults(data);
 }
@@ -93,7 +84,7 @@ describe.each([
     const key = shadeOf(quantities);
     const quantity = quantities.find((q) => q.key === key);
     const shaded = parallelOf(results, quantities, axesOf(quantities), key);
-    const feasible = shaded.lines.filter((line) => line.trial.outcome === "feasible");
+    const feasible = shaded.lines.filter((line) => line.trial.outcome === "complete");
     expect(feasible.map((line) => quantity?.value(line.trial))).toEqual(figure.colors);
     expect(shaded.scale?.wanted).toBe(figure.isReversed ? "low" : "high");
     const best = (figure.isReversed ? Math.min : Math.max)(...figure.colors);
@@ -102,7 +93,7 @@ describe.each([
   });
 
   it("have the values k4opt gives the feasible trials, each at its place", () => {
-    const feasible = lines.lines.filter((line) => line.trial.outcome === "feasible");
+    const feasible = lines.lines.filter((line) => line.trial.outcome === "complete");
     expect(feasible.map((line) => line.trial.number)).toEqual(figure.trials);
     for (const [at, axis] of lines.axes.entries()) {
       const quantity = quantities.find((q) => q.key === axis.key);
@@ -169,8 +160,8 @@ describe("the axes", () => {
   it("tell values close together apart, in as many digits as it takes", () => {
     const ticksOf = (values: number[]) => {
       const data: Any = structuredClone(grid);
-      for (const [at, trial] of data.trials.entries())
-        trial.candidate.ecal_cell_size = values[at % values.length];
+      for (const [at, trial] of data.candidates.entries())
+        trial.values.ecal_cell_size = values[at % values.length];
       const results = readResults(data);
       const quantities = quantitiesOf(results);
       const { axes, lines } = parallelOf(results, quantities, axesOf(quantities), null);
@@ -197,7 +188,7 @@ describe("the axes", () => {
 
   it("have one value in their middle, if it is the only one", () => {
     const data: Any = structuredClone(grid);
-    for (const trial of data.trials) trial.candidate.ecal_cell_size = 5.1;
+    for (const trial of data.candidates) trial.values.ecal_cell_size = 5.1;
     const results = readResults(data);
     const quantities = quantitiesOf(results);
     const { axes, lines } = parallelOf(results, quantities, axesOf(quantities), null);
@@ -207,7 +198,7 @@ describe("the axes", () => {
 
   it("leave out what is recorded in several units, and say it", () => {
     const data: Any = structuredClone(synthetic);
-    data.trials[0].assessment.objectives[0].unit = "cm";
+    data.candidates[0].objectives[0].unit = "cm";
     const results = readResults(data);
     const quantities = quantitiesOf(results);
     const lines = parallelOf(results, quantities, axesOf(quantities), null);
@@ -372,14 +363,15 @@ describe("a line", () => {
 
   it("has no color, and the figure no scale, where no feasible trial has a value to color by", () => {
     const data: Any = structuredClone(grid);
-    for (const trial of data.trials) Object.assign(trial, { outcome: "infeasible", pareto: false });
+    for (const trial of data.candidates)
+      Object.assign(trial, { outcome: "infeasible", best: false });
     const none = readResults(data);
     const all = quantitiesOf(none);
     const parallel = parallelOf(none, all, axesOf(all), shadeOf(all));
     expect(parallel.scale).toBeNull();
     expect(parallel.lines.map((line) => line.shade)).toEqual(Array(12).fill(null));
     expect(notesOf(none, parallel, null)).toEqual([
-      "No colors by π⁰ photons resolved: no feasible trial has a value of it",
+      "No colors by pi0.resolved: no feasible trial has a value of it",
     ]);
   });
 

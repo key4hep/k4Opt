@@ -1711,6 +1711,14 @@ button.recipe .icon {
 .sheet dd {
   overflow-wrap: anywhere;
 }
+.sheet .files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sheet .files span {
+  color: var(--muted);
+}
 .drop {
   display: grid;
   position: fixed;

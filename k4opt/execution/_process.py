@@ -31,7 +31,6 @@ from multiprocessing.connection import Connection
 from pathlib import Path
 
 import k4opt
-from k4opt.evaluation import EvaluationResult, Status
 from k4opt.execution._backends import Completion, Handle, claimed
 from k4opt.execution._files import portable
 from k4opt.execution._stages import stage_logs
@@ -40,7 +39,9 @@ from k4opt.execution._work import LOG_NAME
 from k4opt.execution._worker import Failure, RefusedError, SessionSpec
 from k4opt.execution.errors import InfrastructureLossError, UnexplainedLossError
 from k4opt.problem.plan import Kind
+from k4opt.problem.results import EvaluationResult, Status
 from k4opt.program import crashed, handed_on
+from k4opt.terminal import duration
 
 _HOME = Path(k4opt.__file__).resolve().parents[1]  # where a worker imports this very k4opt from
 
@@ -304,9 +305,9 @@ class ProcessBackend:
                 ended.append((handle, lost, Observations()))
                 continue
             if task.kind is not Kind.EVALUATOR:
-                beyond = f"{spec.timeout:g} s"
+                beyond = duration(spec.timeout)
                 if task.kind is Kind.STAGE:
-                    beyond = f"its timeout of {beyond} and {_BACKSTOP:g} s more"
+                    beyond = f"its timeout of {beyond} and {duration(_BACKSTOP)} more"
                 lost = InfrastructureLossError(
                     f"{task.label}: k4opt's own work on its files had not ended after {beyond}, "
                     "and was stopped (does the filesystem respond?)"
@@ -314,7 +315,7 @@ class ProcessBackend:
                 ended.append((handle, lost, Observations()))
                 continue
             how = (
-                f"{task.label} ran longer than the evaluator timeout ({spec.timeout:g} s) and was "
+                f"{task.label} ran longer than its timeout ({duration(spec.timeout)}) and was "
                 "stopped"
             )
             ended.append((handle, _died(spec, root, how, elapsed), Observations()))

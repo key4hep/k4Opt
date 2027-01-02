@@ -1,7 +1,5 @@
-"""What the command lines that evaluate candidates share (``k4opt evaluate``, ``k4opt optimize``,
-both of the optimization component, which reads the studies they run): the evaluator class of a
-binding (``--evaluator``), and where the tasks run (``--on``, ``--workers``, ``--jobs``). The
-execution component registers no command of its own."""
+"""Where the tasks of a study run, as ``k4opt run`` is told (``--on``, ``--workers``, ``--jobs``),
+and the command started again there. The execution component registers no command of its own."""
 
 from __future__ import annotations
 
@@ -15,35 +13,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, TextIO
 
-from k4opt.evaluation import EvaluationContractError, Evaluator, load_evaluator
 from k4opt.execution._where import Workers
-from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME
+from k4opt.execution.batch import LAUNCH_NAME
 from k4opt.execution.errors import RunError
 from k4opt.terminal import Steps, Style, color, homed
 from k4opt.workspace import find_root
-
-
-def evaluator_reference(text: str) -> tuple[str, str]:
-    """``--evaluator BINDING=FILE.py:Class``, as it is written: the binding and the reference of
-    its class. Nothing is loaded while the arguments are read: the file is executed by
-    :func:`given_classes`, once the command runs where its software is."""
-    binding, equals, reference = text.partition("=")
-    if not equals or not binding or not reference:
-        raise argparse.ArgumentTypeError(f"{text!r}: expected BINDING=FILE.py:Class")
-    return binding, reference
-
-
-def given_classes(given: Sequence[tuple[str, str]]) -> dict[str, type[Evaluator]]:
-    """The classes ``--evaluator`` gave, by binding, each loaded (its file is executed) by
-    :func:`~k4opt.evaluation.load_evaluator`, a path relative to the current directory;
-    :class:`EvaluationContractError` for a binding given twice, whose class would otherwise be
-    the last one given."""
-    classes: dict[str, type[Evaluator]] = {}
-    for binding, reference in given:
-        if binding in classes:
-            raise EvaluationContractError(f"--evaluator: {binding!r} is given twice")
-        classes[binding] = load_evaluator(reference)
-    return classes
 
 
 def add_placement(parser: argparse.ArgumentParser, local: str) -> None:
@@ -101,17 +75,19 @@ def placed(
     default: int | Literal["auto", "inline"],
     err: TextIO | None = None,
     stdin: TextIO | None = None,
-    check: Callable[[], object] | None = None,
+    check: Callable[[Workers | None], object] | None = None,
 ) -> Workers:
     """Where the tasks of the command ``args`` was read for run: its profile (``--on``), with
     ``--workers``, or ``--jobs`` and ``--runtime``; ``default`` is the workers of this machine
-    when nothing says.
+    when nothing says. ``args.names``, if there is one, are files of the workspace that are copied
+    though git ignores them.
 
     What the study runs is settled first (:mod:`k4opt.execution._placement`): the environment and
     a copy of the code, or, for a resume, those it was started with; for a batch profile also how
     long a job may run (asked at ``stdin`` if no option says), and what will be used is printed on
     ``err``. ``check`` raises for a command that could not run (a mistake in the study's file),
-    before anything is copied. This process then becomes the same
+    before anything is copied; it is given the workers of this machine, ``None`` for a batch
+    system. This process then becomes the same
     command run in that environment (:mod:`k4opt.execution._restart`): it returns only in that
     process, which reads what was settled and settles nothing again. Raises
     :class:`~k4opt.execution.profiles.ProfileError` for a profile that is not there or options
@@ -154,11 +130,6 @@ def placed(
             return profile.workers
         name = Path(args.output).name if getattr(args, "output", None) else None
         return batch_of(profile, args.jobs or int(launch["jobs"]), name)
-    if getattr(args, "resume", False) and isinstance(given, str) and not copied:
-        # said before anything is copied; one that was killed as it started may have jobs left
-        started = (Path(given).expanduser() / name for name in ("study.json", SCHEDULERS_NAME))
-        if not any(path.is_file() for path in started):
-            raise RunError(f"{given} holds no study to resume; without --resume, one starts there")
     entered = _entry.taken()
     if entered is not None:  # started again in what the profile runs on: as the host resolved it
         _entry.check_seen(entered)
@@ -199,7 +170,8 @@ def placed(
     if recorded is None and getattr(args, "resume", False) and (output / "study.json").is_file():
         raise RunError(
             "the study was started without copies of what it runs (from Python, or by an earlier "
-            "k4opt): resume it on this machine (--on local), or start a new study with --reuse"
+            "k4opt): go on with it on this machine (--on local), or start it again with another "
+            "--output"
         )
     before = None if recorded is None else _placement.profile_of(recorded)
     scheduler = profile.scheduler
@@ -243,14 +215,14 @@ def placed(
         if profile.memory is None and not before.batch:
             profile = replace(profile, memory=_placement.asked_memory(stdin, err))
         _admitted(profile)
-        copy = _recorded_copy(recorded, err)
+        copy = _recorded_copy(recorded, args, err, unreachable)
     else:
         # what refuses the command is said before anything is asked; a resume of a study killed
         # before its study.json was written is set up as a new start is
         if not getattr(args, "resume", False):
-            _check_output(args, output, unreachable)
+            _check_output(output, unreachable)
         if check is not None and not profile.environment:  # else its lines set the variables
-            check()
+            check(None)
         if runtime is not None:
             profile = replace(profile, runtime=runtime)
         elif not profile.limited:
@@ -271,7 +243,7 @@ def placed(
             output,
             unreachable,
             software=not profile.environment,
-            named=_named(args),
+            named=[Path(args.study).expanduser(), *getattr(args, "names", ())],
             bar=_placement.progress_bar(err, output.parent / _placement.SNAPSHOTS),
         )
         profile = _placement.settled(profile, unreachable=unreachable, frozen=copy.frozen)
@@ -291,8 +263,8 @@ def placed(
     )
     print(f"\n{shown}\n", file=err)
     here, there = _run_from(copy, output, unreachable)
-    if recorded is not None and not unreachable([Path(recorded["cwd"])]):
-        there = Path(recorded["cwd"])  # where its recipe ran, wherever given now
+    if recorded is not None and not unreachable([ran := _ran_in(recorded, copy)]):
+        there = ran  # where its recipe ran, wherever given now
     _placement.private(profile.directory)  # which the jobs read the environment from
     kept = (
         _placement.keep_environment(profile, unreachable)
@@ -377,26 +349,14 @@ def _started(steps: Steps, profile: Any, cwd: Path) -> None:
     steps.done()
 
 
-def _check_output(
-    args: argparse.Namespace, output: Path, unreachable: Callable[[Sequence[Path]], list[str]]
-) -> None:
-    """Raise :class:`~k4opt.execution.RunError` for an ``output`` of a new batch study or
-    evaluation that cannot be one: where the batch system's machines would not see it, or that
-    holds something already (a new study's directory may be there, empty, or with what a start
-    killed before its study was written left: where its jobs went)."""
-    unseen = unreachable([output.parent])
-    if unseen:
+def _check_output(output: Path, unreachable: Callable[[Sequence[Path]], list[str]]) -> None:
+    """Raise :class:`~k4opt.execution.RunError` for an ``output`` that the batch system's machines
+    would not see."""
+    if unreachable([output.parent]):
         raise RunError(
             f"{output} is on a disk of this machine, which the batch machines do not see; give "
             "an --output on a filesystem they share (at CERN: EOS, AFS)"
         )
-    if not output.exists() and not output.is_symlink():
-        return
-    left = {LAUNCH_NAME, SCHEDULERS_NAME}
-    if hasattr(args, "resume") and output.is_dir() and not set(os.listdir(output)) - left:
-        return  # a new study's directory: empty, or as a killed start left it
-    again = " or --resume the study there" if hasattr(args, "resume") else ""
-    raise RunError(f"{output} exists already: give another --output{again}")
 
 
 def _started_here(
@@ -404,7 +364,7 @@ def _started_here(
     workers: Workers,
     err: TextIO,
     steps: Steps,
-    check: Callable[[], object] | None = None,
+    check: Callable[[Workers | None], object] | None = None,
 ) -> Workers:
     """Start the command of ``args`` again on ``workers`` of this machine, from copies of its code
     in the environment of this shell; a resume, from the copies and in the environment its study
@@ -427,24 +387,22 @@ def _started_here(
             steps.warn(said)
             if not _where.container():  # in one, the host saw to them
                 _placement.ensure_credentials(afs=str(before.directory).startswith("/afs/"))
-        copy = _recorded_copy(recorded, err)
+        copy = _recorded_copy(recorded, args, err, seen)
         profile = replace(profile, environment=before.environment)
         kept = recorded["environment"]
     else:
         if resume and (output / "study.json").is_file():
             _runs_here(profile, [args.study, args.output], steps)
             return workers
-        if not resume:
-            _check_output(args, output, seen)
         if check is not None:
-            check()
+            check(workers)
         copies = output.parent / _placement.SNAPSHOTS
         copy = _placement.copied(
             find_root(args.study),
             output,
             seen,
             software=True,
-            named=_named(args),
+            named=[Path(args.study).expanduser(), *getattr(args, "names", ())],
             bar=_placement.progress_bar(err, copies),
         )
         assert copy.frozen is not None
@@ -460,8 +418,8 @@ def _started_here(
                 steps.warn(f"the study can be resumed on this machine only: {exc}")
         kept = kept or _placement.keep_environment(profile, seen)
     here, there = _run_from(copy, output, seen)
-    if recorded is not None and Path(recorded["cwd"]).is_dir():
-        there = Path(recorded["cwd"])  # where its recipe ran
+    if recorded is not None and (ran := _ran_in(recorded, copy)).is_dir():
+        there = ran  # where its recipe ran
     _placement.private(profile.directory)  # the environment is written there too
     launch = _placement.launch_of(profile, None, copy, kept, there)
     path = _placement.write_launch(launch, profile.directory)
@@ -487,16 +445,6 @@ def _said_left_out(copy: Any, steps: Steps) -> None:
     if copy.left:
         more = f" and {len(copy.left) - 3} more" if len(copy.left) > 3 else ""
         steps.warn(f"{', '.join(copy.left[:3])}{more} not copied: named like credentials")
-
-
-def _named(args: argparse.Namespace) -> list[Path]:
-    """The study's file and those of its evaluators, as the command names them."""
-    files = [args.study]
-    for _, reference in getattr(args, "evaluator", None) or []:
-        file, colon, _ = reference.rpartition(":")
-        if colon and file.endswith(".py"):
-            files.append(file)
-    return [Path(file).expanduser() for file in files]
 
 
 def _from_copies(launch: Mapping[str, Any]) -> None:
@@ -535,6 +483,18 @@ def _run_from(
     return here, there
 
 
+def _ran_in(launch: Mapping[str, Any], copy: Any) -> Path:
+    """Where the recipe of the study of ``launch`` ran; in a workspace that was copied again
+    (:func:`_recorded_copy`), the same place in the new copy."""
+    said = launch["snapshot"]
+    cwd, old = Path(launch["cwd"]), Path(said["root"], said["workspace"])
+    if copy.workspace == said["workspace"] or not cwd.is_relative_to(old):
+        return cwd
+    workspace: Path = Path(copy.root) / copy.workspace
+    new = workspace / cwd.relative_to(old)
+    return new if new.is_dir() else workspace
+
+
 def _verified(launch: Mapping[str, Any]) -> None:
     """Raise :class:`~k4opt.execution.RunError` unless the copy of its code a study was started
     with, as its ``launch`` says, is still there, whole and unchanged."""
@@ -545,29 +505,49 @@ def _verified(launch: Mapping[str, Any]) -> None:
         _snapshot.verified(Path(said["root"]) / name)
 
 
-def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
+def _changed_since(launch: Mapping[str, Any]) -> list[Path]:
+    """The files of the workspace that the copy ``launch`` says of was taken from that differ from
+    it now; empty if they cannot be compared now."""
+    from k4opt.execution import _snapshot
+
+    said = launch["snapshot"]
+    if Path(said["origin"]).is_dir():
+        with contextlib.suppress(OSError, RunError):
+            return _snapshot.changed(Path(said["root"]) / said["workspace"], Path(said["origin"]))
+    return []
+
+
+def _recorded_copy(
+    launch: Mapping[str, Any], args: argparse.Namespace, err: TextIO, unreachable: Any
+) -> Any:
     """The copy of its code a study was started with, as its launch says, which must still be
-    there; says on ``err`` if the workspace it was taken from changed since."""
-    from k4opt.execution import _placement, _snapshot
+    there; says on ``err`` if the workspace it was taken from changed since, apart from the
+    study of ``args`` itself, whose changes the command looks at. Where the command measures
+    again with classes that were edited (``args.edited``: their files and those they import), a
+    new workspace part is made from that copy with those files and the ones the study names
+    (``args.names``) as they are now; nothing else of it changes, and the software stays as it was
+    started with."""
+    from k4opt.execution import _placement
     from k4opt.revision import Checkout
 
     said = launch["snapshot"]
     root, origin = Path(said["root"]), Path(said["origin"])
     counts: dict[str, tuple[int, int]] = {}
+    study = args.study
+    edited = getattr(args, "edited", [])
+    taken = [Path(study).expanduser(), *(getattr(args, "names", ()) if edited else ()), *edited]
     _verified(launch)
-    differ = 0
-    if origin.is_dir():
-        with contextlib.suppress(OSError, RunError):  # only said: it cannot be compared now
-            differ = _snapshot.changed(root / said["workspace"], origin)
-        if differ:
-            print(
-                f"k4opt: resuming with the code the study was started with; {differ} file(s) "
-                f"of {origin} changed since, and are not used",
-                file=err,
-            )
+    new = {os.path.realpath(each) for each in taken}
+    if differ := sum(os.path.realpath(each) not in new for each in _changed_since(launch)):
+        going = "the fixed classes and " if edited else ""
+        print(
+            f"k4opt: going on with {going}the files the study was started with; {differ} of "
+            f"{origin} changed since, and are not used",
+            file=err,
+        )
     software, kept = tuple(said["software"]), tuple(said["kept"])
     checkouts = {name: Checkout.from_dict(each) for name, each in said["checkouts"].items()}
-    return _placement.Copied(
+    copy = _placement.Copied(
         root,
         said["workspace"],
         software,
@@ -577,44 +557,25 @@ def _recorded_copy(launch: Mapping[str, Any], err: TextIO) -> Any:
         kept=kept,
         originals=said["originals"],
     )
+    if not edited:
+        return copy
+    bar = _placement.progress_bar(err, root)
+    return _placement.recopied(copy, find_root(study), unreachable, taken, bar)
 
 
 def relocated(args: argparse.Namespace, copy: Any, cwd: Path) -> argparse.Namespace:
     """``args`` for the same command given elsewhere: its paths absolute (they were relative to
-    ``cwd``), and the study, the evaluators' files and the ``--input`` files where the ``copy``
-    of the workspace holds them, if one was made."""
+    ``cwd``), and the study where the ``copy`` of the workspace holds it."""
     from k4opt.execution._placement import moved
 
     def absolute(text: str) -> Path:
         return Path(os.path.abspath(cwd / Path(text).expanduser()))
 
-    def held(text: str) -> Path:
-        """From the copy where it holds the file (git may ignore one: it does not hold it)."""
-        given = absolute(text)
-        copied = moved(given, copy)
-        return copied if copied != given and copied.is_file() else given
-
     there = argparse.Namespace(**vars(args))
-    there.study = str(held(args.study))
-    if getattr(args, "output", None) is not None:
-        there.output = str(absolute(args.output))
-    there.reuse = [str(absolute(each)) for each in getattr(args, "reuse", None) or []]
-    inputs = []
-    for assignment in getattr(args, "input", None) or []:
-        label, separator, text = assignment.partition("=")
-        if not (separator and text):
-            inputs.append(assignment)
-            continue
-        inputs.append(f"{label}={held(text)}")
-    if hasattr(args, "input"):
-        there.input = inputs
-    evaluators = []
-    for binding, reference in getattr(args, "evaluator", None) or []:
-        file, colon, name = reference.rpartition(":")
-        if colon and file.endswith(".py"):
-            reference = f"{held(file)}:{name}"
-        evaluators.append((binding, reference))
-    there.evaluator = evaluators
+    given = absolute(args.study)
+    copied = moved(given, copy)  # git may ignore the file: the copy does not hold it then
+    there.study = str(copied if copied != given and copied.is_file() else given)
+    there.output = str(absolute(args.output))
     return there
 
 
@@ -636,23 +597,16 @@ def argv_of(args: argparse.Namespace) -> list[str]:
             continue
         value = getattr(args, action.dest, None)
         if not action.option_strings:
-            positional.append(_text(value))
+            positional.append(str(value))
         elif isinstance(action, argparse._StoreTrueAction):
             options += [action.option_strings[-1]] if value else []
         elif isinstance(action, argparse._AppendAction):
-            options += [f"{action.option_strings[-1]}={_text(each)}" for each in value or []]
+            options += [f"{action.option_strings[-1]}={each}" for each in value or []]
         elif value is not None and value != action.default:
             # a memory as it was read, in bytes: a number alone would be read as gigabytes
-            text = f"{value}B" if action.dest == "memory" else _text(value)
+            text = f"{value}B" if action.dest == "memory" else str(value)
             options.append(f"{action.option_strings[-1]}={text}")
     return [args.command, *positional, *options]
-
-
-def _text(value: object) -> str:
-    """An argument's value as it is written: a pair as ``A=B`` (``--evaluator``)."""
-    if isinstance(value, tuple):
-        return "=".join(str(part) for part in value)
-    return str(value)
 
 
 def memory(text: str) -> int:
@@ -687,13 +641,16 @@ def jobs(text: str) -> int:
 
 
 def workers(text: str) -> int | str:
-    """``--workers``: a number (checked by the session), ``auto`` or ``inline``; the type of the
+    """``--workers``: a number, ``auto`` or ``inline``; the type of the
     option of every command that evaluates candidates."""
     if text in ("auto", "inline"):
         return text
     try:
-        return int(text)
+        number = int(text)
     except ValueError:
+        number = 0
+    if number < 1:
         raise argparse.ArgumentTypeError(
             f"expected a number of workers, auto or inline, got {text!r}"
-        ) from None
+        )
+    return number

@@ -63,7 +63,7 @@ from k4opt.execution.profiles import (
 )
 from k4opt.jsonio import publish
 from k4opt.jsonio import replace as replace_file
-from k4opt.revision import Checkout, checkout_of
+from k4opt.revision import Checkout, GitInfo, checkout_of
 from k4opt.software import overlays
 from k4opt.terminal import Steps, Style, color, homed, interactive, step_done
 from k4opt.workspace import ROOT_MARKER
@@ -272,8 +272,8 @@ def check_seen(
         if unreachable([Path(path)]):
             raise RunError(
                 f"the study was started on this machine and uses {path} ({what}), which the "
-                "batch machines do not see: resume it here (--on local), or start a new study "
-                "with --reuse"
+                "batch machines do not see: go on with it here (--on local), or start "
+                "it again with another --output"
             )
 
 
@@ -330,13 +330,13 @@ def environment_of(launch: Mapping[str, Any]) -> tuple[str, ...]:
     except OSError as exc:
         raise RunError(
             f"{kept['file']}, which holds the environment the study was started in, cannot be "
-            f"read: {exc.strerror or exc}. Only the user who started the study can resume it, "
-            "while that file is there. To go on without it, start a new study with --reuse"
+            f"read: {exc.strerror or exc}. Only the user who started the study can go on with it, "
+            "while that file is there. Without it, start the study again with another --output"
         ) from None
     if hashlib.sha256(text.encode()).hexdigest() != kept["sha256"]:
         raise RunError(
             f"{kept['file']}, which holds the environment the study was started in, was changed "
-            "since. Start a new study with --reuse"
+            "since. Start the study again with another --output"
         )
     return tuple(str(line) for line in json.loads(text))
 
@@ -1017,10 +1017,7 @@ def copied(
     except OSError as exc:
         raise RunError(f"cannot make {into}: {exc.strerror or exc}") from None
     files = _snapshot.workspace_files(workspace, left)
-    for path in named:  # as it is named, and the file a link leads to
-        for each in (Path(os.path.abspath(path)), Path(os.path.realpath(path))):
-            if each.is_relative_to(workspace) and each.is_file():
-                files.setdefault(each.relative_to(workspace).as_posix(), each)
+    _take(files, workspace, named)
     _seen_through(files, unreachable)
     progress = None if bar is None else bar("the workspace")
     checkout = checkout_of(workspace, files)
@@ -1062,6 +1059,58 @@ def copied(
         originals,
         made,
     )
+
+
+def _take(
+    files: dict[str, Path], workspace: Path, named: Sequence[Path], *, now: bool = False
+) -> None:
+    """Add to ``files`` those of ``named`` in ``workspace``, as they are named and the files links
+    lead to; ``now``: in place of what ``files`` holds for them."""
+    for path in named:
+        for each in (Path(os.path.abspath(path)), Path(os.path.realpath(path))):
+            if each.is_relative_to(workspace) and each.is_file():
+                there = each.relative_to(workspace).as_posix()
+                if not any(above.as_posix() in files for above in PurePosixPath(there).parents):
+                    files[there] = each if now else files.get(there, each)  # not by a link
+
+
+def recopied(
+    copy: Copied,
+    workspace: Path,
+    unreachable: Unreachable,
+    named: Sequence[Path],
+    bar: Bar | None = None,
+) -> Copied:
+    """``copy`` with a new workspace part beside its other parts, as ``bar`` draws it: that of
+    ``copy`` with the files ``named`` as they are in ``workspace`` now, and nothing else changed:
+    a study whose classes were edited measures with them, and with all else as it was started. What
+    git said of the copy names the files that differ as changed."""
+    old = copy.root / copy.workspace
+    then = _snapshot.recorded(old)
+    files = {name: old / name for name in then}
+    _take(files, workspace, named, now=True)
+    _seen_through(files, unreachable)
+    progress = None if bar is None else bar("the workspace")
+    part = _snapshot.make("workspace", files, copy.root, _snapshot.LIMIT, progress)
+    differ = [name for name, sha256 in part.hashes.items() if then.get(name) != sha256]
+    checkouts = {}
+    for at, said in copy.checkouts.items():
+        if at != copy.workspace and not at.startswith(f"{copy.workspace}/"):  # of the software
+            checkouts[at] = said
+            continue
+        below = at.removeprefix(copy.workspace)  # empty, or /DIR of a checkout of its own
+        mine = [
+            name.removeprefix(f"{below[1:]}/")
+            for name in differ
+            if f"/{name}".startswith(f"{below}/")
+        ]
+        if mine:
+            changed = tuple(sorted({*said.origin.changed, *mine}))
+            git, origin = GitInfo(said.git.commit, True), replace(said.origin, changed=changed)
+            said = replace(said, git=git, origin=origin)
+        checkouts[part.name + below] = said
+    counts = {**copy.counts, "workspace": (part.files, part.size)}
+    return replace(copy, workspace=part.name, counts=counts, checkouts=checkouts)
 
 
 def _checkouts_in(workspace: Path, files: Iterable[str]) -> list[str]:
@@ -1222,7 +1271,8 @@ def profile_of(launch: Mapping[str, Any]) -> Profile:
     except (KeyError, TypeError, ValueError) as exc:
         raise RunError(
             f"what the study was started with cannot be read ({exc!r}): another version of k4opt "
-            "started it. Go on with that one, or start a new study with --reuse"
+            "started it. Go on with that one, or start the study again with "
+            "another --output"
         ) from None
 
 

@@ -1,0 +1,88 @@
+{
+ "format": "k4opt.software/1",
+ "study": "84c79d2af4464098783314091365b281",
+ "snapshot": "5f7f5030f18f40a3f190c89a6c0bc2a8eb3f6b1b6f51bbfeae589f60e88bcf48",
+ "key4hep": {
+  "kind": "nightly",
+  "release": "devkey-head",
+  "date": "2026-12-30",
+  "platform": "x86_64-el9-gcc16-opt",
+  "label": "LCG devkey-head, built Wed Dec 30 00:13:53 2026"
+ },
+ "system": {
+  "os": "el9",
+  "architecture": "x86_64",
+  "glibc": "2.34"
+ },
+ "k4opt": {
+  "version": "0.1.0",
+  "commit": "feacb07fe907f263b13c56fbfafffcd2bb00eb1c",
+  "changed": false
+ },
+ "packages": [
+  {
+   "name": "optuna",
+   "version": "5.0.0"
+  },
+  {
+   "name": "optuna",
+   "version": "5.1.0"
+  }
+ ],
+ "local": [
+  {
+   "name": "DD4hep",
+   "kind": "build",
+   "commit": "f2a7663b2c1d",
+   "changed": true
+  }
+ ],
+ "files": [
+  {
+   "name": "one.yaml",
+   "role": "study",
+   "sha256": "d41ca3c51187d2f1472cba5bd2ebadf27bf23191f9987f677b4844e9138cbfbf",
+   "bytes": 207,
+   "candidate": null,
+   "measurement": null
+  },
+  {
+   "name": "m.py",
+   "role": "class",
+   "sha256": "7278d8dafa533df152647cf6869be8d3b78afaedaa949ca91255212614ab387a",
+   "bytes": 2249,
+   "candidate": null,
+   "measurement": null
+  },
+  {
+   "name": "compact/common/common_extra.xml",
+   "role": "detector",
+   "sha256": "704af32620a5223deb27af20ffc6111fd6968889c68a7683c0302851a054f36c",
+   "bytes": 69,
+   "candidate": null,
+   "measurement": null
+  },
+  {
+   "name": "plot.txt",
+   "role": "artifact",
+   "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "bytes": 40,
+   "candidate": [
+    1
+   ],
+   "measurement": "hits.plot"
+  }
+ ],
+ "withheld": [
+  "log.txt"
+ ],
+ "rerun": {
+  "ready": false,
+  "missing": [
+   "the local build of DD4hep"
+  ],
+  "notes": [
+   "Key4hep replaces a nightly build after a week."
+  ]
+ }
+}

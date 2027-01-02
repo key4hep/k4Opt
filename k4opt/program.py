@@ -47,6 +47,7 @@ from typing import IO, Literal
 
 from k4opt.errors import FULL, MACHINE, K4OptError, is_file, is_io_failure
 from k4opt.jsonio import write_json
+from k4opt.terminal import duration
 
 LOG_TAIL = 15
 """Lines of standard error quoted in the message of a program that failed."""
@@ -734,8 +735,10 @@ def run(
         how = ended(returncode) if returncode else "could not write its output"
         error = f"the machine failed {name}, which {how} (logs in {workdir}): {broken}"
     elif returncode is None:
-        error = f"{name} ran longer than {timeout:g} s and was killed (logs in {workdir}):\n"
-        error += tail(stderr)
+        assert timeout is not None  # only its limit stops it
+        said = tail(stderr)
+        error = f"{name} ran longer than {duration(timeout)} and was killed (logs in {workdir})"
+        error += f":\n{said}" if said.strip() else ""
     elif returncode != 0:
         error = f"{name} {ended(returncode)} (logs in {workdir}):\n" + tail(stderr)
         if observed == "files" and returncode < 0 and returncode != -signal.SIGKILL:
