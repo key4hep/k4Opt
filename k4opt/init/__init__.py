@@ -3,8 +3,8 @@
 :func:`create_workspace` writes the files of :data:`FILES` from the package's ``template/``, and
 the marker of the workspace's root. It needs no Key4hep and no network. The files are written for
 somebody's first study: they run as they are, and show next steps as code behind a ``#``, which
-the unit tests remove to check that each works. The evaluator is stored as ``.py.txt``, since it is
-the user's code, not k4opt's (whose ``.py`` files are its identity,
+the unit tests remove to check that each works. The measurement is stored as ``.py.txt``, since it
+is the user's code, not k4opt's (whose ``.py`` files are its identity,
 :func:`k4opt.revision.code_fingerprint`).
 """
 
@@ -24,9 +24,8 @@ from k4opt.workspace import ROOT_MARKER
 __all__ = ["FILES", "InitError", "create_workspace"]
 
 FILES: Mapping[str, str] = {
-    "problems/example.yaml": "problem.yaml",
     "studies/example.yaml": "study.yaml",
-    "evaluators/example.py": "evaluator.py.txt",
+    "measurements/example.py": "measurement.py.txt",
 }
 """The files of a new workspace, by their path in it, and the template of each."""
 

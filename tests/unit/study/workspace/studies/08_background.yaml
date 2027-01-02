@@ -1,0 +1,38 @@
+k4opt: 1
+title: ZH against its backgrounds
+include: configurations/cld.yaml
+
+samples:
+  zh:
+    generated: /eos/experiment/fcc/example/zh.hepmc
+    at: {sqrt_s: 240 GeV}
+    properties: {cross_section: 0.2 pb, luminosity: 10.8 1/ab}
+    events_per_point: 20000
+  zz:
+    generated: /eos/experiment/fcc/example/zz.hepmc
+    at: {sqrt_s: 240 GeV}
+    properties: {cross_section: 1.36 pb}
+    events_per_point: 50000
+  ww:
+    generated: /eos/experiment/fcc/example/ww.hepmc
+    at: {sqrt_s: 240 GeV}
+    properties: {cross_section: 16.4 pb}
+    events_per_point: 200000
+
+measurements:
+  selection:
+    use: measurements/selection.py:Significance
+    with: {signal: zh, backgrounds: [zz, ww], pfos: PandoraPFOs, min_visible: 100 GeV}
+
+seed: 11
+
+parameters:
+  visible_cut: {sets: measurements.selection.min_visible, title: Cut on the visible energy}
+
+optimize:
+  parameters:
+    visible_cut: {min: 60 GeV, max: 200 GeV}
+  objectives:
+    - {maximize: selection.significance}
+  strategy: optuna
+  trials: 30

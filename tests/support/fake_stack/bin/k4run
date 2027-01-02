@@ -12,17 +12,17 @@ resolved options, then copies the input to ``IOSvc.Output``: the fake podio read
 events. With ``--dry-run`` it only parses.
 
 What else it does is said by the environment variable ``PYTEST_FAKE_K4RUN``, a JSON object:
-``refuse``, a text, refuses the arguments as argparse does (``k4run: error: <text>``, status 2), and
-``refuse_args`` maps an argument (``--cms=250``) to such a text, refused when it is given;
-``exit``
-is its exit status after the run; ``stderr`` a text it writes there; ``sleep`` how many seconds
-it sleeps first; ``no_output`` and ``no_dump`` leave the output or the dump out; ``geometry``
-and ``input`` replace what the dump says the job read; ``drop`` leaves that many events of a
-JSON input out of the output; ``write`` writes, in the working directory, the text of each file
-it maps, and ``read`` reads each file it lists there, printing it to the standard output;
-``keep_maps`` ignores the keys of map properties k4opt's options file sets, as a job that sets
-its map again would, and ``keep_seed`` the seed it sets, as a job that seeds its random numbers
-itself would. The seed is dumped as Gaudi dumps it, ``UniqueIDGenSvc.Seed`` as unused.
+``refuse``, a text, refuses the arguments as argparse does (``k4run: error: <text>``, status 2),
+and ``refuse_args`` maps an argument (``--cms=250``) to such a text, refused when it is given;
+``exit`` is its exit status after the run; ``stderr`` and ``stdout`` are texts it writes there;
+``sleep`` how many seconds it sleeps first; ``no_output`` and ``no_dump`` leave the output or the
+dump out; ``geometry`` and ``input`` replace what the dump says the job read; ``drop`` leaves that
+many events of a JSON input out of the output; ``write`` writes, in the working directory, the
+text of each file it maps, and ``read`` reads each file it lists there, printing it to the
+standard output; ``keep_maps`` ignores the keys of map properties k4opt's options file sets, as a
+job that sets its map again would, and ``keep_seed`` the seed it sets, as a job that seeds its
+random numbers itself would. The seed is dumped as Gaudi dumps it, ``UniqueIDGenSvc.Seed`` as
+unused.
 """
 
 import ast
@@ -61,6 +61,7 @@ if "dry-run" in options:
 if control.get("sleep"):
     time.sleep(control["sleep"])
 sys.stderr.write(control.get("stderr", ""))
+sys.stdout.write(control.get("stdout", ""))
 for written, text in control.get("write", {}).items():
     Path(written).write_text(text)
 for read in control.get("read", []):  # as a job reads its settings, from where it runs

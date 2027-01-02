@@ -3,7 +3,7 @@
 
 A problem says how the events of each of its samples are made (their stages); how many of them a
 candidate is evaluated on, and from which seed, are a study's (``seed`` and ``events`` of a study
-file, :mod:`k4opt.optimization`), so that a problem means the same whatever budget evaluates it.
+file, :mod:`k4opt.run`), so that a problem means the same whatever budget evaluates it.
 :class:`Statistics` holds them; :func:`check_statistics` checks them against a problem:
 ``events`` for each sample that simulates its events (ddsim) or reads them from ``files``, and none
 for another, and a ``seed`` wherever a stage that runs draws random numbers (ddsim,
@@ -72,22 +72,32 @@ a prime, so that each replicate of a stage has a seed of its own (:func:`stage_s
 _STRIDE = 0x9E3779B1  # not a multiple of REPLICATES, so replicate -> seed is one-to-one
 
 
+_GIVEN = ("seeds", "first")
+
+
 @dataclass(frozen=True, slots=True)
 class Statistics:
     """What a candidate is evaluated with: the number of ``events`` of each sample that simulates
     them, by sample name, and the ``seed`` every stage's seed derives from (``None`` for a
-    problem none of whose stages draws random numbers). A study's (:mod:`k4opt.optimization`);
+    problem none of whose stages draws random numbers). A study's (:mod:`k4opt.run`);
     checked against a problem by :func:`check_statistics`."""
 
     seed: int | None = None
     events: Mapping[str, int] = field(default_factory=lambda: FrozenMap({}))
+    # the seed of each stage, by ``sample/stage``, instead of one derived from ``seed``, and the
+    # first event that a sample reads of its files: whoever gives them makes no replicates
+    seeds: Mapping[str, int] = field(default_factory=lambda: FrozenMap({}))
+    first: Mapping[str, int] = field(default_factory=lambda: FrozenMap({}))
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "events", FrozenMap(self.events))
+        for name in ("events", "seeds", "first"):
+            object.__setattr__(self, name, FrozenMap(getattr(self, name)))
 
     def to_dict(self) -> dict[str, object]:
-        """What records hold of it: ``{"seed": …, "events": {sample: n}}``."""
-        return {"seed": self.seed, "events": dict(self.events)}
+        """What records hold of it: ``{"seed": …, "events": {sample: n}}``, and ``seeds`` and
+        ``first`` if they are given."""
+        data: dict[str, object] = {"seed": self.seed, "events": dict(self.events)}
+        return data | {key: dict(getattr(self, key)) for key in _GIVEN if getattr(self, key)}
 
     @classmethod
     def of(cls, data: object) -> Statistics:
@@ -95,7 +105,7 @@ class Statistics:
         ``None`` or a non-negative integer, events that map sample names to positive integers.
         Raises :class:`~k4opt.problem.ProblemConfigError`; whether they fit a problem is
         :func:`check_statistics`'s."""
-        if not isinstance(data, Mapping) or set(data) != {"seed", "events"}:
+        if not isinstance(data, Mapping) or set(data) - {*_GIVEN} != {"seed", "events"}:
             raise ProblemConfigError(f"statistics must be {{seed, events}}, got {data!r}")
         seed, events = data["seed"], data["events"]
         if seed is not None:
@@ -104,7 +114,13 @@ class Statistics:
             raise ProblemConfigError(f"events must map samples to numbers, got {events!r}")
         for sample, count in events.items():
             check_events(count, f"events.{sample}")
-        return cls(seed, {str(sample): count for sample, count in events.items()})
+        seeds, first = (data.get(key, {}) for key in _GIVEN)
+        for key, given in (("seeds", seeds), ("first", first)):
+            if not isinstance(given, Mapping):
+                raise ProblemConfigError(f"{key} must be a mapping, got {given!r}")
+            for name, value in given.items():
+                check_seed(value, f"{key}.{name}")
+        return cls(seed, {str(sample): count for sample, count in events.items()}, seeds, first)
 
 
 def check_seed(value: object, where: str) -> int:
@@ -232,6 +248,8 @@ def first_event(spec: ProblemSpec, name: str, statistics: Statistics, replicate:
     """The event of the generation file, or of the ``files``, of the sample ``name``, counted from
     0, that ``replicate`` starts at; ``None`` for the first, and for a sample whose events come from
     no such file."""
+    if name in statistics.first:
+        return statistics.first[name]
     size = block(spec, name, statistics)
     return None if replicate == 0 or size is None else replicate * size
 
@@ -252,7 +270,9 @@ def realize(
     first = first_event(spec, name, statistics, replicate) if executor.events else None
     seed = None
     if executor.seed and statistics.seed is not None:
-        seed = stage_seed(statistics.seed, spec.samples[name], stage.type, replicate)
+        seed = statistics.seeds.get(f"{name}/{stage.type}")
+        if seed is None:
+            seed = stage_seed(statistics.seed, spec.samples[name], stage.type, replicate)
     return replace(stage, events=events, first_event=first, seed=seed)
 
 

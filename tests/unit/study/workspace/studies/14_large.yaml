@@ -1,0 +1,38 @@
+k4opt: 1
+title: Calorimeter and tracker together, with very different statistics
+include: [configurations/cld.yaml, samples/muons.yaml]
+
+samples:
+  muons: {events_per_point: 20000}
+  photons:
+    particle: gamma
+    energy: [1 GeV, 2 GeV, 5 GeV, 10 GeV, 20 GeV]
+    theta: [{min: 85 deg, max: 95 deg}, {min: 65 deg, max: 75 deg}, {min: 20 deg, max: 30 deg}]
+    distribution: uniform
+  photons_high:
+    events_per_point: 500
+    particle: gamma
+    energy: [50 GeV, 100 GeV, 150 GeV]
+    theta: [{min: 85 deg, max: 95 deg}, {min: 65 deg, max: 75 deg}, {min: 20 deg, max: 30 deg}]
+    distribution: uniform
+
+measurements:
+  resolution:
+    use: measurements/calorimeter.py:EnergyResolution
+    with: {showers: [photons, photons_high], hits: [ECalBarrelCollection, ECalEndcapCollection]}
+  tracking:
+    use: measurements/tracking.py:MomentumResolution
+    with: {muons: muons, tracks: SiTracks_Refitted}
+
+seed: 99
+events_per_point: 5000
+
+optimize:
+  parameters:
+    cell_size: {min: 2.5 mm, max: 20 mm}
+  objectives:
+    - {minimize: resolution.stochastic_term, at: {theta: {min: 85 deg, max: 95 deg}}}
+    - {minimize: tracking.multiple_scattering, at: {theta: {min: 15 deg, max: 17 deg}}}
+  strategy: optuna
+  trials: 200
+  confirm: {candidates: 5}

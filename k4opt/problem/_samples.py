@@ -321,9 +321,8 @@ def _check_options(
     parameters: tuple[Parameter, ...],
 ) -> None:
     """The options of each stage that runs, as its executor checks them: as the problem writes
-    them, with the options parameters set pending. Each value a study searches is checked when
-    the study is read (:func:`k4opt.problem.domains.check_domains`), and each candidate's when it
-    is evaluated."""
+    them, with the options parameters set pending. Each candidate's value is checked when it is
+    evaluated."""
     for name, sample in samples.items():
         fired = "generation" in sample.stages and sample.stages["generation"].executor == "gun"
         for stage_name, stage in sample.stages.items():
@@ -462,8 +461,7 @@ def _check_sample(
                 places[name].key(FILES if stage.is_source else "file"),
                 f"{', '.join(f'parameters.{p}' for p in varies)} reach this stage, but its files "
                 "were not made from a candidate's values, so every candidate would measure the "
-                f"same events; let an executor run the stage (to try an evaluator on an existing "
-                f"file, use k4opt evaluate --input {sample.name}/{name}=FILE)",
+                f"same events; let an executor run the stage",
             )
     if not evaluators and not read:
         raise _fail(

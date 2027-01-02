@@ -6,7 +6,7 @@ contract does not depend on a problem file, a geometry or the Key4hep stack. Run
 persisting results are not part of it; :func:`load_evaluator` only turns ``FILE.py:Class`` into an
 evaluator class, of which k4opt creates an instance for each evaluation, with its inputs and
 settings. An :class:`EvaluationRecord` pairs one request and result with what the framework
-observed. See https://key4hep.github.io/k4Opt/reference/evaluator-api/.
+observed. See https://key4hep.github.io/k4Opt/reference/measurement-api/.
 
 Typical use::
 
@@ -19,7 +19,6 @@ Typical use::
             return {"answer": 42}  # no inputs: nothing runs first
 """
 
-from k4opt.evaluation._measure import measure
 from k4opt.evaluation.base import Evaluator
 from k4opt.evaluation.declaration import (
     Declaration,
@@ -32,19 +31,12 @@ from k4opt.evaluation.declaration import (
     declared_stage,
     metric_units,
 )
-from k4opt.evaluation.definition import define
-from k4opt.evaluation.description import (
-    Description,
-    DescriptionError,
-    description_of,
-)
 from k4opt.evaluation.edm4hep import (
     Event,
     available_collections,
     collection_types,
     count_events,
     ends_empty,
-    read_collection,
     read_events,
 )
 from k4opt.evaluation.errors import (
@@ -104,8 +96,6 @@ __all__ = [
     "CandidateRejected",
     "Collection",
     "Declaration",
-    "Description",
-    "DescriptionError",
     "Efficiency",
     "Evaluation",
     "EvaluationContractError",
@@ -149,14 +139,10 @@ __all__ = [
     "declared_roles",
     "declared_settings",
     "declared_stage",
-    "define",
-    "description_of",
     "ends_empty",
     "give",
     "given_settings",
     "load_evaluator",
-    "measure",
     "metric_units",
-    "read_collection",
     "read_events",
 ]

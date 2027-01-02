@@ -51,11 +51,11 @@ def test_inspect_text_is_grouped_by_file() -> None:
     tracker = {
         target: (flags, value) for flags, target, value in groups["compact/det_v1/tracker.xml"]
     }
-    assert tracker["InnerTrackerBarrel.layer[id=1].rphi_layout.nphi"] == ("", "43*2")
-    assert tracker["InnerTrackers.shape.zplane[2].z"] == ("O", "+10*mm")
-    assert tracker["constants.Tracker_cooling_gap"] == ("AU", "5*mm")
+    assert tracker["geometry.InnerTrackerBarrel.layer[id=1].rphi_layout.nphi"] == ("", "43*2")
+    assert tracker["geometry.InnerTrackers.shape.zplane[2].z"] == ("O", "+10*mm")
+    assert tracker["geometry.Tracker_cooling_gap"] == ("AU", "5*mm")
     shared = {t: (f, v) for f, t, v in groups["compact/common/shared_constants.xml"]}
-    assert shared["constants.Tracker_cooling_gap"] == ("AU", "7*mm")
+    assert shared["geometry.Tracker_cooling_gap"] == ("AU", "7*mm")
     listed = sum(len(rows) for rows in groups.values())
     assert listed == len(GeometrySource(MINI_COMPACT, root=MINI_GEO).discover())
 
@@ -75,7 +75,7 @@ def test_geometry_relative_to_k4geo(monkeypatch: pytest.MonkeyPatch) -> None:
     assert code == 1 and "K4GEO is not set" in err
     monkeypatch.setenv("K4GEO", str(MINI_GEO))
     code, out, _ = run("geometry", "inspect", MINI_COMPACT, "--filter", "SolenoidField")
-    assert code == 0 and "constants.SolenoidField" in out
+    assert code == 0 and "geometry.SolenoidField" in out
 
 
 def test_root_is_relative_to_the_working_directory(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -83,7 +83,7 @@ def test_root_is_relative_to_the_working_directory(monkeypatch: pytest.MonkeyPat
     code, out, _ = run(
         "geometry", "inspect", MINI_COMPACT, "--root", MINI_GEO.name, "--filter", "SolenoidField"
     )
-    assert code == 0 and "constants.SolenoidField" in out
+    assert code == 0 and "geometry.SolenoidField" in out
 
 
 def test_source_errors_exit_1(tmp_path: Path) -> None:
@@ -102,7 +102,7 @@ def test_inspect_filter_is_case_insensitive() -> None:
     assert "matching 'innertracker_barrel_radius_1'" in out
     _, out, _ = run(*INSPECT, "--filter", "43*2")
     assert [t for g in parse_rows(out).values() for _, t, _ in g] == [
-        "InnerTrackerBarrel.layer[id=1].rphi_layout.nphi"
+        "geometry.InnerTrackerBarrel.layer[id=1].rphi_layout.nphi"
     ]
     code, out, _ = run(*INSPECT, "--filter", "no-such-thing")
     assert code == 0 and "No parameters match" in out and parse_rows(out) == {}
@@ -117,11 +117,12 @@ def test_inspect_json_matches_api() -> None:
     assert payload["schema"] == "k4opt.geometry.inspect/1"
     assert payload["files"] == list(catalog.files)
     assert payload["resources"] == list(catalog.resources)
-    assert payload["parameters"] == [p.to_dict() for p in catalog]
+    for each, p in zip(payload["parameters"], catalog, strict=True):
+        assert each == {"sets": f"geometry.{p.target.removeprefix('constants.')}", **p.to_dict()}
     assert payload["external_includes"][0]["reason"].startswith("environment")
     _, filtered, _ = run(*INSPECT, "--filter", "InnerTracker", "--format", "json")
-    assert json.loads(filtered)["parameters"] == [
-        p.to_dict() for p in catalog.filter("InnerTracker")
+    assert [each["target"] for each in json.loads(filtered)["parameters"]] == [
+        p.target for p in catalog.filter("InnerTracker")
     ]
 
 

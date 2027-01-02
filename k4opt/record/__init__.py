@@ -9,9 +9,7 @@ and checks it against its problem before anything trusts it, without the evaluat
 it names: a record holds up only where a live evaluation would have accepted what it says. It
 gives the assessment and each task of the record (:class:`RecordedTask`: how it ended, its time
 and memory, what an evaluation measured).
-:func:`peak_memory` reads back the memory its tasks took, :func:`observed_stages` what its stages
-used, :func:`unused_local` the local builds none of them read and :func:`unverified_edits` the
-files of values set by parameters that no observation showed a stage read. See
+:func:`unused_local` reads back the local builds none of its stages read. See
 https://key4hep.github.io/k4Opt/reference/outputs/.
 
 Typical use::
@@ -29,11 +27,8 @@ from k4opt.record.errors import RecordError
 from k4opt.record.results import CandidateRecord, PeakMemory, RecordedTask, TaskResult
 from k4opt.record.write import (
     SUMMARY_NAME,
-    observed_stages,
-    peak_memory,
     recorded_inputs,
     unused_local,
-    unverified_edits,
 )
 
 __all__ = [
@@ -47,9 +42,6 @@ __all__ = [
     "RecordError",
     "RecordedTask",
     "TaskResult",
-    "observed_stages",
-    "peak_memory",
     "recorded_inputs",
     "unused_local",
-    "unverified_edits",
 ]

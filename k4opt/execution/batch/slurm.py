@@ -1407,7 +1407,7 @@ def _from_where(where: Mapping[str, str]) -> SlurmJobs:
     if user is not None and user != me:
         raise RunError(
             f"the jobs were submitted by {user}, not by {me}: only they can remove them, "
-            "or resume the study"
+            "or run the study's command again"
         )
     directory = Path(os.path.expanduser("~/.cache/k4opt/slurm"))
     settings = SlurmSettings(directory, commands=where.get("commands"))

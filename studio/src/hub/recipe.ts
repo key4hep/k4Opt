@@ -1,9 +1,8 @@
-// The way from a published study to what k4OptHub holds of it: its problem, found by its name alone, and
-// its evaluators, found by their code alone.
+// The way from a published study to what k4OptHub holds of it: its study file, or else its problem,
+// found by their paths; and its measurements, found by their code alone.
 
 import { fetchHub } from "../publication";
-import type { Fields } from "../results/read";
-import { type Comparison, compare } from "./compare";
+import { type Comparison, compare, type Recipe } from "./compare";
 import { studiesOf } from "./connections";
 import { codeOf } from "./link";
 import { type Hub, readHub } from "./read";
@@ -21,20 +20,26 @@ function heldHub(): Promise<Hub> {
   return held;
 }
 
-/** The key of the entry that says how to run a study of the problem named `problem`: the only study of
- * it, or else the problem. `null` if k4OptHub has none of that name, or several. */
+/** The key of the entry that says how to run the study of the file `file`, whose problem is the file
+ * `problem`: the study of that file; else the only study of the problem, or the problem. `null` if
+ * k4OptHub has neither. */
 export function recipeOf(
   hub: Pick<Hub, "studies" | "problems" | "samples" | "evaluators">,
-  problem: string,
+  file: string | null,
+  problem: string | null,
 ): string | null {
-  const [found, ...namesakes] = hub.problems.filter(({ name }) => name === problem);
-  if (found === undefined || namesakes.length > 0) return null;
+  const study = hub.studies.find(({ configurations }) =>
+    configurations.some((c) => c.file === file),
+  );
+  if (study) return study.key;
+  const found = hub.problems.find(({ key }) => key === problem);
+  if (found === undefined) return null;
   const [use, ...others] = studiesOf(hub, found.key);
   return use !== undefined && others.length === 0 ? use.study.key : found.key;
 }
 
-/** The keys of the evaluators of k4OptHub by their code (`codeOf`). Never by their name: a study may
- * have run an older version. */
+/** The keys of the measurements of k4OptHub by their code (`codeOf`). Never by their name: a study
+ * may have run an older version. */
 export const evaluatorsByCode = (
   hub: Pick<Hub, "evaluators" | "checksums">,
 ): ReadonlyMap<string, string> =>
@@ -51,17 +56,16 @@ export const evaluatorsByCode = (
 export const findEvaluators = (): Promise<ReadonlyMap<string, string>> =>
   heldHub().then(evaluatorsByCode, () => new Map());
 
-/** How the files of the run that recorded `study` compare with k4OptHub; `null` while that is out of
- * reach. */
-export const findComparison = (study: Fields): Promise<Comparison | null> =>
+/** How the files of the run `recipe` compare with k4OptHub; `null` while that is out of reach. */
+export const findComparison = (recipe: Recipe): Promise<Comparison | null> =>
   heldHub().then(
-    (hub) => compare(hub, study),
+    (hub) => compare(hub, recipe),
     () => null,
   );
 
 /** `recipeOf` in what k4OptHub publishes; `null` also while that is out of reach. */
-export const findRecipe = (problem: string): Promise<string | null> =>
+export const findRecipe = (file: string | null, problem: string | null): Promise<string | null> =>
   heldHub().then(
-    (hub) => recipeOf(hub, problem),
+    (hub) => recipeOf(hub, file, problem),
     () => null,
   );

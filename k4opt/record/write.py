@@ -4,9 +4,8 @@
 candidate's status, message, required tasks, diagnostics and metrics derive from them, as
 :meth:`~k4opt.record.CheckedRecord.from_summary` derives them again. Every path the record holds
 of a file in the run directory is relative to it, so a record stays true wherever the directory
-is moved; the run directory itself is recorded once, as ``run_dir``. :func:`peak_memory` reads
-back what a record says of the memory its tasks took, :func:`observed_stages` what its stages used
-and :func:`unused_local` the local builds none of them read.
+is moved; the run directory itself is recorded once, as ``run_dir``. :func:`observed_stages`
+reads back what its stages used and :func:`unused_local` the local builds none of them read.
 """
 
 from __future__ import annotations
@@ -24,8 +23,8 @@ from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
 from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, attempt_directory, evaluations
 from k4opt.problem.statistics import Statistics
 from k4opt.record.assess import Assessment
-from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within, peak
-from k4opt.record.results import DONE, CandidateRecord, PeakMemory, TaskResult
+from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within
+from k4opt.record.results import DONE, CandidateRecord, TaskResult
 from k4opt.software import Software
 
 
@@ -322,29 +321,6 @@ def assemble(
     }
 
 
-def peak_memory(summary: Mapping[str, object]) -> dict[str, PeakMemory]:
-    """The peak memory of each task a ``summary.json`` records, by the task's label
-    (``geometry``, ``gamma/simulation``, ``gamma/calo.photon``, ``pi0_rejection``), for the tasks
-    that ran; read as the record holds it, in bytes. Raises
-    :class:`~k4opt.record.RecordError` for one that is not a peak memory."""
-    entries: dict[str, object] = {"geometry": summary.get("geometry")}
-    samples = summary.get("samples")
-    for sample, part in (samples if isinstance(samples, Mapping) else {}).items():
-        for kind in ("stages", "evaluations"):
-            tasks = part.get(kind) if isinstance(part, Mapping) else None
-            for name, entry in (tasks if isinstance(tasks, Mapping) else {}).items():
-                entries[f"{sample}/{name}"] = entry
-    evaluations = summary.get("evaluations")
-    entries |= dict(evaluations) if isinstance(evaluations, Mapping) else {}
-    found: dict[str, PeakMemory] = {}
-    for label, entry in entries.items():
-        value = entry.get("peak_memory_bytes") if isinstance(entry, Mapping) else None
-        memory = peak(value, f"{label}: peak_memory_bytes")
-        if memory is not None:
-            found[label] = memory
-    return found
-
-
 def observed_stages(summary: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
     """What a ``summary.json`` says each stage that ran a program used
     (:meth:`k4opt.software.Footprint.summary`), by the stage's label (``gamma/simulation``); a
@@ -402,29 +378,11 @@ def recorded_footprints(summary: Mapping[str, object]) -> dict[str, tuple[str, o
     return found
 
 
-def unverified_edits(summary: Mapping[str, object]) -> list[tuple[str, str]]:
-    """The files in which a ``summary.json``'s parameters set values that the program of a stage
-    may not have read (``edited.<file>.opened`` ``None``: it was not observed at the ``files``
-    level), each with the stage's label: their values may have had no effect. A stage that
-    reused another's output names those of the stage that made it (``reused.unverified``)."""
-    found = []
-    for sample in _within(summary, "samples"):
-        for name in _within(summary, "samples", sample, "stages"):
-            stage = _within(summary, "samples", sample, "stages", name)
-            edited = _within(stage, "edited")
-            files = [
-                f for f, e in edited.items() if isinstance(e, Mapping) and e.get("opened") is None
-            ]
-            held = _within(stage, "reused").get("unverified")
-            files += [str(f) for f in held] if isinstance(held, (list, tuple)) else []
-            found += [(f"{sample}/{name}", str(file)) for file in files]
-    return found
-
-
 def unused_local(summary: Mapping[str, object]) -> list[str]:
-    """The local entries of the software that no stage of a ``summary.json`` read from: a local
-    build put in front of the stack that did not run. Empty where that is not known: unless every
-    stage ended ``done``, by running its program itself, observed completely, or without one."""
+    """The local directories of libraries (``LD_LIBRARY_PATH``) that no stage of a ``summary.json``
+    read from: a local build put in front of the stack that did not run. Empty where that is not
+    known: unless every stage ended ``done``, by running its program itself, observed completely,
+    or without one."""
     observed = observed_stages(summary)
     for sample in _within(summary, "samples"):
         for name in _within(summary, "samples", sample, "stages"):
@@ -438,7 +396,8 @@ def unused_local(summary: Mapping[str, object]) -> list[str]:
                 return []
     used = {path for entry in observed.values() for path in cast(Any, entry.get("local") or ())}
     software = _within(summary, "environment", "observed", "software")
-    return sorted({entry["path"] for entry in cast(Any, software.get("local") or ())} - used)
+    entries = cast(Any, software.get("local") or ())
+    return sorted({e["path"] for e in entries if e["variable"] == "LD_LIBRARY_PATH"} - used)
 
 
 SUMMARY_NAME = "summary.json"
