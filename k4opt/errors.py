@@ -12,6 +12,7 @@ import errno
 import os
 import shutil
 import stat
+from pathlib import Path
 
 
 def is_io_failure(error: OSError) -> bool:
@@ -118,3 +119,58 @@ class CodeLoadError(K4OptError):
 class XmlError(K4OptError):
     """An XML file cannot be read, or an edit of one cannot be made as it is asked
     (:mod:`k4opt.xmlio`)."""
+
+
+class EvaluationContractError(K4OptError):
+    """A request, measurement or result violates the evaluation contract: an object constructed
+    with an invalid value (a NaN measurement, a duplicate metric, a blank name, a wrong type), or a
+    class that does not measure as the problem says. The message names the offending field."""
+
+
+class CandidateRejected(K4OptError):  # noqa: N818 - names the outcome ``rejected``
+    """A measurement's ``check()`` rejected the candidate of the request: it cannot be measured, so
+    nothing of it is created or run, and whatever proposed it (an optimizer) is told it was
+    rejected and goes on."""
+
+
+# --- what ends the measurement of a candidate: also what reads its files raises it --------------
+
+
+class Verdict(BaseException):
+    """What an evaluator raises to end its evaluation without a usable result.
+
+    Not an :class:`Exception`, so that an ``except Exception`` around a fit, say, cannot take the
+    evaluator's verdict (or a file that cannot be read) for a failed fit and go on.
+    """
+
+
+class EvaluationFailed(Verdict):
+    """Raised by an evaluator (or a reading helper) when the execution failed.
+
+    ``k4opt`` turns it into a ``failed`` result whose message is the text of the exception, so
+    an evaluator can stop at the first problem instead of building the result by hand.
+    """
+
+
+class ReaderUnavailable(EvaluationFailed):
+    """The software that reads EDM4hep files (the Key4hep ``podio``) cannot be loaded where the
+    evaluation runs. It says nothing about a file, nor about the candidate whose file it is:
+    ``k4opt`` takes it for the environment's failure, its attempt lost and run again, never for a
+    result, also where a measurement caught it and raised its own error or said it is invalid or
+    inconclusive."""
+
+
+class FileUnread(EvaluationFailed):
+    """k4opt could not read the file ``path``: the Key4hep reader raised, the file ended before
+    the events it records, or a result of another measurement cannot be read or is no JSON. A
+    measurement that lets it, or what it raises from it or while handling it (its own error, or
+    invalid or inconclusive), end its ``measure()`` gets that result only after ``k4opt`` asked
+    the filesystem: where the file's bytes cannot be read, or are other bytes than its task
+    made, the filesystem failed the reader, and the attempt is lost and run again."""
+
+    def __init__(self, message: str, path: Path | None = None) -> None:
+        super().__init__(message)
+        self.path = path
+
+    def __reduce__(self) -> tuple[type[FileUnread], tuple[str, Path | None]]:
+        return type(self), (str(self), self.path)

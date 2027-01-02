@@ -18,16 +18,15 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from k4opt import k4run
-from k4opt.errors import exists, is_dir, is_file
-from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Scalar, count_events
+from k4opt.edm4hep import count_events
+from k4opt.errors import EvaluationContractError, EvaluationFailed, exists, is_dir, is_file
 from k4opt.execution._conditions import StageContext, StageOutcome, _variable_names
 from k4opt.execution._files import inspected
 from k4opt.execution.errors import InfrastructureLossError, RunError
+from k4opt.execution.spec import FileDestination, ProblemSpec, Stage, StageDestination
+from k4opt.execution.statistics import probing, realize
 from k4opt.frozen import Json, thaw
 from k4opt.hashing import readable_identity
-from k4opt.problem.candidate import configure
-from k4opt.problem.models import Domain, FileDestination, ProblemSpec, Stage, StageDestination
-from k4opt.problem.statistics import probing, realize
 from k4opt.xrootd import Place
 
 
@@ -219,13 +218,10 @@ def _inspect_reconstruction(
     context: StageContext, path: Path, inputs: Mapping[str, Path]
 ) -> tuple[dict[str, Json], str | None]:
     """``(observations, error)`` for the EDM4hep file of the reconstruction stage: it holds every
-    event of the simulation it read, if it read one here (not supplied); one the caller
-    supplies holds as many events as the study evaluates of the sample, if it says (a
-    simulation the problem runs: never sliced, every event of it is read)."""
+    event of the simulation it read, if it read one here."""
     try:
-        # k4opt's own look: an unread file is no verdict, and one given to it (identified
-        # just before) is known to be there
-        count = inspected(path, count_events, given="reconstruction" in context.supplied)
+        # k4opt's own look: an unread file is no verdict
+        count = inspected(path, count_events)
         simulated = inputs.get("simulation")
         # the simulation it read was given to it: gone as it is counted is no verdict
         read = None if simulated is None else inspected(simulated, count_events, given=True)
@@ -236,78 +232,9 @@ def _inspect_reconstruction(
         return observed, (
             f"incomplete reconstruction: {count} of the {read} simulated events in {path.name}"
         )
-    expected, _ = context.conditions("reconstruction")
-    if "reconstruction" in context.supplied and expected is not None and count != expected:
-        return observed, (
-            f"{path.name} holds {count} events, but the study evaluates {expected} of "
-            f"{context.sample}; to evaluate this file, give events: {{{context.sample}: "
-            f"{count}}} in the study"
-        )
     if count == 0:
         return observed, f"{path.name} contains no events"
     return observed, None
-
-
-def _variants(
-    context: StageContext,
-    spec: ProblemSpec,
-    domains: Mapping[str, Domain],
-    fixed: Mapping[str, Scalar],
-    defaults: Mapping[str, Scalar],
-) -> list[tuple[str, Stage]]:
-    """The reconstruction of ``context``'s sample as a dry run tries it, each with what its
-    parameters are, for messages: a base candidate (each parameter at its ``fixed`` value, else
-    the first value of its search domain, else its default), then each parameter that sets an
-    option of it or a value in its files at each other value its domain is tried at (the other
-    end of its range, every other of its values), one at a time. Each is configured as a
-    candidate of those values would be (:func:`configure`), so every destination of a parameter has
-    its one value, as in any candidate. A reconstruction no parameter reaches is tried as the
-    problem writes it, whatever the values. None if a parameter has no base value (a standalone
-    evaluation, whose candidates are anyone's, is given no defaults) and one reaches it: each
-    candidate's own dry run decides then (:func:`try_candidate`)."""
-    first: dict[str, Scalar] = {}
-    for parameter in spec.parameters:
-        name = parameter.name
-        if name in fixed:
-            first[name] = fixed[name]
-        elif name in domains:
-            first[name] = domains[name].edges[0]
-        elif name in defaults:
-            first[name] = defaults[name]
-    reaching = [
-        parameter
-        for parameter in spec.parameters
-        if any(
-            isinstance(destination, (StageDestination, FileDestination))
-            and destination.stage == "reconstruction"
-            and context.sample in destination.samples
-            for destination in parameter.targets
-        )
-    ]
-
-    assert context.sample is not None
-    if not reaching:  # seeded as when it runs: k4opt gives every reconstruction a seed
-        written = spec.samples[context.sample].stages["reconstruction"]
-        return [("", realize(written, spec, context.sample, probing(spec)))]
-    if len(first) < len(spec.parameters):
-        return []
-
-    def stage(values: Mapping[str, Scalar]) -> Stage:
-        assert context.sample is not None
-        configured = configure(spec, values, probing(spec))  # seeded, as when it runs
-        return configured.samples[context.sample].stages["reconstruction"]
-
-    variants: list[tuple[str, Stage]] = [("", stage(first))]
-    if reaching:
-        shown = ", ".join(f"parameters.{p.name} = {first[p.name]!r}" for p in reaching)
-        variants[0] = (shown, variants[0][1])
-    variants.extend(
-        (f"parameters.{parameter.name} = {value!r}", stage({**first, parameter.name: value}))
-        for parameter in reaching
-        if parameter.name in domains and parameter.name not in fixed
-        for value in domains[parameter.name].edges[1:]
-    )
-    return variants
 
 
 class DryRuns:
@@ -332,7 +259,7 @@ class DryRuns:
         dry_run`): the job gave no answer, and none is kept for it."""
         files, directory = _job(context, stage)
         # any seed is taken alike (k4opt's options file gives it, whatever its value): another
-        # candidate's, study's or replicate's asks nothing new; a job is asked seeded, as it runs
+        # candidate's or study's asks nothing new; a job is asked seeded, as it runs
         seeded = stage.seed is not None
         edits = [edit.to_dict() for edit in stage.edits]
         key = json.dumps(
@@ -369,43 +296,39 @@ class DryRuns:
             self._scratch = None
 
 
-def try_reconstruction(
-    context: StageContext,
-    spec: ProblemSpec,
-    runs: DryRuns,
-    domains: Mapping[str, Domain] | None = None,
-    fixed: Mapping[str, Scalar] | None = None,
-    defaults: Mapping[str, Scalar] | None = None,
-) -> None:
+def try_reconstruction(context: StageContext, spec: ProblemSpec, runs: DryRuns) -> None:
     """Raise :class:`EvaluationContractError` if the job of the reconstruction of ``context``'s
-    sample does not take its arguments: a dry run (:class:`DryRuns`) for each of its variants
-    (each end of the domain of a parameter that sets one of its options or a value in its files,
-    which its options files may read). The ends do not decide every value between them (an
-    argument of a few choices: CLD's ``cms``), so each candidate that sets an argument is tried as
-    well (:func:`try_candidate`)."""
-    variants = _variants(context, spec, domains or {}, fixed or {}, defaults or {})
-    if not variants:
-        assert context.sample is not None
+    sample, as the problem writes it, does not take its arguments: a dry run (:class:`DryRuns`),
+    seeded as when it runs. A reconstruction that a parameter reaches (an option of it, or a value
+    in its files) is not tried here, where no candidate gives it its values: each candidate's own
+    dry run tries it (:func:`try_candidate`)."""
+    assert context.sample is not None
+    reaching = any(
+        isinstance(destination, (StageDestination, FileDestination))
+        and destination.stage == "reconstruction"
+        and context.sample in destination.samples
+        for parameter in spec.parameters
+        for destination in parameter.targets
+    )
+    if reaching:
         runs.untried.add(context.sample)
-    for written, variant in variants:
-        try:
-            reason = runs.said(context, variant)
-        except OSError as exc:  # the machine's failure: the session cannot say, and does not open
-            raise RunError(
-                f"{context.where('reconstruction')}: the job could not be tried: {exc}"
-            ) from exc
-        if reason is not None:
-            raise EvaluationContractError(
-                f"{context.where('reconstruction')}: {reason}"
-                + (f" (with {written})" if written else "")
-            )
+        return
+    written = spec.samples[context.sample].stages["reconstruction"]
+    try:
+        reason = runs.said(context, realize(written, spec, context.sample, probing(spec)))
+    except OSError as exc:  # the machine's failure: the session cannot say, and does not open
+        raise RunError(
+            f"{context.where('reconstruction')}: the job could not be tried: {exc}"
+        ) from exc
+    if reason is not None:
+        raise EvaluationContractError(f"{context.where('reconstruction')}: {reason}")
 
 
 def try_candidate(context: StageContext, pending: Collection[str], runs: DryRuns) -> str | None:
     """Why the job of the reconstruction of ``context``'s sample, as one candidate configures
     it (its arguments and the values it sets in its files), does not take its arguments, ``None``
     if it does or if no parameter sets one of its arguments (``pending``, as the problem writes
-    the stage): then the session tried the ends of every domain when it opened. A candidate that
+    the stage): then the session tried it when it opened. A candidate that
     sets only values in files is not asked: preflight runs in the session's one process, a dry
     run per candidate would hold up every worker, and a value between the ends that the job
     refuses fails its reconstruction instead. A sample the session could not try when it opened

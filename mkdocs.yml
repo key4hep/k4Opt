@@ -67,63 +67,30 @@ nav:
   - Getting started:
       - getting-started/index.md
       - Installation: getting-started/installation.md
-      - Quickstart: getting-started/quickstart.md
-      - Your first scientific study: getting-started/first-study.md
-      - Adapt a study: getting-started/adapt.md
-      - Features: getting-started/features.md
+      - Your first study: getting-started/first-study.md
       - Getting help: getting-started/help.md
   - Guides:
       - guides/index.md
-      - Scan a parameter: guides/scan-a-parameter.md
-      - Optimize a detector geometry: guides/optimize-geometry.md
-      - Tune reconstruction: guides/tune-reconstruction.md
-      - Objectives and constraints: guides/objectives-and-constraints.md
-      - Nested optimization: guides/nested-optimization.md
-      - Write a performance metric: guides/write-an-evaluator.md
-      - Combine samples: guides/combine-samples.md
+      - Write a study file: guides/study-file.md
+      - Choose the events: guides/samples.md
+      - Simulation and reconstruction: guides/simulation-and-reconstruction.md
+      - Write a measurement: guides/measurements.md
+      - Combine several samples: guides/several-samples.md
+      - Search for the best design: guides/search.md
+      - Statistical precision: guides/precision.md
+      - Read the results: guides/results.md
       - Run large studies: guides/large-studies.md
       - Run on HTCondor: guides/run-on-htcondor.md
       - Run on Slurm: guides/run-on-slurm.md
       - Run in a container: guides/run-in-a-container.md
-      - Inspect and compare results: guides/inspect-results.md
-      - Share and reproduce: guides/share-and-reproduce.md
-      - Write a search strategy: guides/custom-strategy.md
-  - k4OptHub:
-      - hub/index.md
-      - Run a study: hub/run-a-study.md
-      - Adapt a study: hub/adapt-a-study.md
-      - Reuse components: hub/reuse-components.md
-      - Contribute:
-          - hub/contribute/index.md
-          - Your first contribution: hub/contribute/first-contribution.md
-          - Add a study: hub/contribute/add-a-study.md
-          - Add an evaluator: hub/contribute/add-an-evaluator.md
-          - Validation: hub/contribute/validation.md
-          - Review: hub/contribute/review.md
-  - Concepts:
-      - concepts/index.md
-      - Problems and studies: concepts/problems-and-studies.md
-      - Parameters and bindings: concepts/parameters.md
-      - Samples and stages: concepts/samples-and-stages.md
-      - Evaluators and metrics: concepts/evaluators.md
-      - Search strategies: concepts/strategies.md
-      - Statistical precision: concepts/statistical-precision.md
-      - Reuse: concepts/reuse.md
-      - Reproducibility: concepts/reproducibility.md
-      - Reusable components: concepts/components.md
   - Reference:
       - reference/index.md
       - Command line: reference/cli.md
-      - Problem file: reference/problem.md
       - Study file: reference/study.md
-      - Workspaces and includes: reference/workspaces.md
-      - Executors: reference/executors.md
-      - Execution profiles: reference/profiles.md
-      - Evaluator API: reference/evaluator-api.md
+      - Measurement API: reference/measurement-api.md
       - Strategy API: reference/strategy-api.md
-      - Python API: reference/python-api.md
       - Outputs: reference/outputs.md
-      - Statuses and exit codes: reference/statuses.md
+      - Execution profiles: reference/profiles.md
       - Environment: reference/environment.md
   - Contributing:
       - contributing/index.md

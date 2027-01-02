@@ -20,9 +20,8 @@ SUGGESTED = "my-study"
 """The name of a workspace whose maker gives none."""
 
 CONTENTS = (
-    ("problems/example.yaml", "Detector and parameters"),
-    ("studies/example.yaml", "Optimization study"),
-    ("evaluators/example.py", "Physics measurements"),
+    ("studies/example.yaml", "Detector, particles and what to try"),
+    ("measurements/example.py", "What is measured"),
 )
 
 
@@ -33,8 +32,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         help="start a workspace of your own, with a small study to change",
         description=(
             "Start a workspace of your own: a directory with one small study that runs as it is "
-            "(a problem, a study and an evaluator in Python), with ideas for changing it into "
-            "yours. Existing files are never replaced. Needs no Key4hep; running the study does."
+            "(and what it measures, in Python), with ideas for changing it into yours. "
+            "Existing files are never replaced. Needs no Key4hep; running the study does."
         ),
     )
     parser.add_argument(
@@ -71,10 +70,7 @@ def cmd_init(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     to = f"./{directory}" if str(directory).startswith("-") else str(directory)  # no option of cd
     inspect = [] if here else [f"cd {shlex.quote(to)}"]
     inspect.append("k4opt explain studies/example.yaml")
-    run = [
-        "k4opt optimize studies/example.yaml --workers 2 --output runs/example",
-        "k4opt study show runs/example",
-    ]
+    run = ["k4opt run studies/example.yaml --workers 2", "k4opt show runs/example"]
     for title, lines in (("Inspect your study", inspect), ("Run with Key4hep", run)):
         print(f"\n  {style.bold(title)}\n", file=out)
         for line in lines:

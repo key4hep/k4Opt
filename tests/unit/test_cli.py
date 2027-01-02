@@ -69,11 +69,11 @@ def test_a_reader_that_ends_before_the_output_does_is_no_error(
     much of the output is still in Python's buffers when writing it fails."""
     code = (
         "import sys\n"
-        "from k4opt import cli, problem\n"
+        "from k4opt import cli, geometry\n"
         "def many(args, out, err):\n"
         f"    {output}\n"
-        "problem.cli.cmd_resolve = many\n"
-        "sys.exit(cli.main(['problem', 'resolve', 'p.yaml']))\n"
+        "geometry.cli.cmd_inspect = many\n"
+        "sys.exit(cli.main(['geometry', 'inspect', 'x.xml']))\n"
     )
     command = '"$0" -c "$1" | head -n 1; echo "${PIPESTATUS[0]}"'
     done = subprocess.run(

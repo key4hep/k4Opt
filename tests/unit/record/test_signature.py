@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.problem import Stage
+from k4opt.execution.spec import Stage
 from k4opt.record.signature import geometry_identity, made_identity, signed, stage_document
 
 SIMULATION = Stage("simulation", executor="ddsim", events=10, seed=1)

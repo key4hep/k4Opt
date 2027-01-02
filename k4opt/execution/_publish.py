@@ -5,8 +5,7 @@ with and what its files hold: nothing the session verifies changed while it ran
 (:meth:`~k4opt.execution._baseline.Baseline.verify`), no file a task made changed after it was
 made (what the coordinator watched of them, :class:`~k4opt.execution._files.Observed`), and the
 references only its geometry names still read what they read when it started, as for every
-candidate recorded meanwhile. Then the candidate is assessed against the objectives and
-constraints (:mod:`k4opt.record.assess`), its record assembled from its task results
+candidate recorded meanwhile. Then its record is assembled from its task results
 (:mod:`k4opt.record.write`) and written. Candidates are published one after another.
 """
 
@@ -38,13 +37,12 @@ from k4opt.execution.errors import (
     RunError,
     UnfencedLossError,
 )
+from k4opt.execution.spec import ProblemSpec
+from k4opt.execution.statistics import Statistics, counted
+from k4opt.execution.tasks import GEOMETRY, Kind
 from k4opt.frozen import Json
 from k4opt.jsonio import write_json
-from k4opt.problem.models import ProblemSpec
-from k4opt.problem.plan import GEOMETRY, Kind
-from k4opt.problem.statistics import Statistics, counted
 from k4opt.program import TRACE
-from k4opt.record.assess import Assessment, assess
 from k4opt.record.results import CandidateRecord, TaskResult
 from k4opt.record.write import SUMMARY_NAME, assemble
 from k4opt.software import Footprint, Local
@@ -55,13 +53,12 @@ class RunOutcome:
     """What one run produced: the candidate's record, the written summary and where it is, the
     fingerprint of the geometry it was evaluated with (provenance: candidates that differ only
     in what they set elsewhere, a ddsim option say, share it; ``None`` if its geometry was not
-    made) and the candidate's assessment against the objectives and constraints."""
+    made) and the events of each sample."""
 
     candidate: CandidateRecord
     summary: Mapping[str, object]
     run_dir: Path
     geometry_fingerprint: str | None
-    assessment: Assessment | None  # none for a standalone evaluation, judged by no criteria
     events: Mapping[str, tuple[object, object]]  # of each sample: those read and those asked for
 
     @property
@@ -74,7 +71,7 @@ def events_read(
 ) -> dict[str, tuple[object, object]]:
     """``(found, requested)`` of each sample whose events were counted: the events found in the
     output of the stage that makes as many as a study says
-    (:func:`~k4opt.problem.statistics.counted`), and those ``statistics`` ask of it (``None`` for
+    (:func:`~k4opt.execution.statistics.counted`), and those ``statistics`` ask of it (``None`` for
     none)."""
     events: dict[str, tuple[object, object]] = {}
     for task in record.plan.of(Kind.STAGE):
@@ -272,15 +269,11 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         said = str(exc)
         where = f"(the candidate in {run_dir} was not recorded)"
         raise type(exc)(f"{said}\n{where}" if "\n" in said else f"{said} {where}") from None
-    criteria = None if run.judging is None else run.judging.criteria
-    assessment = None if criteria is None else assess(criteria, record)
     summary = assemble(
         run.workspace.id,
-        baseline.path,
         spec,
         run.values,
         record,
-        assessment,
         run_dir,
         baseline.taken,
         run.reference,
@@ -288,7 +281,6 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         run.prepared.configuration,
         execution,
         run.statistics,
-        run.replicate,
         run.judging,
         identified={
             label: identity
@@ -307,4 +299,4 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
     fingerprint = geometry.provenance.get("fingerprint")  # none for a geometry not made
     assert fingerprint is None or isinstance(fingerprint, str)
     events = events_read(spec, record, run.statistics)
-    return RunOutcome(record, summary, run_dir, fingerprint, assessment, events)
+    return RunOutcome(record, summary, run_dir, fingerprint, events)

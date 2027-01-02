@@ -11,7 +11,7 @@ Whatever runs a task (:func:`~k4opt.execution._work.execute_task`) gets it in th
 
 Paths come in two kinds. A file a task made is named relative to its candidate's workspace, so
 that a description stays true wherever the workspace is; an input from outside it (a stage file
-of the problem, a file the caller supplied, the geometry's source) keeps its absolute path,
+of the problem, the geometry's source) keeps its absolute path,
 which the session identified by its content. The ``stat`` of a file (its size, times and inode)
 tells a rewritten file apart only on the filesystem that took it: it is an
 :class:`Observations`, handed along with the description by an executor that shares the
@@ -34,19 +34,19 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from k4opt.evaluation import (
+from k4opt.execution._conditions import StageContext
+from k4opt.execution.results import (
     Artifact,
     Declaration,
     EvaluationRequest,
     EvaluationResult,
     RoleInput,
 )
-from k4opt.execution._conditions import StageContext
+from k4opt.execution.spec import EvaluatorSpec, ProblemSpec, Stage
+from k4opt.execution.tasks import Task, TaskId, attempt_directory
 from k4opt.frozen import FrozenMap, Json
 from k4opt.geometry import Catalog, GeometrySource, Override
 from k4opt.hashing import Stat
-from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
-from k4opt.problem.plan import Task, TaskId, attempt_directory
 from k4opt.program import Observation
 from k4opt.record.results import PeakMemory
 from k4opt.software import Local
@@ -103,12 +103,6 @@ class SessionContext:
     source: GeometrySource | None = None
     # what discovering ``source`` gives, kept to discover it once: not compared
     catalog: Catalog | None = field(default=None, compare=False)
-    # the collection names of each stage file, by path and stat, so that a file several
-    # evaluations read is listed once; a cache of this process, never part of a description,
-    # which keeps the files of the last few candidates only
-    listed: dict[tuple[Path, Stat], tuple[str, ...] | str] = field(
-        default_factory=dict, compare=False
-    )
     observe: Observation = "none"
     local: tuple[Local, ...] = ()
 
@@ -135,11 +129,10 @@ class TaskSpec:
     files its reads made, and ``tree`` the directory of the geometry it reads (``None`` if it
     reads none made in the workspace): what it checks before and after it runs. ``stages`` are
     the stages of its sample as its candidate configures them, for a stage. ``geometry`` says
-    how the geometry task works (``None``: there is no geometry), ``supplied`` is a file the
-    caller gives for a stage, and ``request`` and ``roles`` are what an evaluation is asked, its
-    request without inputs or a directory, and ``declined`` why its evaluator's ``check``
-    rejected the candidate, for a diagnostic, which is then not run. ``cpus`` is how many
-    processors the task keeps busy,
+    how the geometry task works (``None``: there is no geometry), and ``request`` and ``roles`` are
+    what an evaluation is asked, its request without inputs or a directory, and ``declined`` why its
+    evaluator's ``check`` rejected the candidate, for a diagnostic, which is then not run. ``cpus``
+    is how many processors the task keeps busy,
     and ``timeout`` how many seconds it may run, ``None`` for no limit (the problem's
     ``timeout`` of a stage or an evaluation, :data:`GEOMETRY_TIMEOUT` for the geometry):
     whatever runs the task stops it then, and a stage passes it on to the program it runs.
@@ -155,7 +148,6 @@ class TaskSpec:
     tree: Path | None = None
     stages: Mapping[str, Stage] = field(default_factory=lambda: FrozenMap({}))
     geometry: GeometryWork | None = None
-    supplied: Path | None = None
     request: EvaluationRequest | None = None
     roles: Mapping[str, tuple[RoleInput, ...]] = field(default_factory=lambda: FrozenMap({}))
     cpus: int = 1

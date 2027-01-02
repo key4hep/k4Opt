@@ -9,6 +9,7 @@ module, imported and identified once.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import importlib
 import importlib.util
@@ -16,7 +17,7 @@ import inspect
 import os
 import sys
 import traceback
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
@@ -24,7 +25,6 @@ from weakref import WeakKeyDictionary
 
 from k4opt._imports import (
     executed,
-    found_file,
     imports_of,
     installed,
     local_modules,
@@ -42,6 +42,7 @@ from k4opt.hashing import stat_of
 from k4opt.revision import tracked_revision
 from k4opt.software.observe import identity as identity_of
 from k4opt.software.reads import inputs, reading, unidentified, united
+from k4opt.workspace import find_root
 
 # by class, not module: importlib.reload() runs new code in the same module object, and the
 # classes it creates must not inherit the identity of the code they replace
@@ -128,15 +129,30 @@ def raised(error: BaseException, cls: type) -> str:
     if not isinstance(error, K4OptError):
         said = f"{type(error).__name__}: {said}" if said else type(error).__name__
     path = source_of(cls).get("path")
-    if not isinstance(path, str):
-        return said
+    return said + _line(error, path) if isinstance(path, str) else said
+
+
+def _line(error: BaseException, path: str) -> str:
+    """`` (FILE:LINE)``, the last line of the code in the directory of ``path``, or below it, that
+    ``error`` came through, its place in a file of a syntax error; the file relative to the
+    workspace. Empty if it came through none, or only through installed code."""
     own = os.path.join(os.path.dirname(os.path.abspath(path)), "")
-    installed = os.path.join(sys.prefix, "")  # a virtual environment may lie in the workspace
-    for frame in reversed(traceback.extract_tb(error.__traceback__)):
-        file = os.path.abspath(frame.filename)
-        if file.startswith(own) and not file.startswith(installed):
-            return f"{said} ({frame.filename}:{frame.lineno})"
-    return said
+    places = [(frame.filename, frame.lineno) for frame in traceback.extract_tb(error.__traceback__)]
+    if isinstance(error, SyntaxError) and error.filename:
+        places.append((error.filename, error.lineno))
+    beside = os.path.join(sys.prefix, "")  # a virtual environment may lie in the workspace
+    for name, number in reversed(places):
+        file = os.path.abspath(name)
+        if file.startswith(own) and not file.startswith(beside):
+            return f" ({_relative(file, Path(path))}:{number})"
+    return ""
+
+
+def _relative(file: str, near: Path) -> str:
+    """``file`` relative to the workspace of ``near``, as a study names it, if it is in it."""
+    root = find_root(near)
+    relative = os.path.relpath(file, root)
+    return file if relative.startswith("..") else relative
 
 
 def _identity(
@@ -269,23 +285,6 @@ def imported_elsewhere(
     (:func:`~k4opt.software.reads.inputs`): a module it imported whose file changed meanwhile stays
     ``None`` in this process, which keeps running it."""
     return {file: _first_seen(module, file, read) for module, file in _elsewhere(cls, _held)}
-
-
-def modules_elsewhere(cls: type) -> dict[str, tuple[str, str | None]]:
-    """The modules :func:`imported_elsewhere` finds, by name, each with its file and what that was,
-    and those the code of ``cls`` imports only later, inside a function, as Python finds them now;
-    none of an installed distribution (in ``site-packages``)."""
-    return {
-        module: (
-            file,
-            _first_seen(module, file, None) if module in sys.modules else identity_of(file),
-        )
-        for module, file in _elsewhere(
-            cls,
-            lambda module: _held(module) if module in sys.modules else found_file(module),
-            lambda file: not {"site-packages", "dist-packages"}.intersection(Path(file).parts),
-        )
-    }
 
 
 def _held(module: str) -> str | None:
@@ -544,7 +543,11 @@ def _load_file(path: Path, before: Collection[str], what: str) -> ModuleType:
             raise
         if not isinstance(exc, Exception):
             raise
-        raise CodeLoadError(f"importing {path} failed: {type(exc).__name__}: {exc}") from exc
+        said = exc.msg if isinstance(exc, SyntaxError) else str(exc)
+        said = f"{type(exc).__name__}: {said}" if said else type(exc).__name__
+        at = _line(exc, str(path))
+        shown = _relative(str(path), path)
+        raise CodeLoadError(f"importing {shown} failed: {said}{at}") from exc
     _EXECUTED[name] = identity, local
     return module
 
@@ -554,9 +557,9 @@ def _same_module(known: tuple[frozenset[str], ModuleType, object], module: Modul
     return known[1] is module and known[2] is module.__spec__
 
 
-def load_class(reference: str, what: str, methods: Sequence[str] = ()) -> type:
+def load_class(reference: str, what: str) -> type:
     """The class that ``reference`` names, ``FILE.py:Class`` or ``package.module:Class``, of the
-    kind ``what`` says (``evaluator``, ``strategy``), with each of ``methods``.
+    kind ``what`` says (``measurement``, ``strategy``).
 
     ``FILE.py`` is a path (a leading ``~`` is expanded) and its directory is added to
     ``sys.path``, so the file can import modules next to it; anything else is an importable
@@ -585,13 +588,11 @@ def load_class(reference: str, what: str, methods: Sequence[str] = ()) -> type:
     cls = getattr(module, attribute, None)
     article = "an" if what[:1] in tuple("aeiou") else "a"
     if cls is None:
-        raise CodeLoadError(f"{where} has no {attribute!r}")
+        near = difflib.get_close_matches(attribute, vars(module), 1)
+        hint = f"; did you mean {near[0]}?" if near else ""
+        raise CodeLoadError(f"{where} has no {attribute!r}{hint}")
     if not isinstance(cls, type):
         raise CodeLoadError(f"{attribute} is not a class: name the class of {article} {what}")
-    for method in methods:
-        found = getattr(cls, method, None)
-        if not callable(found) or getattr(found, "__isabstractmethod__", False):
-            raise CodeLoadError(f"{attribute} is not {article} {what}: it has no {method}() method")
     if path is not None:  # what the file executed, also for a class it imports and may change
         identity, local = _EXECUTED[module.__name__]
         _identified(cls, identity, path.parent, local, module)
@@ -610,3 +611,16 @@ def load_class(reference: str, what: str, methods: Sequence[str] = ()) -> type:
         )
     _REFERENCES[cls] = canonical
     return cls
+
+
+def same_code(made: type, of: type) -> None:
+    """Identify ``made``, a class that k4opt wraps around ``of``, by the code of ``of``."""
+
+    def copy[T](known: MutableMapping[type, T]) -> None:
+        if of in known:
+            known[made] = known[of]
+
+    copy(_SOURCES)
+    copy(_REFERENCES)
+    copy(_HELPER_FILES)
+    copy(_ENTRIES)

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 COLLECTION = "ECalBarrelCollection"
+TRACKER = "InnerTrackerBarrelCollection"  # of the small detector of the tests
 HIT_TYPE = "edm4hep::SimCalorimeterHit"
 
 
@@ -32,8 +33,10 @@ class Hit:
 
 
 class Hits(list[Hit]):
+    kind = HIT_TYPE
+
     def getValueTypeName(self) -> str:  # noqa: N802
-        return HIT_TYPE
+        return self.kind
 
 
 class Event:
@@ -45,6 +48,10 @@ class Event:
         return self.names
 
     def get(self, name: str) -> Hits:
+        if name == TRACKER:
+            hits = Hits(self.hits)
+            hits.kind = "edm4hep::SimTrackerHit"
+            return hits
         return self.hits
 
 
@@ -54,8 +61,10 @@ class Run:
     def __init__(self, compact: str | None) -> None:
         self.compact = compact
 
-    def get_parameter(self, name: str) -> str | None:
-        return f"['{self.compact}']" if name == "compactFile" and self.compact else None
+    def get_parameter(self, name: str) -> str:
+        if name != "compactFile" or not self.compact:
+            raise KeyError(name)
+        return f"['{self.compact}']"
 
 
 class Reader:
