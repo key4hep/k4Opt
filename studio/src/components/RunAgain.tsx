@@ -204,8 +204,15 @@ const nameOf = ({ path }: ChangedFile) => path.slice(path.lastIndexOf("/") + 1);
 
 /** One file k4opt changed: to download, or what to change in it by hand. */
 function Changed({ file }: { file: ChangedFile }) {
-  const { path, content, said, values } = file;
+  const { path, content, sha256, said, values } = file;
   const name = nameOf(file);
+  if (content === null && sha256 !== null)
+    return (
+      <div className="changed-file" data-missing>
+        <code>{path}</code>
+        <p>Not here ({said}). Copy it from the study into the folder.</p>
+      </div>
+    );
   return (
     <div className="changed-file" data-missing={content === null}>
       <code>{path}</code>

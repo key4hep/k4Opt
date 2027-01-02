@@ -1,0 +1,25 @@
+k4opt: 1
+title: The worst momentum resolution over all angles
+include: [configurations/cld.yaml, samples/muons.yaml]
+
+measurements:
+  resolution:
+    use: measurements/tracking.py:MomentumResolution
+    with: {muons: muons, tracks: SiTracks_Refitted}
+  worst:
+    use: measurements/tracking.py:Worst
+    with: {values: resolution.multiple_scattering}
+
+seed: 7
+events_per_point: 5000
+
+parameters:
+  vertex_radius: {sets: geometry.VertexBarrel_r1, min: 10 mm}
+
+optimize:
+  parameters:
+    vertex_radius: {min: 12 mm, max: 20 mm}
+  objectives:
+    - {minimize: worst.worst}
+  strategy: optuna
+  trials: 25

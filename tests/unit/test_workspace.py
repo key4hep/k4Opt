@@ -3,7 +3,6 @@ references a place may hold, and the files that belong to a workspace."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -17,7 +16,6 @@ from k4opt.workspace import (
     check_belongs,
     check_reference,
     find_root,
-    same_root,
 )
 
 
@@ -182,39 +180,6 @@ def test_a_root_reached_through_a_link_holds_the_files_below_where_it_really_is(
 
 
 # --- a problem of another workspace ---------------------------------------------------------------
-
-
-def test_a_problem_a_study_names_relatively_must_share_its_root(tmp_path: Path) -> None:
-    root = workspace(tmp_path / "space")
-    problem = file(root / "problems" / "p.yaml")
-    assert same_root(root, problem, "problems/p.yaml") == root
-
-
-def test_a_problem_of_a_nested_workspace_named_relatively_is_refused_with_what_to_do(
-    tmp_path: Path,
-) -> None:
-    root = workspace(tmp_path / "space")
-    nested = workspace(root / "imported")
-    problem = file(nested / "p.yaml")
-    with pytest.raises(WorkspaceError) as caught:
-        same_root(root, problem, "imported/p.yaml")
-    message = str(caught.value)
-    assert message.startswith("problem: imported/p.yaml: ")
-    assert str(nested) in message and "absolute path" in message and ROOT_MARKER in message
-
-
-def test_an_external_problem_named_absolutely_keeps_the_root_of_its_own_workspace(
-    tmp_path: Path,
-) -> None:
-    study_root = workspace(tmp_path / "mine")
-    other = workspace(tmp_path / "theirs")
-    problem = file(other / "problems" / "p.yaml")
-    reference = str(problem)
-    assert os.path.isabs(reference)
-    assert check_reference(reference, external=True) is None  # a place for data or a problem
-    assert find_root(problem) == other != study_root  # its references read against its own root
-    with pytest.raises(WorkspaceError):
-        check_belongs(study_root, problem, "problem")  # it is no file of the study's workspace
 
 
 # --- a workspace read from its copy ---------------------------------------------------------------

@@ -1,6 +1,6 @@
 """``test.yields``: how many events of a sample pass a selection, as sums of weights (every event
 weighs 1), and the energy each event deposited as the artifact ``histogram``; for the framework's
-tests of combined evaluators. Loaded from its file, as ``k4opt evaluate --evaluator`` loads one."""
+tests of combined evaluators. Loaded from its file, as k4opt loads one."""
 
 import json
 

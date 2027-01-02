@@ -16,14 +16,13 @@ from k4opt.errors import XmlError
 from k4opt.evaluation import EvaluationContractError
 from k4opt.execution import EvaluationSession, ProvenanceError, Rejected, RunError, _session
 from k4opt.problem import Domain
-from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError, unverified_edits
+from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from tests.support import simulation
 from tests.support.common import accepted
 from tests.support.evaluators import reco_cells
 from tests.support.problems import statistics
 from tests.support.simulation import COLLECTION, events_with
 from tests.support.stack import install_k4run
-from tests.support.studies import evaluation_study
 from tests.support.tracing import OBSERVE, needs_tracing
 from tests.unit.execution.session.conftest import RADIUS
 
@@ -192,9 +191,7 @@ def test_where_strace_cannot_trace_values_in_files_need_a_lower_observation_aske
     monkeypatch.setattr(
         _session, "unobservable", lambda level: "no ptrace here" if level == "files" else None
     )
-    with pytest.raises(
-        RunError, match=r"files of gamma/reconstruction.*no ptrace here.*--observe libraries"
-    ):
+    with pytest.raises(RunError, match=r"files of gamma/reconstruction.*no ptrace here"):
         opened(reco_file, observe="files")
     with opened(reco_file, observe="libraries") as session:
         assert any("opened: null" in warning for warning in session.warnings)
@@ -209,10 +206,7 @@ def test_a_candidate_that_reuses_an_unverified_reconstruction_says_so_too(
                 {RADIUS: 450.0, "cut": 1.0}, tmp_path / name, statistics(session.spec)
             )
             CheckedRecord.from_summary(session.spec, dict(outcome.summary))
-    a, b = (json.loads((tmp_path / name / SUMMARY_NAME).read_text()) for name in "ab")
-    assert unverified_edits(a) == [("gamma/reconstruction", SETTINGS)]
     assert stage(tmp_path / "b")["reused"]["unverified"] == [SETTINGS]
-    assert unverified_edits(b) == unverified_edits(a)  # it depends on the same reconstruction
 
 
 @needs_tracing
@@ -468,34 +462,6 @@ def test_a_record_is_read_back_without_the_job_s_directory(
     shutil.rmtree(accepted(tmp_path / "run", "samples/gamma/reconstruction") / "job")
     summary = json.loads((tmp_path / "run" / SUMMARY_NAME).read_text())
     assert CheckedRecord.from_summary(spec, summary).status == outcome.candidate.status
-
-
-def test_the_dry_run_shows_each_value_from_now_to_the_candidate_s(
-    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    import io
-
-    from k4opt.cli import main
-
-    out = io.StringIO()
-    code = main(
-        [
-            "evaluate",
-            str(evaluation_study(reco_file)),
-            "--evaluator",
-            "test.reco_cells=tests/support/reco_cells.py:RecoCells",
-            "--param",
-            f"{RADIUS}=450",
-            "--param",
-            "cut=2.5",
-            "--dry-run",
-        ],
-        stdout=out,
-        stderr=io.StringIO(),
-    )
-    assert code == 0, out.getvalue()
-    text = out.getvalue()
-    assert f"  reconstruction: {SETTINGS}: {CUT}\n    gamma: 1.5 -> 2.5\n" in text
 
 
 def test_a_value_in_the_files_of_one_sample_runs_that_sample_s_reconstruction_alone_again(

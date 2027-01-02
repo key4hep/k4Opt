@@ -1083,7 +1083,7 @@ def test_importing_k4opt_and_its_batch_api_needs_no_htcondor_bindings() -> None:
         "        if name.split('.')[0] in ('htcondor2', 'classad2', 'htcondor', 'classad'):\n"
         "            raise ImportError(name)\n"
         "sys.meta_path.insert(0, No())\n"
-        "import k4opt, k4opt.execution, k4opt.optimization, k4opt.execution.batch.htcondor\n"
+        "import k4opt, k4opt.execution, k4opt.run, k4opt.execution.batch.htcondor\n"
         "print('ok')\n"
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)

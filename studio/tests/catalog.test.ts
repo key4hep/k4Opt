@@ -21,6 +21,7 @@ import {
   objectivesOf,
   optimized,
   spoken,
+  strategiesOf,
   toneOf,
 } from "../src/catalog/words";
 import catalog from "./catalog.json";
@@ -338,7 +339,33 @@ describe("what a card says", () => {
     expect(spoken(quickstart)).toBe(
       "Angular residual and Fired cells: 2 trials, 2 on the Pareto front",
     );
-    expect(spoken({ ...quickstart, preview: null })).toBe("No results yet");
+    expect(spoken({ ...quickstart, preview: null, trials: 0 })).toBe("No results yet: 0 trials");
+    expect(spoken({ ...quickstart, preview: null, trials: 1 })).toBe("No plot: 1 trial");
+    const scanned = quickstart.preview && {
+      ...quickstart.preview,
+      kind: "dots" as const,
+      axes: [
+        { title: "hits.count", unit: null, direction: null, ends: [1, 4] as const, choices: null },
+      ],
+      front: 0,
+    };
+    expect(spoken({ ...quickstart, preview: scanned })).toBe("hits.count: 2 trials");
+  });
+
+  it("names how each level proposes its trials", () => {
+    const levels = ["scan", "evaluation", "grid", "optuna"].map((strategy) => ({
+      strategy,
+      class: null,
+    }));
+    expect(strategiesOf({ ...quickstart, levels })).toEqual([
+      "Scan",
+      "One evaluation",
+      "Grid",
+      "Optuna",
+    ]);
+    expect(strategiesOf({ ...quickstart, levels: [{ strategy: "own", class: "Mine" }] })).toEqual([
+      "Mine",
+    ]);
   });
 
   it("gives the detectors of k4geo tones that differ, and none without a concept", () => {

@@ -379,7 +379,7 @@ def _locate(tree: etree._ElementTree, file: str, xpath: str) -> tuple[Location, 
             )
         raise XmlError(
             f"{file}: {xpath!r} selects {len(found)} values; it must select exactly one, so say "
-            f"which (or name each as a target of its own):{_shown(tree, found)}"
+            f"which (or name each as a place of its own):{_shown(tree, found)}"
         )
     item = found[0]
     if isinstance(item, etree._ElementUnicodeResult) and item.is_attribute:

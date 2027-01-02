@@ -3,8 +3,6 @@
 
 import { type Entry, ID, readEntry } from "./catalog/entry";
 import { type Commands, readPublishedCommands } from "./results/commands";
-import { type Effects, readPublished } from "./results/effects";
-import type { Levels } from "./results/levels";
 import { fields, LARGEST, list, parseResults, ReadError, type Results } from "./results/read";
 import type { View } from "./useOpening";
 
@@ -26,16 +24,15 @@ export interface Link {
   /** The id of an inner study, looked up in the snapshot and never asked for; `null` for the study itself. */
   inner: string | null;
   trial: number | null;
-  /** The first digits of the SHA-256 of the averages that are shown, which stay those of the link when
-   * others are made later; `null` if none are. */
-  effects: string | null;
+  /** Whether it shows the parameter effects. */
+  effects: boolean;
   view: View;
 }
 
 /** What a link shows unless it says otherwise: the map of a study, the results where it names a
  * trial, an inner study or averages. */
 function viewOf({ inner, trial, effects }: Pick<Link, "inner" | "trial" | "effects">): View {
-  return inner === null && trial === null && effects === null ? "study" : "results";
+  return inner === null && trial === null && !effects ? "study" : "results";
 }
 
 /** The studies of a catalog, the last published first. */
@@ -128,27 +125,6 @@ async function digestOf(bytes: ArrayBuffer): Promise<string> {
   return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** The averages `effects` of a snapshot, of which `levels` are the studies, once their bytes have the
- * checksum that names them. They are never others: not of another snapshot, nor made later. */
-export async function fetchEffects(
-  { id, snapshot }: Snapshot,
-  effects: string,
-  levels: Levels,
-  signal?: AbortSignal,
-): Promise<Effects> {
-  const path = `studies/${id}/effects/${effects.slice(0, 16)}.json`;
-  const bytes = await read(path, signal, "averages");
-  if (!(await digestOf(bytes)).startsWith(effects))
-    throw new ReadError("they are not those that were published: their checksum differs");
-  let data: unknown;
-  try {
-    data = JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    throw new ReadError("they are not JSON");
-  }
-  return readPublished(data, snapshot, levels);
-}
-
 /** Where the commands of the study `id` with the checksum `sha256` are published. */
 const commandsOf = (id: string, sha256: string) =>
   `studies/${id}/commands/${sha256.slice(0, 16)}.json`;
@@ -189,16 +165,14 @@ export function readLink(search: string): Link | null | undefined {
   if (!ID.test(id) || (snapshot !== undefined && !SNAPSHOT.test(snapshot))) return undefined;
   if (inner !== undefined && !ID.test(inner)) return undefined;
   if (trial !== undefined && !/^\d{1,9}$/.test(trial)) return undefined;
-  // averages are those of one snapshot
-  if (effects !== undefined && (snapshot === undefined || !SNAPSHOT.test(effects)))
-    return undefined;
+  if (effects !== undefined && effects !== "1") return undefined;
   if (view !== undefined && view !== "study" && view !== "results") return undefined;
   const link = {
     id,
     snapshot: snapshot ?? null,
     inner: inner === undefined || inner === id ? null : inner,
     trial: trial === undefined ? null : Number(trial),
-    effects: effects ?? null,
+    effects: effects !== undefined,
   };
   return { ...link, view: view ?? viewOf(link) };
 }
@@ -208,7 +182,7 @@ export function linkTo({ id, snapshot, inner, trial, effects, view }: Link): str
   if (snapshot !== null) query.set("snapshot", snapshot);
   if (inner !== null) query.set("inner", inner);
   if (trial !== null) query.set("trial", String(trial));
-  if (effects !== null) query.set("effects", effects);
+  if (effects) query.set("effects", "1");
   if (view !== viewOf({ inner, trial, effects })) query.set("view", view);
   return `?${query}`;
 }

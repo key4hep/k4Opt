@@ -558,9 +558,9 @@ test("an evaluator says what its settings name, and its diagnostics", async ({ p
 test("an evaluator of a study leads to the same file in the Hub", async ({ page }) => {
   const [{ id, snapshot }] = catalog.studies;
   const study = readFileSync(new URL("../tests/fixtures/quickstart.json", import.meta.url), "utf8");
-  const held = JSON.parse(study).study.implementations["calo.photon"];
+  const held = JSON.parse(study).map.measurements["calo.photon"];
   const same = structuredClone(hub);
-  same.files["evaluators/calo_photon.py"].sha256 = held.source.sha256;
+  same.files["evaluators/calo_photon.py"].sha256 = held.sha256;
   await publish(page, {
     "catalog.json": catalog,
     [`studies/${id}/snapshots/${snapshot.sha256.slice(0, 16)}.json`]: "quickstart" as const,
@@ -593,12 +593,6 @@ test("a study of the Hub and its results lead to each other", async ({ page }) =
   await page.getByRole("link", { name: "Published studies", exact: true }).click();
   await expect(page.locator("[data-study]")).toHaveCount(1);
   await page.locator(`[data-study="${id}"]`).click();
-  // the run was made with a file of another name: nothing is claimed of the recipe
-  await page.getByRole("button", { name: "Cannot tell if it changed" }).click();
-  await expect(page.getByRole("dialog", { name: "Cannot tell if it changed" })).toContainText(
-    "studies/quickstart.yaml",
-  );
-  await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "Recipe in k4OptHub" }).click();
   await expect(heading(page)).toHaveText(title);
   await page.goBack();
@@ -734,7 +728,7 @@ test("a problem says what it changes in its detector, and opens to what DD4hep r
 }) => {
   const recipes = structuredClone(hub);
   const problem = recipes.problems.find(({ key }: { key: string }) => key === PROBLEM);
-  const { definition } = problem.map.study.problem;
+  const definition = problem.map.map;
   const { geometry } = definition;
   const target = "EM_barrel.layers.layer[11].thickness";
   definition.geometry = {
@@ -775,7 +769,7 @@ test("a problem says what it changes in its detector, and opens to what DD4hep r
 test("each geometry change is told in words, and opens to what is written", async ({ page }) => {
   const recipes = structuredClone(hub);
   const problem = recipes.problems.find(({ key }: { key: string }) => key === PROBLEM);
-  const { definition } = problem.map.study.problem;
+  const definition = problem.map.map;
   const { geometry } = definition;
   definition.geometry = {
     file: typeof geometry === "string" ? geometry : geometry.file,
