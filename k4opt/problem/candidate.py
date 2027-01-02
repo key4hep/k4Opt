@@ -3,7 +3,7 @@
 A candidate maps the name of each parameter to a value. :func:`validate_candidate` checks it
 against the parameters' domains and keys it (:data:`~k4opt.evaluation.CandidateKey`),
 problem-aware, so that ``True``, ``1`` and ``1.0`` are told apart where the parameter does;
-:func:`parse_candidate` reads it from ``NAME=VALUE`` strings (``k4opt evaluate --param``)
+:func:`parse_candidate` reads it from ``NAME=VALUE`` strings
 exactly. :func:`configure` writes each value wherever its parameter sends it, into a
 :class:`Configuration`: the geometry's attributes (as overrides, :func:`geometry_overrides`),
 the options of stages, the values in their files (as the stages' ``edits``) and the settings of
@@ -338,28 +338,12 @@ class Configuration:
         object.__setattr__(self, "evaluators", tuple(self.evaluators))
 
 
-def check_fixed(spec: ProblemSpec, fixed: Mapping[str, Scalar]) -> None:
-    """Raise :class:`CandidateError` unless each of ``fixed`` is a parameter of ``spec`` with a
-    value in its domain (which parameters a study may fix is the study's to say)."""
-    by_name = {parameter.name: parameter for parameter in spec.parameters}
-    for name, value in fixed.items():
-        if name not in by_name:
-            raise CandidateError(
-                f"fixed: {name} is no parameter of the problem; its parameters are "
-                f"{', '.join(by_name)}"
-            )
-        try:
-            validate_value(by_name[name], value)
-        except CandidateError as exc:
-            raise CandidateError(f"fixed: {exc}") from None
-
-
 def check_replicate(spec: ProblemSpec, replicate: object, supplied: Collection[str] = ()) -> int:
     """``replicate`` as a replicate of the candidates of ``spec``: an integer from 0 to
     :data:`~k4opt.problem.statistics.REPLICATES` - 1, and above 0 only if every sample
     simulates its events itself (:func:`~k4opt.problem.statistics.fixed_events`): those of the
     particle gun, or others of the files it reads them from, and no stage a
-    caller ``supplied`` (``k4opt evaluate --input``: its labels, ``gamma/simulation``). The one
+    caller ``supplied`` (its labels, ``gamma/simulation``). The one
     rule of a live evaluation and of a record read back. Raises :class:`CandidateError`."""
     if (
         isinstance(replicate, bool)
@@ -471,7 +455,7 @@ def _set(stage: Stage, options: Mapping[str, Json] | None, edits: list[Edit] | N
 
 def unseeded(configuration: Configuration, stages: Collection[tuple[str, str]]) -> Configuration:
     """``configuration`` with no seed in the stages ``(sample, stage)`` that a caller supplies a
-    file for (``k4opt evaluate --input``): their events were not made from the seed k4opt would
+    file for: their events were not made from the seed k4opt would
     have given them, so nothing says they were. Their number of events stays what the study asks
     for, which the file must hold."""
     if not stages:

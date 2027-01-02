@@ -220,11 +220,8 @@ def test_workers_must_be_a_positive_integer_auto_or_inline(
         EvaluationSession.open(problem_file, by_name(cell_count()), workers=workers)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("command", ["evaluate", "optimize"])
-def test_the_command_lines_take_a_number_auto_or_inline(
-    command: str, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_the_command_takes_a_number_auto_or_inline(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as info:
-        main([command, "problem.yaml", "--workers", "many"])
+        main(["run", "study.yaml", "--workers", "many"])
     assert info.value.code == 2  # a usage error, before anything is read
     assert "expected a number of workers, auto or inline, got 'many'" in capsys.readouterr().err

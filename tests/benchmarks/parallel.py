@@ -20,8 +20,8 @@ Every candidate must be valid: one that failed or is invalid stops the benchmark
 otherwise time failures.
 
 The candidates are a fixed grid, not proposals, so that every run evaluates the same ones. With
-``--stack real`` (needs the Key4hep stack and ``$K4GEO``) it is the pi0-rejection example on
-CLD at a few events, two samples per candidate; with ``--stack fake`` the mini geometry and the
+``--stack real`` (needs the Key4hep stack and ``$K4GEO``) it is photons in
+the ECAL of CLD at a few events; with ``--stack fake`` the mini geometry and the
 fake ddsim of the tests, which keeps a processor busy ``--burn`` seconds per simulation::
 
     python tests/benchmarks/parallel.py --stack real --events 10 --candidates 8 \\
@@ -46,13 +46,12 @@ import yaml
 REPOSITORY = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY))
 
-from k4opt.evaluation import load_evaluator  # noqa: E402
 from k4opt.execution import EvaluationSession, RunRequest  # noqa: E402
 from k4opt.record import peak_memory  # noqa: E402
 from tests.support.common import scientific  # noqa: E402
 from tests.support.problems import statistics  # noqa: E402
 
-EXAMPLES = REPOSITORY / "examples"
+PROBLEM = REPOSITORY / "tests" / "fixtures" / "problem" / "cld.yaml"
 CELL = "ecal_cell_size"
 RADIUS = "radius"
 GRIDS = {  # the candidates of each stack, the first --candidates of them evaluated
@@ -62,24 +61,18 @@ GRIDS = {  # the candidates of each stack, the first --candidates of them evalua
 
 
 def _real(directory: Path, events: int, threads: int) -> tuple[Path, list[Any], str]:
-    document = yaml.safe_load(
-        (EXAMPLES / "workspace" / "problems" / "cld-ecal-pi0-rejection.yaml").read_text()
-    )
-    simulation = document["stages"]["simulation"]
-    simulation["events"] = events
+    from tests.support.evaluators import cell_count
+
+    document = yaml.safe_load(PROBLEM.read_text())
+    (sample,) = document["samples"].values()
+    sample["simulation"] |= {"events": events}
     if threads > 1:
-        simulation["numberOfThreads"] = threads
+        sample["simulation"]["numberOfThreads"] = threads
+    hits = {"hits": "ECalBarrelCollection"}
+    document["evaluators"] = {"test.cell_count": {"collections": hits}}
     path = directory / "problem.yaml"
     path.write_text(yaml.safe_dump(document, sort_keys=False))
-    evaluators = [
-        load_evaluator(f"{EXAMPLES / 'workspace' / 'evaluators' / file}:{name}")
-        for file, name in (
-            ("shower_shape.py", "ShowerShape"),
-            ("separation.py", "Separation"),
-            ("ecal_channels.py", "EcalChannels"),
-        )
-    ]
-    return path, evaluators, CELL
+    return path, [cell_count()], CELL
 
 
 def _fake(directory: Path, events: int, burn: float) -> tuple[Path, list[Any], str]:

@@ -39,7 +39,8 @@ def install(monkeypatch: pytest.MonkeyPatch, marks: Path | None = None, **told: 
     """Run the fake ``ddsim`` and read its files with the fake ``podio``, here and in every
     worker started from now on. ``marks`` is the directory the fake ``ddsim`` marks its start and
     end in; ``told`` says what it does for each sample (see ``fake_stack/bin/ddsim``)."""
-    monkeypatch.setenv("PATH", f"{FAKE_STACK / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    if os.environ["PATH"].split(os.pathsep)[0] != str(FAKE_STACK / "bin"):  # PATH is compared
+        monkeypatch.setenv("PATH", f"{FAKE_STACK / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.syspath_prepend(str(FAKE_STACK / "python"))
     monkeypatch.setattr(edm4hep, "_frames", lambda path: READING.Reader(str(path)).events)
     control = dict(told) | ({} if marks is None else {"dir": str(marks)})
@@ -49,7 +50,8 @@ def install(monkeypatch: pytest.MonkeyPatch, marks: Path | None = None, **told: 
 def install_k4run(monkeypatch: pytest.MonkeyPatch, **told: Any) -> None:
     """Run the fake ``k4run`` of ``fake_stack/bin``, here and in every worker started from now
     on; ``told`` says what it does (see ``fake_stack/bin/k4run``)."""
-    monkeypatch.setenv("PATH", f"{FAKE_STACK / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    if os.environ["PATH"].split(os.pathsep)[0] != str(FAKE_STACK / "bin"):  # PATH is compared
+        monkeypatch.setenv("PATH", f"{FAKE_STACK / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("PYTEST_FAKE_K4RUN", json.dumps(told))
 
 

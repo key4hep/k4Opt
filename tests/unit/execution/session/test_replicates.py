@@ -5,7 +5,6 @@ end before it asks again."""
 
 from __future__ import annotations
 
-import io
 import json
 import re
 from collections.abc import Iterator
@@ -15,7 +14,6 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.cli import main
 from k4opt.execution import WAIT, EvaluationSession, RunError, RunRequest, Wait
 from k4opt.problem import CandidateError, load_problem, parse_problem
 from k4opt.problem.candidate import check_replicate, configure
@@ -25,7 +23,6 @@ from k4opt.record.signature import digest
 from tests.support import simulation
 from tests.support.evaluators import cell_count
 from tests.support.problems import GAMMA, PION, SEED, statistics
-from tests.support.studies import evaluation_study
 from tests.unit.execution.session.conftest import RADIUS
 
 
@@ -235,33 +232,6 @@ def test_a_record_of_a_supplied_stage_that_claims_a_replicate_is_refused(
         data["replicate"] = 1
         with pytest.raises(RecordError, match=r"replicate 1: the stages gamma/simulation are"):
             CheckedRecord.from_summary(session.spec, data)
-
-
-def test_k4opt_evaluate_replicate(
-    tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    from tests.support.evaluators import CELL_COUNT
-
-    out, err = io.StringIO(), io.StringIO()
-    code = main(
-        [
-            "evaluate",
-            str(evaluation_study(problem_file)),
-            "--evaluator",
-            f"test.cell_count={CELL_COUNT}",
-            "--param",
-            f"{RADIUS}=450",
-            "--replicate",
-            "3",
-            "--output",
-            str(tmp_path / "run"),
-        ],
-        stdout=out,
-        stderr=err,
-    )
-    assert code == 0, err.getvalue()
-    assert summary(tmp_path / "run")["replicate"] == 3
-    assert seeds(fake) == [seed_of(3)]
 
 
 # --- a source of candidates that waits (with workers: tests/unit/execution/test_parallel.py) -----
