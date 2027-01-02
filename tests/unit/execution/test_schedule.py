@@ -6,9 +6,9 @@ import random
 
 import pytest
 
-from k4opt.evaluation import Status
 from k4opt.execution._schedule import Scheduler
 from k4opt.problem.plan import GEOMETRY, Plan, Task, TaskId, evaluator_task, stage_task
+from k4opt.problem.results import Status
 from k4opt.record.results import DONE, TaskResult
 
 GEN, SIM = stage_task("generation", "gamma"), stage_task("simulation", "gamma")

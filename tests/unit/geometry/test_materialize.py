@@ -21,7 +21,7 @@ from k4opt.geometry import (
     includes,
 )
 from k4opt.geometry import materialize as materialize_module
-from k4opt.geometry.xmlio import parse_xml_file
+from k4opt.geometry.xmlio import parse_xml_bytes
 from tests.support.common import tree_digest, write_tree
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 
@@ -78,8 +78,8 @@ def test_only_intended_attributes_change(mini_source: GeometrySource, tmp_path: 
     output = tmp_path / "out"
     mini_source.materialize(OVERRIDES, output)
     rel = "compact/det_v1/tracker.xml"
-    original = parse_xml_file(MINI_GEO / rel)
-    edited = parse_xml_file(output / rel)
+    original = parse_xml_bytes((MINI_GEO / rel).read_bytes(), label=str(rel))
+    edited = parse_xml_bytes((output / rel).read_bytes(), label=str(rel))
     before = list(original.iter())
     after = list(edited.iter())
     assert len(before) == len(after)

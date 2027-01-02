@@ -28,6 +28,7 @@ from k4opt.execution.errors import RunError
 from k4opt.frozen import FrozenMap, Json
 from k4opt.problem.models import ProblemSpec
 from k4opt.problem.plan import Kind
+from k4opt.terminal import duration
 
 type Workers = int | Literal["auto", "inline"] | Batch
 """Where a session's tasks run, as a caller says it."""
@@ -211,7 +212,7 @@ def fitting(binding: _Binding, spec: ProblemSpec, where: Where) -> list[str]:
             if not stage.is_source:
                 limits.append((task.id.label, default if stage.timeout is None else stage.timeout))
     limits += [
-        (f"evaluator {entry.binding}", default if entry.timeout is None else entry.timeout)
+        (entry.binding, default if entry.timeout is None else entry.timeout)
         for entry in spec.evaluators
     ]
     late = [
@@ -221,9 +222,9 @@ def fitting(binding: _Binding, spec: ProblemSpec, where: Where) -> list[str]:
         label, limit = max(late, key=lambda each: each[1])
         longer = where.jobs.longer(limit + overrun)
         raise RunError(
-            f"{label} may run for {limit:g} s (its timeout), and its job {overrun:g} s beyond "
-            f"that, but a job of the execution profile may run for {most:g} s: the batch system "
-            "would remove it first"
+            f"{label} may run for {duration(limit)} (its timeout), and its job "
+            f"{duration(overrun)} beyond that, but a job of the execution profile may run for "
+            f"{duration(most)}: the batch system would remove it first"
             + (f"; {longer}" if longer else "; give the profile a longer run time")
         )
     return []

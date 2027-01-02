@@ -17,9 +17,10 @@ import pytest
 def no_settings(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """The tests, and every ``k4opt`` they start, find no settings of the user who runs them: no
     batch profiles, and no key of ``k4opt auth``, which a study started by a test would otherwise
-    run with, under the user's ``k5start``."""
+    run with, under the user's ``k5start``; nor what k4opt keeps in the user's cache."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("no-settings")))
+        patch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("cache")))
         patch.delenv("K4OPT_PROFILES", raising=False)  # names a file of them anywhere
         yield
 
@@ -61,7 +62,7 @@ def in_place(
 ) -> None:
     """A command a test gives in its own process runs there, as a program that calls k4opt does: it
     does not become the k4opt started from copies, which ends the test. A test marked ``copies``
-    looks at that start itself (tests/unit/optimization/test_frozen_studies.py runs it whole)."""
+    looks at that start itself (tests/unit/run/test_copies.py runs it whole)."""
     from k4opt import revision, workspace
     from k4opt.execution import _where, cli
 

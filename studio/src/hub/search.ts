@@ -150,7 +150,6 @@ export function indexHub(hub: Hub): Indexed[] {
       ))
         if (!entry.metrics.some((metric) => metric.name === name))
           add("Metric", [`${name} (${metricName(name)})`], 4);
-      for (const { group, labels } of entry.labels) add(group, labels, 4, group === hub.groups[0]);
     } else if (entry.kind === "problem") {
       add(
         "Varies",
@@ -159,14 +158,13 @@ export function indexHub(hub: Hub): Indexed[] {
         true,
       );
       add(
-        "Evaluator",
+        "Measurement",
         entry.bindings.map(({ evaluator }) => evaluator),
       );
       add(
         "Metric",
         measured(entry.bindings).map((name) => `${name} (${metricName(name)})`),
       );
-      add("Name", [entry.name], 5);
       add("Note", [entry.note], 1);
       const geometry = entry.map && mapOfPlan(entry.map)?.geometry;
       if (geometry) {

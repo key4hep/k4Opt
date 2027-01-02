@@ -117,16 +117,8 @@ export function tuning(results: Results, trial: Trial): string | null {
   if (!results.scope.isNested) return null;
   if (trial.inner === null) return "No settings are recorded as tried for this trial.";
   const tried = `${count(trial.inner.trials.length, "setting")} tried`;
-  if (trial.outcome === "unscored") return `${tried}, none of them feasible.`;
-  if (trial.selected === null)
-    return trial.outcome === "running"
-      ? `${tried} so far. The best is not chosen yet.`
-      : `${tried}. None was chosen.`;
+  if (trial.selected === null) return `${tried}. None of them could be used.`;
   const chosen = `${tried}. The best (trial ${trial.selected[1]} of them) is used here.`;
-  if (trial.record === null)
-    return trial.outcome === "running"
-      ? `${chosen} It is still to be evaluated on independent events.`
-      : `${chosen} It was not evaluated on independent events.`;
   if (trial.objectives.size === 0)
     return `${chosen} Evaluating it on independent events ended as ${trial.outcome}.`;
   const criterion = ownCriterion(results, trial.inner);
@@ -141,19 +133,10 @@ export function roleOf({ results, above }: Level, trial: Trial): string | null {
   if (above === null) return null;
   const tuned = above.trial;
   const name = `trial ${[...above.level.results.scope.path, tuned.number].join(" › ")}`;
-  if (tuned.selected === null)
-    return tuned.outcome === "unscored"
-      ? `Tried for ${name}. None of its settings is feasible, so none is used.`
-      : tuned.outcome === "running"
-        ? `Tried for ${name}. The best of its settings is not chosen yet.`
-        : `Tried for ${name}. None of its settings was chosen.`;
+  if (tuned.selected === null) return `Tried for ${name}. None of its settings could be used.`;
   if (tuned.selected[1] !== trial.number)
     return `Tried for ${name}, but not used: trial ${tuned.selected[1]} here was chosen as the best.`;
   const chosen = `Chosen as the best settings for ${name}, and used there.`;
-  if (tuned.record === null)
-    return tuned.outcome === "running"
-      ? `${chosen} They are still to be evaluated on independent events.`
-      : `${chosen} They were not evaluated on independent events.`;
   if (tuned.objectives.size === 0)
     return `${chosen} Evaluating them on independent events ended as ${tuned.outcome}.`;
   const criterion = ownCriterion(above.level.results, results);

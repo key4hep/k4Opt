@@ -85,7 +85,7 @@ def test_an_element_s_text_and_an_attribute_are_located() -> None:
         ("//Nope", "selects nothing"),
         (
             "//TanConeAngleFine",
-            "selects 2 values; it must select exactly one, so say which (or name each as a target "
+            "selects 2 values; it must select exactly one, so say which (or name each as a place "
             "of its own):\n  //algorithm[@instance='Reclustering1']/TanConeAngleFine\n"
             "  //algorithm[@instance='Reclustering2']/TanConeAngleFine",
         ),

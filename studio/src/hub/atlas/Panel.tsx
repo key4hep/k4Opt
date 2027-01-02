@@ -191,7 +191,7 @@ function groupsOf(hub: Hub, entry: Entry): Group[] {
     ]);
     return [
       { kind: "samples" as const, name: "Samples", rows: once(samples) },
-      { kind: "evaluator" as const, name: "Evaluators", rows: once(evaluators) },
+      { kind: "evaluator" as const, name: "Measurements", rows: once(evaluators) },
     ].filter(({ rows }) => rows.length > 0);
   };
   if (kind === "study") {

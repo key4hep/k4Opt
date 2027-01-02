@@ -76,7 +76,6 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from k4opt.errors import K4OptError, exists, make_dirs, realpath
-from k4opt.evaluation import Artifact, EvaluationResult, Measurement, Status
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RefusedError, RemoteTraceback, TaskError
 from k4opt.execution.errors import (
@@ -93,6 +92,7 @@ from k4opt.execution.errors import (
 from k4opt.frozen import FrozenMap, Json, same_json, thaw
 from k4opt.jsonio import publish, replace
 from k4opt.problem.plan import ATTEMPT_ID, ATTEMPTS, Kind, Plan, TaskId, attempt_directory
+from k4opt.problem.results import Artifact, EvaluationResult, Measurement, Status
 from k4opt.record.results import DONE, PeakMemory
 
 ACCEPTED = "accepted.json"
@@ -631,9 +631,8 @@ def _identity(spec: TaskSpec) -> dict[str, Any]:
 
 
 def _given(spec: TaskSpec) -> set[Path | None]:
-    """The input the caller gave the task ``spec`` describes: a file supplied for a stage, a
-    geometry given ready."""
-    return {spec.supplied, None if spec.geometry is None else spec.geometry.given}
+    """The input the caller gave the task ``spec`` describes: a geometry given ready."""
+    return {None if spec.geometry is None else spec.geometry.given}
 
 
 def _named(outcome: TaskOutcome, given: Collection[Path | None]) -> list[tuple[str, Path]]:

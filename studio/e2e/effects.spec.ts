@@ -57,26 +57,15 @@ async function serve(page: Page, files: Record<string, string>) {
   return asked;
 }
 
-/** The files of the study `data` in a publication with its averages, and its entry in the catalog. */
+/** The snapshot of the study `data` with its averages in a publication, and its entry in the catalog. */
 function published(data: { study: { id: string } }, name: string, made: object) {
   const { id } = data.study;
-  const study = JSON.stringify(data);
+  const study = JSON.stringify({ ...data, effects: made });
   const snapshot = digest(study);
-  const effects = JSON.stringify({ format: "k4opt.effects/1", snapshot, ...made });
   return {
-    link: `./?study=${id}&snapshot=${snapshot.slice(0, 16)}&effects=${digest(effects).slice(0, 16)}`,
-    entry: {
-      ...listed,
-      id,
-      name,
-      title: name,
-      snapshot: { sha256: snapshot },
-      effects: { sha256: digest(effects) },
-    },
-    files: {
-      [`studies/${id}/snapshots/${snapshot.slice(0, 16)}.json`]: study,
-      [`studies/${id}/effects/${digest(effects).slice(0, 16)}.json`]: effects,
-    },
+    link: `./?study=${id}&snapshot=${snapshot.slice(0, 16)}&effects=1`,
+    entry: { ...listed, id, name, title: name, snapshot: { sha256: snapshot } },
+    files: { [`studies/${id}/snapshots/${snapshot.slice(0, 16)}.json`]: study },
   };
 }
 
@@ -276,12 +265,10 @@ test("the label opens a panel that stays in the window, also when it gets longer
 
 test("an objective in several units is told, and another can be chosen", async ({ page }) => {
   const data = structuredClone(grid);
-  data.trials.forEach(
-    (trial: { assessment: { objectives: { unit: string }[] } | null }, i: number) => {
-      const first = trial.assessment?.objectives?.[0];
-      if (first && i % 2) first.unit = "mm";
-    },
-  );
+  data.candidates.forEach((trial: { objectives: { unit: string }[] }, i: number) => {
+    const first = trial.objectives?.[0];
+    if (first && i % 2) first.unit = "mm";
+  });
   await open(page, data);
   await expect(page.getByText(/is recorded in several units/).first()).toBeVisible();
   await page.getByLabel("Objective", { exact: true }).selectOption({ index: 1 });
@@ -303,7 +290,7 @@ test("a file without averages shows its trials, and says how to get them", async
   await open(page, made(null));
   await expect(status(page)).toHaveText(/Measurements only/);
   await expect(
-    page.locator(".note").getByText(/No averages in this file\. Export the study again/),
+    page.locator(".note").getByText(/No averages in this file: run or publish the study again/),
   ).toBeVisible();
   await expect(page.locator(".panel")).toHaveCount(10);
   await open(page, made({ ...averages(grid.study.id), studies: [{}] }));
@@ -325,7 +312,7 @@ test("the panels are downloaded as an image, with what is said beside them", asy
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Download as PNG" }).click(),
   ]);
-  expect(download.suggestedFilename()).toBe("π⁰-photons-resolved-Parameter-effects.png");
+  expect(download.suggestedFilename()).toBe("pi0-resolved-Parameter-effects.png");
 });
 
 for (const [where, width, height] of [
@@ -344,77 +331,36 @@ for (const [where, width, height] of [
 
 test.describe("published averages", () => {
   const { id } = grid.study;
-  const study = JSON.stringify(made(null));
-  const snapshot = digest(study);
-  const file = (skill: number) => {
-    const held = averages(id);
-    for (const { objectives } of held.studies) for (const each of objectives) each.skill = skill;
-    return JSON.stringify({ format: "k4opt.effects/1", snapshot, ...held });
-  };
-  const [first, second] = [file(0.61), file(0.72)];
-  const name = (text: string) => digest(text).slice(0, 16);
-  const link = `./?study=${id}&snapshot=${snapshot.slice(0, 16)}`;
 
-  /** The publication, whose catalog names the averages `latest`; and what is asked of it. */
-  async function publish(page: Page, latest: string | null) {
-    const entry = {
-      ...listed,
-      id,
-      snapshot: { sha256: snapshot },
-      effects: latest && { sha256: digest(latest) },
-    };
-    const files: Record<string, string> = {
+  /** The publication of the study, with `effects` in its snapshot. */
+  async function publish(page: Page, effects: object | null) {
+    const study = JSON.stringify(effects === null ? made(null) : made(effects));
+    const snapshot = digest(study);
+    const entry = { ...listed, id, snapshot: { sha256: snapshot } };
+    await serve(page, {
       "catalog.json": catalogOf([entry]),
       [`studies/${id}/snapshots/${snapshot.slice(0, 16)}.json`]: study,
-      [`studies/${id}/effects/${name(first)}.json`]: first,
-      [`studies/${id}/effects/${name(second)}.json`]: second,
-    };
-    return serve(page, files);
+    });
+    return `./?study=${id}&snapshot=${snapshot.slice(0, 16)}`;
   }
 
-  test("are asked for once they are looked at, and named in the address", async ({ page }) => {
-    const asked = await publish(page, second);
+  test("come with the snapshot, and are named in the address", async ({ page }) => {
+    const link = await publish(page, averages(id));
     await page.goto(`${link}&view=results`);
-    await expect(tab(page)).toBeVisible();
-    expect(asked.filter((path) => path.includes("/effects/"))).toEqual([]);
     await tab(page).click();
     await expect(status(page)).toHaveText(/Predicted averages/);
-    await expect(page).toHaveURL(new RegExp(`effects=${name(second)}`));
+    await expect(page).toHaveURL(/effects=1/);
     await page.getByRole("tab", { name: "Scatter" }).click();
     await expect(page).not.toHaveURL(/effects=/);
-  });
-
-  test("stay those of the link when others are made later, which it tells", async ({ page }) => {
-    await publish(page, second);
-    await page.goto(`${link}&effects=${name(first)}`);
+    await page.goto(`${link}&effects=1`);
     await expect(tab(page)).toHaveAttribute("aria-selected", "true");
-    await page.locator('tr[data-trial="3"]').click();
-    await status(page).click();
-    await expect(page.getByRole("dialog", { name: "Predicted averages" })).toContainText("0.61");
-    await page.keyboard.press("Escape");
-    await page.getByRole("link", { name: "Newer averages" }).click();
-    await expect(page).toHaveURL(new RegExp(`effects=${name(second)}`));
-    await expect(selected(page)).toHaveAttribute("data-trial", "3");
-    await status(page).click();
-    await expect(page.getByRole("dialog", { name: "Predicted averages" })).toContainText("0.72");
-    await expect(page.getByRole("link", { name: "Newer averages" })).toHaveCount(0);
-  });
-
-  test("that are not there leave the study, and no others in their place", async ({ page }) => {
-    await publish(page, second);
-    await page.goto(`${link}&effects=${"0".repeat(16)}`);
-    await expect(
-      page.locator(".note").getByText(/not shown: the publication holds no such averages/),
-    ).toBeVisible();
-    await expect(page.locator(".panel")).toHaveCount(10);
-    expect(problems.splice(0)).toHaveLength(1); // the browser's own word of the 404
   });
 
   test("are not missed where a study has none", async ({ page }) => {
-    await publish(page, null);
+    const link = await publish(page, null);
     await page.goto(`${link}&view=results`);
     await tab(page).click();
-    await expect(page.locator(".note").getByText("No averages for this study.")).toBeVisible();
+    await expect(page.locator(".note").getByText(/No averages in this file/)).toBeVisible();
   });
 
   /** Two studies with a map, the first at its averages. */
@@ -426,7 +372,7 @@ test.describe("published averages", () => {
       return published(data, `study-${i}`, { ...exact, studies: [{ ...held, id }] });
     });
     if (!one || !other) throw new Error("no two studies");
-    const asked = await serve(page, {
+    await serve(page, {
       "catalog.json": catalogOf([one.entry, other.entry]),
       ...one.files,
       ...other.files,
@@ -441,7 +387,7 @@ test.describe("published averages", () => {
       await page.getByText("study-1").first().click();
       await expect(page).toHaveURL(new RegExp(other.entry.id));
     };
-    return { asked, next };
+    return { next };
   }
 
   test("asked for by a link are not shown again of the next study", async ({ page }) => {
@@ -452,15 +398,6 @@ test.describe("published averages", () => {
       "aria-selected",
       "true",
     );
-  });
-
-  test("are checked with the whole checksum of the catalog", async ({ page }) => {
-    const { link, entry, files } = published(made(null), "made-up", averages(id));
-    const { sha256 } = entry.effects;
-    entry.effects.sha256 = `${sha256.slice(0, 16)}${"0".repeat(48)}`; // the name fits, the rest not
-    await serve(page, { "catalog.json": catalogOf([entry]), ...files });
-    await page.goto(link);
-    await expect(page.locator(".note").getByText(/their checksum differs/)).toBeVisible();
   });
 
   test("are left again by Back, and the address names what is shown", async ({ page }) => {
@@ -480,18 +417,6 @@ test.describe("published averages", () => {
     await page.goForward();
     await expect(page).toHaveURL(/effects=/);
     await expect(tab(page)).toHaveAttribute("aria-selected", "true");
-  });
-
-  test("of the next study are not asked for while its map is shown", async ({ page }) => {
-    const { asked, next } = await two(page);
-    await page.getByRole("button", { name: "Study", exact: true }).click();
-    await next();
-    const effects = () => asked.filter((path) => path.includes("/effects/")).length;
-    await expect(page.locator(".study")).toHaveAttribute("data-view", "study");
-    expect(effects()).toBe(1);
-    await page.getByRole("button", { name: "Results" }).click();
-    await expect(status(page)).toHaveText(/Exact averages/); // as the study before was left
-    expect(effects()).toBe(2);
   });
 });
 

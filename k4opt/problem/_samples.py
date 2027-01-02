@@ -231,10 +231,7 @@ def _study_owned(key: str, sample: str) -> str:
             f"events: {{{sample}: N}} in the study"
         )
     if key == "first_event":
-        return (
-            "k4opt chooses which events of a file are read: the first ones, or for a replicate "
-            "those after them"
-        )
+        return "k4opt chooses which events of a file are read"
     return (
         "the seed of the random numbers is a study's, not the problem's: write seed: N in the "
         "study, from which k4opt derives the seed of every stage that draws random numbers"
@@ -321,9 +318,8 @@ def _check_options(
     parameters: tuple[Parameter, ...],
 ) -> None:
     """The options of each stage that runs, as its executor checks them: as the problem writes
-    them, with the options parameters set pending. Each value a study searches is checked when
-    the study is read (:func:`k4opt.problem.domains.check_domains`), and each candidate's when it
-    is evaluated."""
+    them, with the options parameters set pending. Each candidate's value is checked when it is
+    evaluated."""
     for name, sample in samples.items():
         fired = "generation" in sample.stages and sample.stages["generation"].executor == "gun"
         for stage_name, stage in sample.stages.items():
@@ -462,8 +458,7 @@ def _check_sample(
                 places[name].key(FILES if stage.is_source else "file"),
                 f"{', '.join(f'parameters.{p}' for p in varies)} reach this stage, but its files "
                 "were not made from a candidate's values, so every candidate would measure the "
-                f"same events; let an executor run the stage (to try an evaluator on an existing "
-                f"file, use k4opt evaluate --input {sample.name}/{name}=FILE)",
+                f"same events; let an executor run the stage",
             )
     if not evaluators and not read:
         raise _fail(

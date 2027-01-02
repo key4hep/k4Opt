@@ -3,17 +3,15 @@
 :func:`check_summary` checks a record against its problem as
 :meth:`~k4opt.record.CheckedRecord.from_summary` documents: its form, that it was made for this
 problem and candidate, its implementations and roles, each task's part against the plan the
-problem gives (what it reads, whether and by what it is blocked, the parameters that reach it,
-the files it made, named relative to the run directory in its own directory), what the
-candidate configures (each stage's definition, each evaluator's settings, the attributes of the
-geometry it changes, as :func:`~k4opt.problem.candidate.configure` makes them from the problem,
-the candidate and the statistics it was evaluated with, each stage's events and seed included),
-and the candidate's status, message, required tasks, diagnostics and metrics
-recomputed from them. It returns each task as it is read back
-(:class:`~k4opt.record.RecordedTask`: how it ended, its time and memory, an evaluation's own
-measurements) and what the candidate's assessment is made from, which the caller judges as a
-live evaluation is judged. It reads the record alone: no file the record names is opened, so an
-old record stays readable without them.
+problem gives (what it reads, whether and by what it is blocked, the files it made, named
+relative to the run directory in its own directory), what the candidate configures (each stage's
+definition, each evaluator's settings, the attributes of the geometry it changes, as
+:func:`~k4opt.problem.candidate.configure` makes them from the problem, the candidate and the
+statistics it was evaluated with, each stage's events and seed included), and the candidate's
+status, message, required tasks and diagnostics recomputed from them. It returns each task as it
+is read back (:class:`~k4opt.record.RecordedTask`: how it ended, its time and memory, an
+evaluation's own measurements). It reads the record alone: no file the record names is opened,
+so an old record stays readable without them.
 """
 
 from __future__ import annotations
@@ -21,35 +19,20 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, cast
 
-from k4opt.evaluation import (
-    OUTPUT_NAME,
-    Artifact,
-    Declaration,
-    EvaluationContractError,
-    Measurement,
-    Scalar,
-    Status,
-)
+from k4opt.errors import EvaluationContractError
 from k4opt.frozen import same_json, thaw
 from k4opt.geometry import parse_reference
-from k4opt.problem.candidate import (
-    Configuration,
-    check_replicate,
-    configure,
-    unseeded,
-    validate_candidate,
-)
+from k4opt.problem.candidate import Configuration, configure, validate_candidate
 from k4opt.problem.config import criteria_of
 from k4opt.problem.contract import check_bindings, check_entries, check_result
 from k4opt.problem.errors import CandidateError, ProblemConfigError
 from k4opt.problem.models import (
     Criteria,
-    MetricRef,
     ProblemSpec,
     Stage,
     canonical_reference,
@@ -66,10 +49,10 @@ from k4opt.problem.plan import (
     attempt_directory,
     evaluations,
     judged_plan,
-    represents_candidate,
     stage_task,
 )
-from k4opt.problem.stages import STAGE_TYPES, counts_events, executors, stage_output
+from k4opt.problem.results import OUTPUT_NAME, Artifact, Declaration, Measurement, Scalar, Status
+from k4opt.problem.stages import counts_events, executors, stage_output
 from k4opt.problem.statistics import Statistics, check_statistics
 from k4opt.record.errors import RecordError
 from k4opt.record.results import (
@@ -82,7 +65,6 @@ from k4opt.record.results import (
     candidate_status,
     check_recorded,
     diagnostics,
-    measured,
     settle,
 )
 from k4opt.record.signature import (
@@ -96,9 +78,6 @@ from k4opt.record.signature import (
 from k4opt.software import Software, SoftwareError
 
 SUMMARY_SCHEMA = "k4opt.run/1"
-
-
-type _Lookup = Callable[[MetricRef], Measurement | None]
 
 
 def _measurement(m: Measurement | None) -> dict[str, object]:
@@ -233,7 +212,6 @@ class _Fragment(NamedTuple):
     message: str | None
     reads: list[object]
     blocked_by: list[object]
-    varies: list[object]
 
 
 def _fragment(entry: Mapping[str, object], where: str, statuses: Collection[str]) -> _Fragment:
@@ -247,7 +225,7 @@ def _fragment(entry: Mapping[str, object], where: str, statuses: Collection[str]
         raise RecordError(f"{where}: a task that is {status} needs a message saying why")
     reads = _list(entry.get("reads"), f"{where}: reads")
     causes = _list(entry.get("blocked_by"), f"{where}: blocked_by")
-    return _Fragment(status, message, reads, causes, _list(entry.get("varies"), f"{where}: varies"))
+    return _Fragment(status, message, reads, causes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,33 +249,23 @@ def statistics_of(record: Mapping[str, object]) -> Statistics:
         raise RecordError(f"statistics: {exc}") from None
 
 
-def _check_candidate(
-    spec: ProblemSpec, record: Mapping[str, object], supplied: Collection[TaskId]
-) -> Configuration:
+def _check_candidate(spec: ProblemSpec, record: Mapping[str, object]) -> Configuration:
     """The record's candidate is one of the problem's, and its ``candidate_key`` is that
     candidate's, as a live evaluation validates and keys it; its configuration, as a live
-    evaluation makes it with the statistics and the replicate the record says (each stage's
-    events and seed derived from them, :func:`~k4opt.problem.statistics.stage_seed`), and no
-    seed in a stage the caller ``supplied``, which k4opt did not make."""
+    evaluation makes it with the statistics the record says (each stage's events and seed
+    derived from them, :func:`~k4opt.problem.statistics.stage_seed`)."""
     statistics = statistics_of(record)
     try:
         check_statistics(spec, statistics)
     except ProblemConfigError as exc:
         raise RecordError(f"its statistics do not fit its problem: {exc}") from None
     candidate = _mapping(record.get("candidate"), "candidate")
-    try:  # a replicate is no replicate of what a caller supplied: refused as a live session does
-        replicate = check_replicate(
-            spec, record.get("replicate"), [task.label for task in supplied]
-        )
-    except CandidateError as exc:
-        raise RecordError(str(exc)) from None
     try:  # the values are checked for their types and domains here
         values, key = validate_candidate(spec, cast(Mapping[str, Scalar], candidate))
-        # the events and seeds of its statistics and replicate: a stage's definition holds them
-        configuration = configure(spec, values, statistics, replicate)
+        # the events and seeds of its statistics: a stage's definition holds them
+        configuration = configure(spec, values, statistics)
     except CandidateError as exc:
         raise RecordError(f"its candidate is not one of the problem's: {exc}") from None
-    configuration = unseeded(configuration, {(task.sample or "", task.name) for task in supplied})
     expected = [list(part) for part in key]
     if record.get("candidate_key") != expected:
         raise RecordError(
@@ -614,12 +582,8 @@ def _evaluations(
         for name, part in samples.items()
     }
     held[None] = _mapping(record.get("evaluations"), "evaluations")
-    ids = {task.id for task in plan.tasks}
-    planned = [
-        (task, entry)
-        for task, entry in evaluations(configuration.samples, configuration.evaluators)
-        if task in ids
-    ]
+    entries = dict(evaluations(configuration.samples, configuration.evaluators))
+    planned = [(task.id, entries[task.id]) for task in plan.tasks if task.id in entries]
     for sample, found in held.items():
         expected = [entry.binding for task, entry in planned if task.sample == sample]
         if list(found) != expected:
@@ -733,25 +697,6 @@ def _check_declined(entry: Mapping[str, object], fragment: _Fragment, where: str
         )
 
 
-def _supplied(spec: ProblemSpec, record: Mapping[str, object]) -> list[TaskId]:
-    """The stages the caller supplied, as the record lists them: distinct stages of the
-    problem's samples (``gamma/simulation``), sorted."""
-    supplied = _list(record.get("supplied"), "supplied")
-    tasks = []
-    for label in supplied:
-        sample, _, stage = label.partition("/") if isinstance(label, str) else ("", "", "")
-        if sample not in spec.samples or stage not in STAGE_TYPES:
-            raise RecordError(
-                f"supplied {supplied!r} must list stages of the problem's samples, as "
-                f"SAMPLE/STAGE with a stage of {', '.join(STAGE_TYPES)}"
-            )
-        tasks.append(stage_task(stage, sample))
-    labels = cast(list[str], supplied)
-    if labels != sorted(set(labels)):
-        raise RecordError(f"supplied {labels!r} must list each stage once, in sorted order")
-    return tasks
-
-
 _STAGE_STATUSES = (DONE, Status.FAILED, Status.BLOCKED)
 
 
@@ -790,18 +735,14 @@ def _results(
     configuration: Configuration,
     record: Mapping[str, object],
     samples: Mapping[str, Mapping[str, object]],
-    supplied: Collection[TaskId],
     evaluators: Mapping[TaskId, _Evaluator],
     plan: Plan,
 ) -> dict[TaskId, TaskResult]:
     """The status of each task of the record, in plan order, checked against the plan of the
-    problem: what each task reads, which are blocked and by what, which parameters reach it, the
+    problem: what each task reads, which are blocked and by what, the
     definition of each stage as the candidate configures it, the files each stage made in its
     directory, and the attributes the geometry changed (:func:`_check_changes`)."""
     planned = [task.id for task in plan.of(Kind.STAGE)]
-    unread = [task.label for task in supplied if task not in planned]
-    if unread:
-        raise RecordError(f"it supplied {', '.join(unread)}, which no evaluator reads")
     fragments: dict[TaskId, _Fragment] = {}
     for sample, part in samples.items():
         where = f"samples.{sample}.stages"
@@ -844,11 +785,6 @@ def _results(
                 _in_run(path, own, f"{at}: logs.{role}")
         _check_counts(sample, stages, configuration, fragments)
     geometry = _mapping(record.get("geometry"), "geometry")
-    if geometry.get("varies") != list(plan[GEOMETRY].varies):
-        raise RecordError(
-            f"geometry: varies {geometry.get('varies')!r}, but the parameters that set it are "
-            f"{list(plan[GEOMETRY].varies)!r}"
-        )
     status = geometry.get("status")
     if status == DONE:
         own = _own(GEOMETRY.name, geometry.get("attempt"), "geometry")
@@ -881,11 +817,6 @@ def _results(
         if fragment.reads != needs:
             raise RecordError(
                 f"{where} reads {fragment.reads}, but the problem has it read {needs}"
-            )
-        if fragment.varies != list(task.varies):
-            raise RecordError(
-                f"{where} varies with {fragment.varies}, but the parameters that reach it are "
-                f"{list(task.varies)}"
             )
     ended = {GEOMETRY: geometry_result} | {
         task: TaskResult(task, fragment.status, fragment.message)
@@ -1005,42 +936,13 @@ def _measured(item: Mapping[str, object], where: str) -> Measurement:
         raise RecordError(f"{where}: {exc}") from None
 
 
-_NAMED = ("evaluator", "sample", "metric", "label")
-
-
-def _check_metrics(criteria: Criteria | None, record: Mapping[str, object], value: _Lookup) -> None:
-    """Each entry of ``metrics`` names a metric of the objectives and constraints of
-    ``criteria``, in order, and holds what its evaluator measured, or nothing if that evaluator
-    is not valid."""
-    entries = [
-        _mapping(entry, f"metrics[{i}]")
-        for i, entry in enumerate(_list(record.get("metrics"), "metrics"))
-    ]
-    found = [[entry.get(key) for key in _NAMED] for entry in entries]
-    references = () if criteria is None else criteria.references
-    wanted = [[ref.evaluator, ref.sample, ref.metric, ref.label] for ref in references]
-    if found != wanted:
-        raise RecordError(f"its metrics are {found}, but its criteria name {wanted}")
-    for ref, entry in zip(references, entries, strict=True):
-        measured = _measurement(value(ref))
-        expected = {key: measured[key] for key in ("value", "unit", "uncertainty")}
-        recorded = {key: entry.get(key) for key in expected}
-        if recorded != expected:
-            raise RecordError(
-                f"metric {ref.label}: recorded {recorded}, but its evaluator measured {expected}"
-            )
-
-
 class Recorded(NamedTuple):
-    """What a record that holds up says, but its assessment, which the caller makes from it
-    (:class:`~k4opt.record.CheckedRecord`): the candidate's status and message, whether it
-    represents its candidate, the ``criteria`` of the level it was made for, each task as it is
-    read back (by label, in plan order) and the wall time of the whole evaluation."""
+    """What a record that holds up says (:class:`~k4opt.record.CheckedRecord`): the candidate's
+    status and message, each task as it is read back (by label, in plan order) and the wall time
+    of the whole evaluation."""
 
     status: Status
     message: str | None
-    represents: bool
-    criteria: Criteria | None
     tasks: dict[str, RecordedTask]
     elapsed_seconds: float | None
 
@@ -1127,30 +1029,27 @@ def _check_signatures(
 
 def check_summary(spec: ProblemSpec, summary: Mapping[str, object]) -> Recorded:
     """Check the run record ``summary`` (``summary.json`` as read back) against the problem
-    ``spec`` as :meth:`~k4opt.record.CheckedRecord.from_summary` documents, all but its
-    ``assessment``, which the caller recomputes from what this returns. Raises
+    ``spec`` as :meth:`~k4opt.record.CheckedRecord.from_summary` documents. Raises
     :class:`~k4opt.record.RecordError`."""
     record = _mapping(summary, "record")
     if record.get("schema") != SUMMARY_SCHEMA:
         raise RecordError(f"schema is {record.get('schema')!r}, not {SUMMARY_SCHEMA!r}")
     _check_problem(spec, record)
     criteria, diagnosed = _criteria(spec, record)
-    supplied = _supplied(spec, record)
-    configuration = _check_candidate(spec, record, supplied)
+    configuration = _check_candidate(spec, record)
     _text(record.get("run_dir"), "run_dir")  # where it was made: provenance only
     declared = _implementations(spec, record)
-    judged = () if criteria is None else (criteria,)
-    check_bindings(spec, declared, RecordError, judged)
+    check_bindings(spec, declared, RecordError)
     samples = _samples(spec, record)
-    plan = judged_plan(spec, Judging(criteria, diagnosed), supplied)
+    plan = judged_plan(spec, Judging(criteria, diagnosed))
     evaluators = _evaluations(spec, configuration, record, samples, declared, plan)
-    results = _results(spec, configuration, record, samples, supplied, evaluators, plan)
+    results = _results(spec, configuration, record, samples, evaluators, plan)
     _check_signatures(configuration, record, plan)
     required = [task.id.label for task in plan.tasks if task.required]
     if record.get("required") != required:
         raise RecordError(
-            f"required is {record.get('required')!r}, but its objectives, constraints and "
-            f"required evaluators make it {required!r}"
+            f"required is {record.get('required')!r}, but its required evaluators make it "
+            f"{required!r}"
         )
     status = candidate_status(plan, results)
     if record.get("status") != status:
@@ -1170,24 +1069,15 @@ def check_summary(spec: ProblemSpec, summary: Mapping[str, object]) -> Recorded:
         raise RecordError(
             f"diagnostics are {record.get('diagnostics')!r}, but its tasks make them {listed!r}"
         )
-    represents = represents_candidate(plan)
-    if record.get("represents_candidate") is not represents:
-        raise RecordError(
-            f"represents_candidate is {record.get('represents_candidate')!r}, but its "
-            f"required supplied stages make it {represents}"
-        )
-
     tasks = _tasks(record, plan, results, evaluators)
-    _check_metrics(criteria, record, lambda ref: measured(tasks, ref))
     elapsed = seconds(record.get("elapsed_seconds"), "elapsed_seconds")
-    return Recorded(status, message, represents, criteria, tasks, elapsed)
+    return Recorded(status, message, tasks, elapsed)
 
 
 def _criteria(spec: ProblemSpec, record: Mapping[str, object]) -> tuple[Criteria | None, bool]:
-    """What the record says it is judged by (its ``criteria``, each a metric of an evaluation of
-    the problem, or none for a standalone evaluation, which requires every evaluation) and
-    whether the problem's other evaluations ran as diagnostics (``diagnosed``): which tasks it
-    planned and required, and which metrics it names and judges."""
+    """What the record says it is judged by (its ``criteria``: the evaluators it requires, or none
+    for a standalone evaluation, which requires every evaluation) and whether the problem's other
+    evaluations ran as diagnostics (``diagnosed``): which tasks it planned and required."""
     if "criteria" not in record:
         raise RecordError("it records no criteria (null for a standalone evaluation)")
     try:
