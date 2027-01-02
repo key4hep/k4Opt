@@ -6,8 +6,8 @@
    "color": null,
    "highlight": null,
    "figure": {
-    "x": "Angular residual [mrad], minimize",
-    "y": "Fired cells, minimize",
+    "x": "ecal_barrel.angular_residual [mrad], minimize",
+    "y": "ecal_barrel.fired_cells, minimize",
     "color": null,
     "notes": [],
     "traces": [
@@ -61,8 +61,8 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
-       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+       "<b>trial 0</b>: complete, on the Pareto front<br>ECAL cell size = 5.1 mm<br>ecal_barrel.angular_residual = 0.9505 ± 0.17 mrad<br>ecal_barrel.fired_cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: complete, on the Pareto front<br>ECAL cell size = 20 mm<br>ecal_barrel.angular_residual = 1.392 ± 0.18 mrad<br>ecal_barrel.fired_cells = 154.9 ± 2"
       ]
      }
     ]
@@ -74,7 +74,7 @@
    "color": null,
    "highlight": null,
    "figure": {
-    "x": "Angular residual [mrad], minimize",
+    "x": "ecal_barrel.angular_residual [mrad], minimize",
     "y": "ECAL cell size [mm]",
     "color": null,
     "notes": [
@@ -95,7 +95,7 @@
       ],
       "y": [
        5.1,
-       20.0
+       20
       ],
       "error_x": [
        0.16720956598670694,
@@ -107,8 +107,8 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
-       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+       "<b>trial 0</b>: complete, on the Pareto front<br>ECAL cell size = 5.1 mm<br>ecal_barrel.angular_residual = 0.9505 ± 0.17 mrad<br>ecal_barrel.fired_cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: complete, on the Pareto front<br>ECAL cell size = 20 mm<br>ecal_barrel.angular_residual = 1.392 ± 0.18 mrad<br>ecal_barrel.fired_cells = 154.9 ± 2"
       ]
      }
     ]
@@ -120,8 +120,8 @@
    "color": null,
    "highlight": null,
    "figure": {
-    "x": "Fired cells, minimize",
-    "y": "Angular residual [mrad], minimize",
+    "x": "ecal_barrel.fired_cells, minimize",
+    "y": "ecal_barrel.angular_residual [mrad], minimize",
     "color": null,
     "notes": [],
     "traces": [
@@ -175,8 +175,8 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
-       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+       "<b>trial 0</b>: complete, on the Pareto front<br>ECAL cell size = 5.1 mm<br>ecal_barrel.angular_residual = 0.9505 ± 0.17 mrad<br>ecal_barrel.fired_cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: complete, on the Pareto front<br>ECAL cell size = 20 mm<br>ecal_barrel.angular_residual = 1.392 ± 0.18 mrad<br>ecal_barrel.fired_cells = 154.9 ± 2"
       ]
      }
     ]
@@ -188,7 +188,7 @@
    "color": null,
    "highlight": null,
    "figure": {
-    "x": "Fired cells, minimize",
+    "x": "ecal_barrel.fired_cells, minimize",
     "y": "ECAL cell size [mm]",
     "color": null,
     "notes": [
@@ -209,7 +209,7 @@
       ],
       "y": [
        5.1,
-       20.0
+       20
       ],
       "error_x": [
        2.72555928364901,
@@ -221,8 +221,8 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
-       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+       "<b>trial 0</b>: complete, on the Pareto front<br>ECAL cell size = 5.1 mm<br>ecal_barrel.angular_residual = 0.9505 ± 0.17 mrad<br>ecal_barrel.fired_cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: complete, on the Pareto front<br>ECAL cell size = 20 mm<br>ecal_barrel.angular_residual = 1.392 ± 0.18 mrad<br>ecal_barrel.fired_cells = 154.9 ± 2"
       ]
      }
     ]
@@ -235,7 +235,7 @@
    "highlight": null,
    "figure": {
     "x": "ECAL cell size [mm]",
-    "y": "Angular residual [mrad], minimize",
+    "y": "ecal_barrel.angular_residual [mrad], minimize",
     "color": null,
     "notes": [
      "Pareto front of its 2 objectives, projected on these axes"
@@ -251,7 +251,7 @@
       ],
       "x": [
        5.1,
-       20.0
+       20
       ],
       "y": [
        0.9504594229470124,
@@ -267,8 +267,8 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
-       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+       "<b>trial 0</b>: complete, on the Pareto front<br>ECAL cell size = 5.1 mm<br>ecal_barrel.angular_residual = 0.9505 ± 0.17 mrad<br>ecal_barrel.fired_cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: complete, on the Pareto front<br>ECAL cell size = 20 mm<br>ecal_barrel.angular_residual = 1.392 ± 0.18 mrad<br>ecal_barrel.fired_cells = 154.9 ± 2"
       ]
      }
     ]
@@ -281,7 +281,7 @@
    "highlight": null,
    "figure": {
     "x": "ECAL cell size [mm]",
-    "y": "Fired cells, minimize",
+    "y": "ecal_barrel.fired_cells, minimize",
     "color": null,
     "notes": [
      "Pareto front of its 2 objectives, projected on these axes"
@@ -297,7 +297,7 @@
       ],
       "x": [
        5.1,
-       20.0
+       20
       ],
       "y": [
        333.219512195122,
@@ -313,8 +313,8 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
-       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+       "<b>trial 0</b>: complete, on the Pareto front<br>ECAL cell size = 5.1 mm<br>ecal_barrel.angular_residual = 0.9505 ± 0.17 mrad<br>ecal_barrel.fired_cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: complete, on the Pareto front<br>ECAL cell size = 20 mm<br>ecal_barrel.angular_residual = 1.392 ± 0.18 mrad<br>ecal_barrel.fired_cells = 154.9 ± 2"
       ]
      }
     ]
@@ -326,9 +326,9 @@
    "color": "trial",
    "highlight": null,
    "figure": {
-    "x": "Angular residual [mrad], minimize",
-    "y": "Fired cells, minimize",
-    "color": "trial",
+    "x": "ecal_barrel.angular_residual [mrad], minimize",
+    "y": "ecal_barrel.fired_cells, minimize",
+    "color": "Trial",
     "notes": [],
     "traces": [
      {
@@ -384,8 +384,8 @@
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
-       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+       "<b>trial 0</b>: complete, on the Pareto front<br>ECAL cell size = 5.1 mm<br>ecal_barrel.angular_residual = 0.9505 ± 0.17 mrad<br>ecal_barrel.fired_cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: complete, on the Pareto front<br>ECAL cell size = 20 mm<br>ecal_barrel.angular_residual = 1.392 ± 0.18 mrad<br>ecal_barrel.fired_cells = 154.9 ± 2"
       ]
      }
     ]
@@ -397,9 +397,9 @@
    "color": "objective:gamma_10gev/calo.photon/ecal_barrel.angular_residual",
    "highlight": null,
    "figure": {
-    "x": "Angular residual [mrad], minimize",
-    "y": "Fired cells, minimize",
-    "color": "Angular residual [mrad], minimize",
+    "x": "ecal_barrel.angular_residual [mrad], minimize",
+    "y": "ecal_barrel.fired_cells, minimize",
+    "color": "ecal_barrel.angular_residual [mrad], minimize",
     "notes": [],
     "traces": [
      {
@@ -455,8 +455,8 @@
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
-       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+       "<b>trial 0</b>: complete, on the Pareto front<br>ECAL cell size = 5.1 mm<br>ecal_barrel.angular_residual = 0.9505 ± 0.17 mrad<br>ecal_barrel.fired_cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: complete, on the Pareto front<br>ECAL cell size = 20 mm<br>ecal_barrel.angular_residual = 1.392 ± 0.18 mrad<br>ecal_barrel.fired_cells = 154.9 ± 2"
       ]
      }
     ]
@@ -468,9 +468,9 @@
    "color": "objective:gamma_10gev/calo.photon/ecal_barrel.fired_cells",
    "highlight": null,
    "figure": {
-    "x": "Angular residual [mrad], minimize",
-    "y": "Fired cells, minimize",
-    "color": "Fired cells, minimize",
+    "x": "ecal_barrel.angular_residual [mrad], minimize",
+    "y": "ecal_barrel.fired_cells, minimize",
+    "color": "ecal_barrel.fired_cells, minimize",
     "notes": [],
     "traces": [
      {
@@ -526,8 +526,8 @@
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
-       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+       "<b>trial 0</b>: complete, on the Pareto front<br>ECAL cell size = 5.1 mm<br>ecal_barrel.angular_residual = 0.9505 ± 0.17 mrad<br>ecal_barrel.fired_cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: complete, on the Pareto front<br>ECAL cell size = 20 mm<br>ecal_barrel.angular_residual = 1.392 ± 0.18 mrad<br>ecal_barrel.fired_cells = 154.9 ± 2"
       ]
      }
     ]
@@ -539,8 +539,8 @@
    "color": "parameter:ecal_cell_size",
    "highlight": null,
    "figure": {
-    "x": "Angular residual [mrad], minimize",
-    "y": "Fired cells, minimize",
+    "x": "ecal_barrel.angular_residual [mrad], minimize",
+    "y": "ecal_barrel.fired_cells, minimize",
     "color": "ECAL cell size [mm]",
     "notes": [],
     "traces": [
@@ -593,12 +593,12 @@
       "symbol": "diamond",
       "shade": [
        5.1,
-       20.0
+       20
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
-       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+       "<b>trial 0</b>: complete, on the Pareto front<br>ECAL cell size = 5.1 mm<br>ecal_barrel.angular_residual = 0.9505 ± 0.17 mrad<br>ecal_barrel.fired_cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: complete, on the Pareto front<br>ECAL cell size = 20 mm<br>ecal_barrel.angular_residual = 1.392 ± 0.18 mrad<br>ecal_barrel.fired_cells = 154.9 ± 2"
       ]
      }
     ]
@@ -612,8 +612,8 @@
     0
    ],
    "figure": {
-    "x": "Angular residual [mrad], minimize",
-    "y": "Fired cells, minimize",
+    "x": "ecal_barrel.angular_residual [mrad], minimize",
+    "y": "ecal_barrel.fired_cells, minimize",
     "color": null,
     "notes": [],
     "traces": [
@@ -666,12 +666,12 @@
       "symbol": "circle",
       "shade": null,
       "opacity": [
-       1.0,
+       1,
        0.18
       ],
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
-       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+       "<b>trial 0</b>: complete, on the Pareto front<br>ECAL cell size = 5.1 mm<br>ecal_barrel.angular_residual = 0.9505 ± 0.17 mrad<br>ecal_barrel.fired_cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: complete, on the Pareto front<br>ECAL cell size = 20 mm<br>ecal_barrel.angular_residual = 1.392 ± 0.18 mrad<br>ecal_barrel.fired_cells = 154.9 ± 2"
       ]
      }
     ]
@@ -685,9 +685,9 @@
     0
    ],
    "figure": {
-    "x": "Angular residual [mrad], minimize",
-    "y": "Fired cells, minimize",
-    "color": "trial",
+    "x": "ecal_barrel.angular_residual [mrad], minimize",
+    "y": "ecal_barrel.fired_cells, minimize",
+    "color": "Trial",
     "notes": [],
     "traces": [
      {
@@ -742,12 +742,12 @@
        1
       ],
       "opacity": [
-       1.0,
+       1,
        0.18
       ],
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>ECAL cell size = 5.1 mm<br>Angular residual = 0.9505 ± 0.17 mrad<br>Fired cells = 333.2 ± 2.7",
-       "<b>trial 1</b>: feasible, on the Pareto front<br>ECAL cell size = 20 mm<br>Angular residual = 1.392 ± 0.18 mrad<br>Fired cells = 154.9 ± 2"
+       "<b>trial 0</b>: complete, on the Pareto front<br>ECAL cell size = 5.1 mm<br>ecal_barrel.angular_residual = 0.9505 ± 0.17 mrad<br>ecal_barrel.fired_cells = 333.2 ± 2.7",
+       "<b>trial 1</b>: complete, on the Pareto front<br>ECAL cell size = 20 mm<br>ecal_barrel.angular_residual = 1.392 ± 0.18 mrad<br>ecal_barrel.fired_cells = 154.9 ± 2"
       ]
      }
     ]
@@ -825,7 +825,7 @@
       ]
      },
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -844,7 +844,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+       "<b>trial 7</b>: complete<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
       ]
      },
      {
@@ -881,9 +881,9 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
-       "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
-       "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
+       "<b>trial 0</b>: complete, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
+       "<b>trial 4</b>: complete, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
+       "<b>trial 6</b>: complete, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
      }
     ]
@@ -934,7 +934,7 @@
       ]
      },
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -953,7 +953,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+       "<b>trial 7</b>: complete<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
       ]
      },
      {
@@ -986,9 +986,9 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
-       "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
-       "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
+       "<b>trial 0</b>: complete, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
+       "<b>trial 4</b>: complete, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
+       "<b>trial 6</b>: complete, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
      }
     ]
@@ -1064,7 +1064,7 @@
       ]
      },
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -1083,7 +1083,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+       "<b>trial 7</b>: complete<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
       ]
      },
      {
@@ -1120,9 +1120,9 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
-       "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
-       "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
+       "<b>trial 0</b>: complete, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
+       "<b>trial 4</b>: complete, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
+       "<b>trial 6</b>: complete, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
      }
     ]
@@ -1173,7 +1173,7 @@
       ]
      },
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -1192,7 +1192,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+       "<b>trial 7</b>: complete<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
       ]
      },
      {
@@ -1225,9 +1225,9 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
-       "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
-       "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
+       "<b>trial 0</b>: complete, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
+       "<b>trial 4</b>: complete, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
+       "<b>trial 6</b>: complete, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
      }
     ]
@@ -1278,7 +1278,7 @@
       ]
      },
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -1297,7 +1297,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+       "<b>trial 7</b>: complete<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
       ]
      },
      {
@@ -1330,9 +1330,9 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
-       "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
-       "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
+       "<b>trial 0</b>: complete, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
+       "<b>trial 4</b>: complete, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
+       "<b>trial 6</b>: complete, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
      }
     ]
@@ -1383,7 +1383,7 @@
       ]
      },
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -1402,7 +1402,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+       "<b>trial 7</b>: complete<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
       ]
      },
      {
@@ -1435,9 +1435,9 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
-       "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
-       "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
+       "<b>trial 0</b>: complete, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
+       "<b>trial 4</b>: complete, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
+       "<b>trial 6</b>: complete, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
      }
     ]
@@ -1451,7 +1451,7 @@
    "figure": {
     "x": "a [mm], minimize",
     "y": "b [1/mm], minimize",
-    "color": "trial",
+    "color": "Trial",
     "notes": [
      "Not shown, without a value on these axes: 1 failed, 1 invalid"
     ],
@@ -1513,7 +1513,7 @@
       ]
      },
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -1534,7 +1534,7 @@
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+       "<b>trial 7</b>: complete<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
       ]
      },
      {
@@ -1575,9 +1575,9 @@
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
-       "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
-       "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
+       "<b>trial 0</b>: complete, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
+       "<b>trial 4</b>: complete, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
+       "<b>trial 6</b>: complete, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
      }
     ]
@@ -1653,7 +1653,7 @@
       ]
      },
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -1674,7 +1674,7 @@
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+       "<b>trial 7</b>: complete<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
       ]
      },
      {
@@ -1715,9 +1715,9 @@
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
-       "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
-       "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
+       "<b>trial 0</b>: complete, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
+       "<b>trial 4</b>: complete, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
+       "<b>trial 6</b>: complete, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
      }
     ]
@@ -1793,7 +1793,7 @@
       ]
      },
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -1814,7 +1814,7 @@
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+       "<b>trial 7</b>: complete<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
       ]
      },
      {
@@ -1855,9 +1855,9 @@
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
-       "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
-       "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
+       "<b>trial 0</b>: complete, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
+       "<b>trial 4</b>: complete, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
+       "<b>trial 6</b>: complete, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
      }
     ]
@@ -1878,7 +1878,7 @@
     "y": "b [1/mm], minimize",
     "color": null,
     "notes": [
-     "Not shown, without a value on these axes: 1 failed, 1 invalid"
+     "Not shown, without a value on these axes: 1 invalid"
     ],
     "traces": [
      {
@@ -1935,7 +1935,7 @@
       ]
      },
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -1956,7 +1956,7 @@
        0.18
       ],
       "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+       "<b>trial 7</b>: complete<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
       ]
      },
      {
@@ -1992,14 +1992,14 @@
       "symbol": "circle",
       "shade": null,
       "opacity": [
-       1.0,
-       1.0,
-       1.0
+       1,
+       1,
+       1
       ],
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
-       "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
-       "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
+       "<b>trial 0</b>: complete, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
+       "<b>trial 4</b>: complete, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
+       "<b>trial 6</b>: complete, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
      }
     ]
@@ -2018,9 +2018,9 @@
    "figure": {
     "x": "a [mm], minimize",
     "y": "b [1/mm], minimize",
-    "color": "trial",
+    "color": "Trial",
     "notes": [
-     "Not shown, without a value on these axes: 1 failed, 1 invalid"
+     "Not shown, without a value on these axes: 1 invalid"
     ],
     "traces": [
      {
@@ -2077,7 +2077,7 @@
       ]
      },
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -2100,7 +2100,7 @@
        0.18
       ],
       "hover": [
-       "<b>trial 7</b>: feasible<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
+       "<b>trial 7</b>: complete<br>radius = 400<br>a = 400 mm<br>b = 0.0035 1/mm"
       ]
      },
      {
@@ -2140,14 +2140,14 @@
        6
       ],
       "opacity": [
-       1.0,
-       1.0,
-       1.0
+       1,
+       1,
+       1
       ],
       "hover": [
-       "<b>trial 0</b>: feasible, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
-       "<b>trial 4</b>: feasible, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
-       "<b>trial 6</b>: feasible, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
+       "<b>trial 0</b>: complete, on the Pareto front<br>radius = 300<br>a = 300 ± 12 mm<br>b = 0.003333 ± 0.00025 1/mm",
+       "<b>trial 4</b>: complete, on the Pareto front<br>radius = 350<br>a = 350 mm<br>b = 0.002857 1/mm",
+       "<b>trial 6</b>: complete, on the Pareto front<br>radius = 250<br>a = 250 mm<br>b = 0.004 1/mm"
       ]
      }
     ]
@@ -2161,7 +2161,7 @@
    "color": null,
    "highlight": null,
    "figure": {
-    "x": "Cells hit, minimize",
+    "x": "ecal_barrel.mean_hit_cells, minimize",
     "y": "Hit threshold",
     "color": null,
     "notes": [
@@ -2169,14 +2169,14 @@
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
        0
       ],
       "x": [
-       36.0
+       36
       ],
       "y": [
        0.5
@@ -2190,7 +2190,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2201,10 +2201,10 @@
        1
       ],
       "x": [
-       31.0
+       31
       ],
       "y": [
-       1.0
+       1
       ],
       "error_x": [
        0.9128709291752769
@@ -2215,7 +2215,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -2227,7 +2227,7 @@
    "color": null,
    "highlight": null,
    "figure": {
-    "x": "Cells hit, minimize",
+    "x": "ecal_barrel.mean_hit_cells, minimize",
     "y": "Barrel radius [mm]",
     "color": null,
     "notes": [
@@ -2235,17 +2235,17 @@
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
        0
       ],
       "x": [
-       36.0
+       36
       ],
       "y": [
-       200.0
+       200
       ],
       "error_x": [
        1.2909944487358056
@@ -2256,7 +2256,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2267,10 +2267,10 @@
        1
       ],
       "x": [
-       31.0
+       31
       ],
       "y": [
-       200.0
+       200
       ],
       "error_x": [
        0.9128709291752769
@@ -2281,7 +2281,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -2293,7 +2293,7 @@
    "color": null,
    "highlight": null,
    "figure": {
-    "x": "Cells hit, minimize",
+    "x": "ecal_barrel.mean_hit_cells, minimize",
     "y": "Cluster size [mm]",
     "color": null,
     "notes": [
@@ -2301,17 +2301,17 @@
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
        0
       ],
       "x": [
-       36.0
+       36
       ],
       "y": [
-       10.0
+       10
       ],
       "error_x": [
        1.2909944487358056
@@ -2322,7 +2322,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2333,10 +2333,10 @@
        1
       ],
       "x": [
-       31.0
+       31
       ],
       "y": [
-       5.0
+       5
       ],
       "error_x": [
        0.9128709291752769
@@ -2347,7 +2347,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -2360,14 +2360,14 @@
    "highlight": null,
    "figure": {
     "x": "Hit threshold",
-    "y": "Cells hit, minimize",
+    "y": "ecal_barrel.mean_hit_cells, minimize",
     "color": null,
     "notes": [
      "Pareto front of its 1 objective and 1 constraint, projected on these axes"
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -2377,7 +2377,7 @@
        0.5
       ],
       "y": [
-       36.0
+       36
       ],
       "error_x": null,
       "error_y": [
@@ -2388,7 +2388,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2399,10 +2399,10 @@
        1
       ],
       "x": [
-       1.0
+       1
       ],
       "y": [
-       31.0
+       31
       ],
       "error_x": null,
       "error_y": [
@@ -2413,7 +2413,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -2433,7 +2433,7 @@
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -2443,7 +2443,7 @@
        0.5
       ],
       "y": [
-       200.0
+       200
       ],
       "error_x": null,
       "error_y": null,
@@ -2452,7 +2452,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2463,10 +2463,10 @@
        1
       ],
       "x": [
-       1.0
+       1
       ],
       "y": [
-       200.0
+       200
       ],
       "error_x": null,
       "error_y": null,
@@ -2475,7 +2475,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -2495,7 +2495,7 @@
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -2505,7 +2505,7 @@
        0.5
       ],
       "y": [
-       10.0
+       10
       ],
       "error_x": null,
       "error_y": null,
@@ -2514,7 +2514,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2525,10 +2525,10 @@
        1
       ],
       "x": [
-       1.0
+       1
       ],
       "y": [
-       5.0
+       5
       ],
       "error_x": null,
       "error_y": null,
@@ -2537,7 +2537,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -2550,24 +2550,24 @@
    "highlight": null,
    "figure": {
     "x": "Barrel radius [mm]",
-    "y": "Cells hit, minimize",
+    "y": "ecal_barrel.mean_hit_cells, minimize",
     "color": null,
     "notes": [
      "Pareto front of its 1 objective and 1 constraint, projected on these axes"
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
        0
       ],
       "x": [
-       200.0
+       200
       ],
       "y": [
-       36.0
+       36
       ],
       "error_x": null,
       "error_y": [
@@ -2578,7 +2578,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2589,10 +2589,10 @@
        1
       ],
       "x": [
-       200.0
+       200
       ],
       "y": [
-       31.0
+       31
       ],
       "error_x": null,
       "error_y": [
@@ -2603,7 +2603,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -2623,14 +2623,14 @@
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
        0
       ],
       "x": [
-       200.0
+       200
       ],
       "y": [
        0.5
@@ -2642,7 +2642,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2653,10 +2653,10 @@
        1
       ],
       "x": [
-       200.0
+       200
       ],
       "y": [
-       1.0
+       1
       ],
       "error_x": null,
       "error_y": null,
@@ -2665,7 +2665,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -2685,17 +2685,17 @@
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
        0
       ],
       "x": [
-       200.0
+       200
       ],
       "y": [
-       10.0
+       10
       ],
       "error_x": null,
       "error_y": null,
@@ -2704,7 +2704,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2715,10 +2715,10 @@
        1
       ],
       "x": [
-       200.0
+       200
       ],
       "y": [
-       5.0
+       5
       ],
       "error_x": null,
       "error_y": null,
@@ -2727,7 +2727,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -2740,24 +2740,24 @@
    "highlight": null,
    "figure": {
     "x": "Cluster size [mm]",
-    "y": "Cells hit, minimize",
+    "y": "ecal_barrel.mean_hit_cells, minimize",
     "color": null,
     "notes": [
      "Pareto front of its 1 objective and 1 constraint, projected on these axes"
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
        0
       ],
       "x": [
-       10.0
+       10
       ],
       "y": [
-       36.0
+       36
       ],
       "error_x": null,
       "error_y": [
@@ -2768,7 +2768,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2779,10 +2779,10 @@
        1
       ],
       "x": [
-       5.0
+       5
       ],
       "y": [
-       31.0
+       31
       ],
       "error_x": null,
       "error_y": [
@@ -2793,7 +2793,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -2813,14 +2813,14 @@
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
        0
       ],
       "x": [
-       10.0
+       10
       ],
       "y": [
        0.5
@@ -2832,7 +2832,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2843,10 +2843,10 @@
        1
       ],
       "x": [
-       5.0
+       5
       ],
       "y": [
-       1.0
+       1
       ],
       "error_x": null,
       "error_y": null,
@@ -2855,7 +2855,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -2875,17 +2875,17 @@
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
        0
       ],
       "x": [
-       10.0
+       10
       ],
       "y": [
-       200.0
+       200
       ],
       "error_x": null,
       "error_y": null,
@@ -2894,7 +2894,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2905,10 +2905,10 @@
        1
       ],
       "x": [
-       5.0
+       5
       ],
       "y": [
-       200.0
+       200
       ],
       "error_x": null,
       "error_y": null,
@@ -2917,7 +2917,7 @@
       "shade": null,
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -2930,14 +2930,14 @@
    "highlight": null,
    "figure": {
     "x": "Hit threshold",
-    "y": "Cells hit, minimize",
-    "color": "trial",
+    "y": "ecal_barrel.mean_hit_cells, minimize",
+    "color": "Trial",
     "notes": [
      "Pareto front of its 1 objective and 1 constraint, projected on these axes"
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -2947,7 +2947,7 @@
        0.5
       ],
       "y": [
-       36.0
+       36
       ],
       "error_x": null,
       "error_y": [
@@ -2960,7 +2960,7 @@
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -2971,10 +2971,10 @@
        1
       ],
       "x": [
-       1.0
+       1
       ],
       "y": [
-       31.0
+       31
       ],
       "error_x": null,
       "error_y": [
@@ -2987,7 +2987,7 @@
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -3000,14 +3000,14 @@
    "highlight": null,
    "figure": {
     "x": "Hit threshold",
-    "y": "Cells hit, minimize",
-    "color": "Cells hit, minimize",
+    "y": "ecal_barrel.mean_hit_cells, minimize",
+    "color": "ecal_barrel.mean_hit_cells, minimize",
     "notes": [
      "Pareto front of its 1 objective and 1 constraint, projected on these axes"
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -3017,7 +3017,7 @@
        0.5
       ],
       "y": [
-       36.0
+       36
       ],
       "error_x": null,
       "error_y": [
@@ -3026,11 +3026,11 @@
       "shape": null,
       "symbol": "circle",
       "shade": [
-       36.0
+       36
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -3041,10 +3041,10 @@
        1
       ],
       "x": [
-       1.0
+       1
       ],
       "y": [
-       31.0
+       31
       ],
       "error_x": null,
       "error_y": [
@@ -3053,11 +3053,11 @@
       "shape": null,
       "symbol": "diamond",
       "shade": [
-       31.0
+       31
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -3070,14 +3070,14 @@
    "highlight": null,
    "figure": {
     "x": "Hit threshold",
-    "y": "Cells hit, minimize",
+    "y": "ecal_barrel.mean_hit_cells, minimize",
     "color": "Hit threshold",
     "notes": [
      "Pareto front of its 1 objective and 1 constraint, projected on these axes"
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -3087,7 +3087,7 @@
        0.5
       ],
       "y": [
-       36.0
+       36
       ],
       "error_x": null,
       "error_y": [
@@ -3100,7 +3100,7 @@
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -3111,10 +3111,10 @@
        1
       ],
       "x": [
-       1.0
+       1
       ],
       "y": [
-       31.0
+       31
       ],
       "error_x": null,
       "error_y": [
@@ -3123,11 +3123,11 @@
       "shape": null,
       "symbol": "diamond",
       "shade": [
-       1.0
+       1
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -3140,14 +3140,14 @@
    "highlight": null,
    "figure": {
     "x": "Hit threshold",
-    "y": "Cells hit, minimize",
+    "y": "ecal_barrel.mean_hit_cells, minimize",
     "color": "Barrel radius [mm]",
     "notes": [
      "Pareto front of its 1 objective and 1 constraint, projected on these axes"
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -3157,7 +3157,7 @@
        0.5
       ],
       "y": [
-       36.0
+       36
       ],
       "error_x": null,
       "error_y": [
@@ -3166,11 +3166,11 @@
       "shape": null,
       "symbol": "circle",
       "shade": [
-       200.0
+       200
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -3181,10 +3181,10 @@
        1
       ],
       "x": [
-       1.0
+       1
       ],
       "y": [
-       31.0
+       31
       ],
       "error_x": null,
       "error_y": [
@@ -3193,11 +3193,11 @@
       "shape": null,
       "symbol": "diamond",
       "shade": [
-       200.0
+       200
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -3210,14 +3210,14 @@
    "highlight": null,
    "figure": {
     "x": "Hit threshold",
-    "y": "Cells hit, minimize",
+    "y": "ecal_barrel.mean_hit_cells, minimize",
     "color": "Cluster size [mm]",
     "notes": [
      "Pareto front of its 1 objective and 1 constraint, projected on these axes"
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -3227,7 +3227,7 @@
        0.5
       ],
       "y": [
-       36.0
+       36
       ],
       "error_x": null,
       "error_y": [
@@ -3236,11 +3236,11 @@
       "shape": null,
       "symbol": "circle",
       "shade": [
-       10.0
+       10
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -3251,10 +3251,10 @@
        1
       ],
       "x": [
-       1.0
+       1
       ],
       "y": [
-       31.0
+       31
       ],
       "error_x": null,
       "error_y": [
@@ -3263,11 +3263,11 @@
       "shape": null,
       "symbol": "diamond",
       "shade": [
-       5.0
+       5
       ],
       "opacity": null,
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -3282,14 +3282,14 @@
    ],
    "figure": {
     "x": "Hit threshold",
-    "y": "Cells hit, minimize",
+    "y": "ecal_barrel.mean_hit_cells, minimize",
     "color": null,
     "notes": [
      "Pareto front of its 1 objective and 1 constraint, projected on these axes"
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -3299,7 +3299,7 @@
        0.5
       ],
       "y": [
-       36.0
+       36
       ],
       "error_x": null,
       "error_y": [
@@ -3309,10 +3309,10 @@
       "symbol": "circle",
       "shade": null,
       "opacity": [
-       1.0
+       1
       ],
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -3323,10 +3323,10 @@
        1
       ],
       "x": [
-       1.0
+       1
       ],
       "y": [
-       31.0
+       31
       ],
       "error_x": null,
       "error_y": null,
@@ -3337,7 +3337,7 @@
        0.18
       ],
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]
@@ -3352,14 +3352,14 @@
    ],
    "figure": {
     "x": "Hit threshold",
-    "y": "Cells hit, minimize",
-    "color": "trial",
+    "y": "ecal_barrel.mean_hit_cells, minimize",
+    "color": "Trial",
     "notes": [
      "Pareto front of its 1 objective and 1 constraint, projected on these axes"
     ],
     "traces": [
      {
-      "name": "feasible",
+      "name": "complete",
       "rank": 2,
       "mode": "markers",
       "trials": [
@@ -3369,7 +3369,7 @@
        0.5
       ],
       "y": [
-       36.0
+       36
       ],
       "error_x": null,
       "error_y": [
@@ -3381,10 +3381,10 @@
        0
       ],
       "opacity": [
-       1.0
+       1
       ],
       "hover": [
-       "<b>trial 0</b>: feasible<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>Cells hit = 36 ± 1.3"
+       "<b>trial 0</b>: complete<br>Barrel radius = 200 mm<br>Cluster size = 10 mm<br>Hit threshold = 0.5<br>ecal_barrel.mean_hit_cells = 36 ± 1.3"
       ]
      },
      {
@@ -3395,10 +3395,10 @@
        1
       ],
       "x": [
-       1.0
+       1
       ],
       "y": [
-       31.0
+       31
       ],
       "error_x": null,
       "error_y": null,
@@ -3411,7 +3411,7 @@
        0.18
       ],
       "hover": [
-       "<b>trial 1</b>: feasible, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>Cells hit = 31 ± 0.91"
+       "<b>trial 1</b>: complete, on the Pareto front<br>Barrel radius = 200 mm<br>Cluster size = 5 mm<br>Hit threshold = 1<br>ecal_barrel.mean_hit_cells = 31 ± 0.91"
       ]
      }
     ]

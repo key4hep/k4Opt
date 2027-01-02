@@ -4,9 +4,10 @@ The scheduler only keeps account: it runs nothing, starts no thread, reads no fi
 clock. A coordinator adds the plan of each candidate (:meth:`Scheduler.add`), asks for the next
 task to start (:meth:`Scheduler.next`), hands it to whatever executes tasks (a backend) and
 reports each result back (:meth:`Scheduler.finished`). Whatever runs the tasks, the order they
-may start in is decided here alone, from the tasks each one reads (``Task.needs``):
+may start in is decided here alone, from the tasks each one reads (``Task.needs``) or only waits for
+(``Task.after``):
 
-* a task is *ready* once every task it reads has a result; one whose needs did not all succeed
+* a task is *ready* once all of these have a result; one that cannot run then
   gets its ``blocked`` result (:func:`~k4opt.record.results.blocked`) at once, takes no slot and
   never starts;
 * every running task holds its cost in slots, and the costs of the running tasks never sum to
@@ -93,11 +94,11 @@ class Scheduler:
         self._candidates[key] = candidate
         self._index[key] = {task.id: index for index, task in enumerate(plan.tasks)}
         for task in plan.tasks:
-            candidate.waiting[task.id] = len(task.needs)
-            for need in task.needs:
+            candidate.waiting[task.id] = len(task.needs) + len(task.after)
+            for need in (*task.needs, *task.after):
                 candidate.readers.setdefault(need, []).append(task)
         for task in plan.tasks:
-            if not task.needs:
+            if not (task.needs or task.after):
                 self._push(key, task)
 
     def _push(self, key: Hashable, task: Task) -> None:

@@ -1,0 +1,906 @@
+{
+ "format": "k4opt.results/1",
+ "study": {
+  "id": "ca11c36524b9cff57726aeb8f71f19d3",
+  "name": "a",
+  "file": "a.yaml",
+  "authors": [],
+  "started": "2027-01-02T06:11:44+00:00",
+  "detector": "compact/det_v1/det_v1.xml",
+  "seed": 1,
+  "events": {
+   "g": 3
+  },
+  "kind": "scan",
+  "strategy": null,
+  "confirm": null,
+  "sources": [
+   {
+    "name": "a.yaml"
+   }
+  ]
+ },
+ "parameters": [
+  {
+   "name": "r",
+   "title": null,
+   "unit": "mm",
+   "role": "searched",
+   "level": 0,
+   "kind": "number",
+   "values": null,
+   "range": [
+    390.0,
+    410.0
+   ],
+   "step": 10.0,
+   "value": null
+  },
+  {
+   "name": "w",
+   "title": null,
+   "unit": null,
+   "role": "searched",
+   "level": 0,
+   "kind": "integer",
+   "values": [
+    1,
+    2,
+    4
+   ],
+   "range": null,
+   "step": null,
+   "value": null
+  }
+ ],
+ "map": {
+  "levels": [
+   {
+    "level": 0,
+    "searches": [
+     "r",
+     "w"
+    ],
+    "trials": 9
+   }
+  ],
+  "nodes": [
+   {
+    "id": "parameter:r",
+    "kind": "parameter",
+    "level": 0,
+    "name": "r"
+   },
+   {
+    "id": "parameter:w",
+    "kind": "parameter",
+    "level": 0,
+    "name": "w"
+   },
+   {
+    "id": "0/geometry",
+    "kind": "geometry",
+    "level": 0,
+    "fresh": 0
+   },
+   {
+    "id": "0/shape",
+    "kind": "evaluator",
+    "level": 0,
+    "name": "shape",
+    "fresh": 0
+   },
+   {
+    "id": "0/channels",
+    "kind": "evaluator",
+    "level": 0,
+    "name": "channels",
+    "fresh": 0
+   }
+  ],
+  "edges": [
+   {
+    "kind": "reads",
+    "source": "0/geometry",
+    "target": "0/shape"
+   },
+   {
+    "kind": "reads",
+    "source": "0/geometry",
+    "target": "0/channels"
+   },
+   {
+    "kind": "sets",
+    "source": "parameter:r",
+    "target": "0/geometry",
+    "what": "InnerTracker_Barrel_radius_1",
+    "parameter": "r"
+   },
+   {
+    "kind": "sets",
+    "source": "parameter:w",
+    "target": "0/shape",
+    "what": "w",
+    "parameter": "w"
+   }
+  ],
+  "alike": [],
+  "geometry": {
+   "file": "compact/det_v1/det_v1.xml"
+  },
+  "samples": {},
+  "measurements": {
+   "shape": {
+    "class": "Shape",
+    "about": "A made-up size of the detector.",
+    "metrics": [
+     {
+      "metric": "size",
+      "unit": "1",
+      "about": "a made-up size"
+     }
+    ],
+    "settings": {
+     "radius": {
+      "geometry": "InnerTracker_Barrel_radius_1"
+     }
+    },
+    "sha256": "65963dc660374dc233dee1a308b214391d424581c1958211237b7fa173a9742b",
+    "helpers": []
+   },
+   "channels": {
+    "class": "Channels",
+    "about": "A number of the detector alone.",
+    "metrics": [
+     {
+      "metric": "channels",
+      "unit": "1",
+      "about": "cells around"
+     }
+    ],
+    "settings": {
+     "radius": {
+      "geometry": "InnerTracker_Barrel_radius_1"
+     }
+    },
+    "sha256": "65963dc660374dc233dee1a308b214391d424581c1958211237b7fa173a9742b",
+    "helpers": []
+   }
+  }
+ },
+ "objectives": [],
+ "constraints": [],
+ "outcomes": {
+  "complete": 9
+ },
+ "candidates": [
+  {
+   "number": 1,
+   "outcome": "complete",
+   "why": null,
+   "best": false,
+   "same_as": null,
+   "values": {
+    "r": 390.0,
+    "w": 1
+   },
+   "objectives": [],
+   "limits": [],
+   "measured": [
+    {
+     "name": "shape.size",
+     "measurement": "shape",
+     "metric": "size",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 4.9
+    },
+    {
+     "name": "channels.channels",
+     "measurement": "channels",
+     "metric": "channels",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 78.0
+    }
+   ],
+   "seconds": 0.1,
+   "tasks": [
+    {
+     "label": "shape",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00045266374945640564,
+     "reused": false,
+     "message": null
+    },
+    {
+     "label": "channels",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00024200230836868286,
+     "reused": false,
+     "message": null
+    }
+   ],
+   "record": {
+    "id": "d44f92db-69c3-415a-bc77-c3cc8722f031",
+    "sha256": "58a77cb3df833f7def04e54f3f28eefa6342068b44ac8647dad4700b16a77eda"
+   }
+  },
+  {
+   "number": 2,
+   "outcome": "complete",
+   "why": null,
+   "best": false,
+   "same_as": null,
+   "values": {
+    "r": 390.0,
+    "w": 2
+   },
+   "objectives": [],
+   "limits": [],
+   "measured": [
+    {
+     "name": "shape.size",
+     "measurement": "shape",
+     "metric": "size",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 7.9
+    },
+    {
+     "name": "channels.channels",
+     "measurement": "channels",
+     "metric": "channels",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 78.0
+    }
+   ],
+   "seconds": 0.1,
+   "tasks": [
+    {
+     "label": "shape",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00031450390815734863,
+     "reused": false,
+     "message": null
+    },
+    {
+     "label": "channels",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.0002095922827720642,
+     "reused": false,
+     "message": null
+    }
+   ],
+   "record": {
+    "id": "a87e55a6-922f-4403-94b9-360f691d664a",
+    "sha256": "ed66abf5c6176b5a534bc8327148e499f06ec6102d88f4ae75854887a4eb2374"
+   }
+  },
+  {
+   "number": 3,
+   "outcome": "complete",
+   "why": null,
+   "best": false,
+   "same_as": null,
+   "values": {
+    "r": 390.0,
+    "w": 4
+   },
+   "objectives": [],
+   "limits": [],
+   "measured": [
+    {
+     "name": "shape.size",
+     "measurement": "shape",
+     "metric": "size",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 19.9
+    },
+    {
+     "name": "channels.channels",
+     "measurement": "channels",
+     "metric": "channels",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 78.0
+    }
+   ],
+   "seconds": 0.1,
+   "tasks": [
+    {
+     "label": "shape",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00031165406107902527,
+     "reused": false,
+     "message": null
+    },
+    {
+     "label": "channels",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00020389072597026825,
+     "reused": false,
+     "message": null
+    }
+   ],
+   "record": {
+    "id": "d2897ff2-6a03-4436-aab9-143b90baf48e",
+    "sha256": "36be9be8d91f7fdcff51fcdaf42dc0d3f447da1cc767de35de9f0493ca437b6d"
+   }
+  },
+  {
+   "number": 4,
+   "outcome": "complete",
+   "why": null,
+   "best": false,
+   "same_as": null,
+   "values": {
+    "r": 400.0,
+    "w": 1
+   },
+   "objectives": [],
+   "limits": [],
+   "measured": [
+    {
+     "name": "shape.size",
+     "measurement": "shape",
+     "metric": "size",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 5.0
+    },
+    {
+     "name": "channels.channels",
+     "measurement": "channels",
+     "metric": "channels",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 80.0
+    }
+   ],
+   "seconds": 0.1,
+   "tasks": [
+    {
+     "label": "shape",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00036128051578998566,
+     "reused": false,
+     "message": null
+    },
+    {
+     "label": "channels",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.0003686416894197464,
+     "reused": false,
+     "message": null
+    }
+   ],
+   "record": {
+    "id": "6471fd10-c177-439c-b410-08c15be1f521",
+    "sha256": "91ec2cece6bd2f45deecdbca3465b558c81f8c720dbf6b381974eac4a8951432"
+   }
+  },
+  {
+   "number": 5,
+   "outcome": "complete",
+   "why": null,
+   "best": false,
+   "same_as": null,
+   "values": {
+    "r": 400.0,
+    "w": 2
+   },
+   "objectives": [],
+   "limits": [],
+   "measured": [
+    {
+     "name": "shape.size",
+     "measurement": "shape",
+     "metric": "size",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 8.0
+    },
+    {
+     "name": "channels.channels",
+     "measurement": "channels",
+     "metric": "channels",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 80.0
+    }
+   ],
+   "seconds": 0.1,
+   "tasks": [
+    {
+     "label": "shape",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.0002876613289117813,
+     "reused": false,
+     "message": null
+    },
+    {
+     "label": "channels",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00020492449402809143,
+     "reused": false,
+     "message": null
+    }
+   ],
+   "record": {
+    "id": "ce8e0988-277c-4f70-9747-581aee27089b",
+    "sha256": "b067fc3df90b61a393b33792e56a51ec78abf74b8c806caebbe5d7e7a0fa7430"
+   }
+  },
+  {
+   "number": 6,
+   "outcome": "complete",
+   "why": null,
+   "best": false,
+   "same_as": null,
+   "values": {
+    "r": 400.0,
+    "w": 4
+   },
+   "objectives": [],
+   "limits": [],
+   "measured": [
+    {
+     "name": "shape.size",
+     "measurement": "shape",
+     "metric": "size",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 20.0
+    },
+    {
+     "name": "channels.channels",
+     "measurement": "channels",
+     "metric": "channels",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 80.0
+    }
+   ],
+   "seconds": 0.1,
+   "tasks": [
+    {
+     "label": "shape",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00030579231679439545,
+     "reused": false,
+     "message": null
+    },
+    {
+     "label": "channels",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00020439177751541138,
+     "reused": false,
+     "message": null
+    }
+   ],
+   "record": {
+    "id": "94a7e9d8-a3ee-4903-818a-044e32ae614b",
+    "sha256": "d154a39c4f415cda963fafb470189d904f201540e12954aec54369aadf8d2534"
+   }
+  },
+  {
+   "number": 7,
+   "outcome": "complete",
+   "why": null,
+   "best": false,
+   "same_as": null,
+   "values": {
+    "r": 410.0,
+    "w": 1
+   },
+   "objectives": [],
+   "limits": [],
+   "measured": [
+    {
+     "name": "shape.size",
+     "measurement": "shape",
+     "metric": "size",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 5.1
+    },
+    {
+     "name": "channels.channels",
+     "measurement": "channels",
+     "metric": "channels",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 82.0
+    }
+   ],
+   "seconds": 0.1,
+   "tasks": [
+    {
+     "label": "shape",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.0003575831651687622,
+     "reused": false,
+     "message": null
+    },
+    {
+     "label": "channels",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00020399130880832672,
+     "reused": false,
+     "message": null
+    }
+   ],
+   "record": {
+    "id": "7ad39f25-e1c7-4dfe-a34f-faf28ac2f9c1",
+    "sha256": "569e0bc199d398a6e53e67a29ea46c9aeca0999f34f3b9f4c6dc4683d4abec3a"
+   }
+  },
+  {
+   "number": 8,
+   "outcome": "complete",
+   "why": null,
+   "best": false,
+   "same_as": null,
+   "values": {
+    "r": 410.0,
+    "w": 2
+   },
+   "objectives": [],
+   "limits": [],
+   "measured": [
+    {
+     "name": "shape.size",
+     "measurement": "shape",
+     "metric": "size",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 8.1
+    },
+    {
+     "name": "channels.channels",
+     "measurement": "channels",
+     "metric": "channels",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 82.0
+    }
+   ],
+   "seconds": 0.1,
+   "tasks": [
+    {
+     "label": "shape",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00031693466007709503,
+     "reused": false,
+     "message": null
+    },
+    {
+     "label": "channels",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00021562166512012482,
+     "reused": false,
+     "message": null
+    }
+   ],
+   "record": {
+    "id": "e19ea9df-c079-425f-98a0-440d5cd78b33",
+    "sha256": "bb5b93ae1925ead3d188ff9c81775f54cc697989582637116edac851574a874b"
+   }
+  },
+  {
+   "number": 9,
+   "outcome": "complete",
+   "why": null,
+   "best": false,
+   "same_as": null,
+   "values": {
+    "r": 410.0,
+    "w": 4
+   },
+   "objectives": [],
+   "limits": [],
+   "measured": [
+    {
+     "name": "shape.size",
+     "measurement": "shape",
+     "metric": "size",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 20.1
+    },
+    {
+     "name": "channels.channels",
+     "measurement": "channels",
+     "metric": "channels",
+     "at": {},
+     "unit": "1",
+     "status": "valid",
+     "value": 82.0
+    }
+   ],
+   "seconds": 0.1,
+   "tasks": [
+    {
+     "label": "shape",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00029006227850914,
+     "reused": false,
+     "message": null
+    },
+    {
+     "label": "channels",
+     "kind": "evaluation",
+     "status": "valid",
+     "seconds": 0.00020162202417850494,
+     "reused": false,
+     "message": null
+    }
+   ],
+   "record": {
+    "id": "3e51eb3b-4dc0-4b0e-92ee-94e405f52873",
+    "sha256": "6c69755f21f21414d638591d26d7903a56e19fde7b2d8986585c7bece68c2811"
+   }
+  }
+ ],
+ "effects": {
+  "made_with": {
+   "k4opt": "0.1.0",
+   "scikit-learn": "1.9.0",
+   "scipy": "1.18.1",
+   "numpy": "2.5.5"
+  },
+  "made_from": "0bd1a12e83e3be92c1427d74a45373c49af36501b0a4c3256aa3e227a44a8b0b",
+  "settings": {
+   "average": "every value of the domain with equal weight",
+   "model": "Gaussian process, squared exponential",
+   "noise": "independent between candidates",
+   "length_scale_bounds": [
+    0.05,
+    20.0
+   ],
+   "starts": 2,
+   "seed": 0,
+   "folds": 10,
+   "least": 10,
+   "shown": 0.2,
+   "strong": 0.5,
+   "nearby": 0.125,
+   "well": 3,
+   "covered": 0.5,
+   "each_covered": 0.375,
+   "tail": 0.16,
+   "drawn": 1024
+  },
+  "studies": [
+   {
+    "id": "ca11c36524b9cff57726aeb8f71f19d3",
+    "level": 0,
+    "quantities": [
+     {
+      "label": "shape.size",
+      "left_out": {},
+      "status": "exact",
+      "reason": null,
+      "configurations": 9,
+      "used": 9,
+      "held": {},
+      "skill": null,
+      "supported": 1.0,
+      "one": [
+       {
+        "parameter": "r",
+        "grid": [
+         390.0,
+         400.0,
+         410.0
+        ],
+        "mean": [
+         10.9,
+         11.0,
+         11.1
+        ],
+        "low": [
+         4.9,
+         5.0,
+         5.1
+        ],
+        "high": [
+         19.9,
+         20.0,
+         20.1
+        ],
+        "support": "sss"
+       },
+       {
+        "parameter": "w",
+        "grid": [
+         1,
+         2,
+         4
+        ],
+        "mean": [
+         5.0,
+         8.0,
+         20.0
+        ],
+        "low": [
+         4.9,
+         7.9,
+         19.9
+        ],
+        "high": [
+         5.1,
+         8.1,
+         20.1
+        ],
+        "support": "sss"
+       }
+      ],
+      "two": [
+       {
+        "parameters": [
+         "r",
+         "w"
+        ],
+        "grids": [
+         [
+          390.0,
+          400.0,
+          410.0
+         ],
+         [
+          1,
+          2,
+          4
+         ]
+        ],
+        "mean": [
+         4.9,
+         7.9,
+         19.9,
+         5.0,
+         8.0,
+         20.0,
+         5.1,
+         8.1,
+         20.1
+        ],
+        "support": "sssssssss"
+       }
+      ]
+     },
+     {
+      "label": "channels.channels",
+      "left_out": {},
+      "status": "exact",
+      "reason": null,
+      "configurations": 9,
+      "used": 9,
+      "held": {},
+      "skill": null,
+      "supported": 1.0,
+      "one": [
+       {
+        "parameter": "r",
+        "grid": [
+         390.0,
+         400.0,
+         410.0
+        ],
+        "mean": [
+         78.0,
+         80.0,
+         82.0
+        ],
+        "low": [
+         78.0,
+         80.0,
+         82.0
+        ],
+        "high": [
+         78.0,
+         80.0,
+         82.0
+        ],
+        "support": "sss"
+       },
+       {
+        "parameter": "w",
+        "grid": [
+         1,
+         2,
+         4
+        ],
+        "mean": [
+         80.0,
+         80.0,
+         80.0
+        ],
+        "low": [
+         78.0,
+         78.0,
+         78.0
+        ],
+        "high": [
+         82.0,
+         82.0,
+         82.0
+        ],
+        "support": "sss"
+       }
+      ],
+      "two": [
+       {
+        "parameters": [
+         "r",
+         "w"
+        ],
+        "grids": [
+         [
+          390.0,
+          400.0,
+          410.0
+         ],
+         [
+          1,
+          2,
+          4
+         ]
+        ],
+        "mean": [
+         78.0,
+         78.0,
+         78.0,
+         80.0,
+         80.0,
+         80.0,
+         82.0,
+         82.0,
+         82.0
+        ],
+        "support": "sssssssss"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

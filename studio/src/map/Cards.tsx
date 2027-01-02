@@ -593,7 +593,7 @@ function Reached({ end, group }: { end: End; group?: { ends: End[]; name: string
     const got = trial.objectives.get(end.label);
     const at = xAt(trial, i);
     if (got === undefined || typeof at !== "number") return [];
-    const isValid = trial.outcome === "feasible";
+    const isValid = trial.outcome === "complete";
     return [{ n: trial.number, x: at, y: got.value, u: got.uncertainty ?? 0, isValid }];
   });
   const [first] = points;

@@ -272,8 +272,8 @@ def check_seen(
         if unreachable([Path(path)]):
             raise RunError(
                 f"the study was started on this machine and uses {path} ({what}), which the "
-                "batch machines do not see: resume it here (--on local), or start a new study "
-                "with --reuse"
+                "batch machines do not see: go on with it here (--on local), or start "
+                "it again with another --output"
             )
 
 
@@ -330,13 +330,13 @@ def environment_of(launch: Mapping[str, Any]) -> tuple[str, ...]:
     except OSError as exc:
         raise RunError(
             f"{kept['file']}, which holds the environment the study was started in, cannot be "
-            f"read: {exc.strerror or exc}. Only the user who started the study can resume it, "
-            "while that file is there. To go on without it, start a new study with --reuse"
+            f"read: {exc.strerror or exc}. Only the user who started the study can go on with it, "
+            "while that file is there. Without it, start the study again with another --output"
         ) from None
     if hashlib.sha256(text.encode()).hexdigest() != kept["sha256"]:
         raise RunError(
             f"{kept['file']}, which holds the environment the study was started in, was changed "
-            "since. Start a new study with --reuse"
+            "since. Start the study again with another --output"
         )
     return tuple(str(line) for line in json.loads(text))
 
@@ -1020,7 +1020,9 @@ def copied(
     for path in named:  # as it is named, and the file a link leads to
         for each in (Path(os.path.abspath(path)), Path(os.path.realpath(path))):
             if each.is_relative_to(workspace) and each.is_file():
-                files.setdefault(each.relative_to(workspace).as_posix(), each)
+                there = each.relative_to(workspace)
+                if not any(above.as_posix() in files for above in there.parents):  # by a link
+                    files.setdefault(there.as_posix(), each)
     _seen_through(files, unreachable)
     progress = None if bar is None else bar("the workspace")
     checkout = checkout_of(workspace, files)
@@ -1222,7 +1224,8 @@ def profile_of(launch: Mapping[str, Any]) -> Profile:
     except (KeyError, TypeError, ValueError) as exc:
         raise RunError(
             f"what the study was started with cannot be read ({exc!r}): another version of k4opt "
-            "started it. Go on with that one, or start a new study with --reuse"
+            "started it. Go on with that one, or start the study again with "
+            "another --output"
         ) from None
 
 

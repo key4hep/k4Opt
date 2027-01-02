@@ -140,8 +140,8 @@ export function HubPage(props: Props) {
           <p>
             {failed === "out" ? "Its catalog did not arrive." : "Studio cannot read its catalog."}{" "}
             The same entries are in{" "}
-            <a href="https://key4hep.github.io/k4Opt/hub/" target="_blank" rel="noreferrer">
-              the documentation
+            <a href="https://github.com/key4hep/k4OptHub" target="_blank" rel="noreferrer">
+              the k4OptHub repository
             </a>
             .
           </p>
