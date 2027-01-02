@@ -176,7 +176,15 @@ describe("the Hub over time", () => {
 
   it("ends with the Hub of today, and has nothing to show of a single day", () => {
     expect(at(period.days)).toEqual(today);
-    expect(periodOf(readHub(written))).toBeNull();
+    const oneDay = structuredClone(written);
+    for (const each of [
+      ...oneDay.studies,
+      ...oneDay.problems,
+      ...oneDay.samples,
+      ...oneDay.measurements,
+    ])
+      Object.assign(each, { added: "2026-12-01" });
+    expect(periodOf(readHub(oneDay))).toBeNull();
     expect(dateText(period, 0)).toMatch(/^\d+ \w+ 202\d$/);
   });
 
@@ -230,7 +238,7 @@ describe("the Hub over time", () => {
     const catalog = structuredClone(written);
     const [found] = catalog.samples;
     if (!found) throw new Error("no samples");
-    for (const each of [...catalog.studies, ...catalog.problems, ...catalog.evaluators])
+    for (const each of [...catalog.studies, ...catalog.problems, ...catalog.measurements])
       Object.assign(each, { added: "2026-01-01" });
     for (const each of catalog.samples) Object.assign(each, { added: "2026-01-02" });
     const hub = readHub(catalog);
@@ -278,7 +286,7 @@ describe("the arrangements of a Hub that holds little", () => {
   const [first] = rest.samples as [Samples];
   const samples = (key: string): Samples => ({ ...first, key });
   const uses = (key: string, used: string[]): Problem => ({
-    ...{ ...problem, key, includes: [], bindings: [] },
+    ...{ ...problem, key, includes: [], measurements: [] },
     samples: used.map((key) => ({ key, name: key, samples: [key], physics: null })),
   });
   const hubOf = (problems: Problem[], samples: Samples[]) =>

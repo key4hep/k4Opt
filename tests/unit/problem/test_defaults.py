@@ -11,10 +11,10 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt.execution.spec import ResolvedProblem, essential
 from k4opt.problem import CandidateError, ProblemConfigError, parse_problem
 from k4opt.problem.candidate import validate_candidate, with_defaults
 from k4opt.problem.config import resolve_problem
-from k4opt.problem.models import ResolvedProblem, essential
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 
 SHOWER = "calo.single_particle_shower"

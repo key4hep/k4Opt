@@ -13,8 +13,8 @@ from k4opt import hashing
 from k4opt.execution import _files
 from k4opt.execution._files import Made, Observed, Tree, file_looks, snapshot
 from k4opt.execution._reuse import Reuse, Source, reused
+from k4opt.execution.tasks import GEOMETRY, Task, evaluator_task, stage_task
 from k4opt.hashing import file_identity, stat_of
-from k4opt.problem.plan import GEOMETRY, Task, evaluator_task, stage_task
 
 SIMULATION = stage_task("simulation", "gamma")
 

@@ -14,23 +14,18 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from k4opt.evaluation import (
-    CandidateKey,
-    CandidateRejected,
-    EvaluationContractError,
-    Scalar,
-)
+from k4opt.errors import CandidateRejected
 from k4opt.execution._backends import InlineBackend
-from k4opt.execution._binding import Implementations, _bind_problem, _context, implementations_of
+from k4opt.execution._binding import _bind_problem, _context, implementations_of
 from k4opt.execution._drive import _drive, _finish_plan, _Run
 from k4opt.execution._preflight import Rejected, _preflight, _Prepared
 from k4opt.execution._schedule import Scheduler
 from k4opt.execution._tasks import GeometryWork, Workspace
+from k4opt.execution.results import CandidateKey, Scalar
+from k4opt.execution.spec import ProblemSpec
+from k4opt.execution.tasks import GEOMETRY, Judging
 from k4opt.problem import Statistics
-from k4opt.problem.candidate import configure, unseeded, validate_candidate
-from k4opt.problem.models import ProblemSpec
-from k4opt.problem.plan import GEOMETRY, Judging, Kind, TaskId, stage_task
-from k4opt.problem.stages import STAGE_TYPES
+from k4opt.problem.candidate import configure, validate_candidate
 from k4opt.record.results import CandidateRecord
 from tests.support.problems import statistics as default_statistics
 
@@ -38,7 +33,6 @@ from tests.support.problems import statistics as default_statistics
 def evaluate_candidate(
     spec: ProblemSpec,
     candidate: Mapping[str, Scalar],
-    implementations: Implementations = (),
     *,
     judging: Judging | None = None,
     inputs: Mapping[str, Path] | None = None,
@@ -47,26 +41,22 @@ def evaluate_candidate(
     statistics: Statistics | None = None,
 ) -> CandidateRecord:
     """Evaluate one complete ``candidate`` of ``spec``, whose file is in ``directory``, with an
-    instance of each implementation.
+    instance of each measurement class it names.
 
-    The candidate maps each parameter's name to a scalar; ``implementations`` (evaluator classes, by
-    binding or, in any order, each for the binding of its declared name) implement the problem's
-    ``evaluators`` that name no implementation of their own. ``judging`` is what the candidate is
+    The candidate maps each parameter's name to a scalar. ``judging`` is what the candidate is
     evaluated for (a standalone evaluation, every evaluation required, by default), with
     ``statistics`` (:func:`tests.support.problems.statistics` by default). Before any stage
-    runs, raises :class:`~k4opt.problem.CandidateError` for a value a parameter does not take and
-    :class:`EvaluationContractError` for implementations that cannot be created or do not match the
-    problem (missing, undeclared, given twice, another version), settings an evaluator's ``check()``
-    rejects, a stage that cannot run, or an objective or constraint metric (of ``judging``) its
-    evaluator does not declare. ``inputs["geometry"]`` is the candidate's geometry, already
-    prepared; any other entry of ``inputs`` supplies the file of the stage of a sample it is named
-    after (``gamma/simulation``). The stages the evaluators read and ``inputs`` does not supply then
-    run once each, in ``workdir``. An evaluator whose stage failed, or whose stage output lacks the
-    requested events, is ``blocked`` and not called, as is a combined evaluator an item of whose
-    roles did not succeed (failed, invalid or blocked); the others are still called. An evaluator
-    that raises :class:`~k4opt.evaluation.EvaluationFailed` or
-    :class:`~k4opt.evaluation.EvaluationInvalid` gets that result; any other exception propagates,
-    and so does an :class:`EvaluationContractError` for a result that breaks the contract.
+    runs, raises :class:`~k4opt.problem.CandidateError` for a value a parameter does not take,
+    :class:`EvaluationContractError` for a measurement class that cannot be loaded or does not
+    match the problem, or a stage that cannot run, and :class:`~k4opt.errors.CandidateRejected` if
+    the ``check()`` of a required measurement rejects the candidate. ``inputs["geometry"]`` is the
+    candidate's geometry, already prepared. The stages the measurements read then run once each,
+    in ``workdir``. A measurement whose stage failed, or whose stage output lacks the requested
+    events, is ``blocked`` and not called, as is one that reads results of another that did not
+    succeed (failed, invalid or blocked); the others are still called. A measurement that raises
+    :class:`~k4opt.measurement.InvalidError` is ``invalid``, and one that raises anything else is
+    ``failed``; an :class:`EvaluationContractError` for a result that breaks the contract, or for
+    a class that keeps values on itself, propagates.
     """
     started = time.perf_counter()
     values, key = validate_candidate(spec, candidate)
@@ -74,27 +64,11 @@ def evaluate_candidate(
     geometry = given.pop(GEOMETRY.name, None)
     if geometry is not None:  # an input from outside the workspace: named absolutely
         geometry = Path(os.path.abspath(geometry))
-    supplied = {}
-    for label, path in given.items():
-        sample, _, stage = label.partition("/")
-        if sample not in spec.samples or stage not in STAGE_TYPES:
-            raise EvaluationContractError(
-                f"input {label!r}: expected SAMPLE/STAGE, a sample of the problem and one of "
-                f"{', '.join(STAGE_TYPES)}"
-            )
-        supplied[stage_task(stage, sample)] = Path(os.path.abspath(path))
-    classes = implementations_of(spec, directory or Path.cwd(), implementations)
+    assert not given, f"inputs other than the geometry: {sorted(given)}"
+    classes = implementations_of(spec, directory or Path.cwd())
     judgings = () if judging is None else (judging,)
-    binding = _bind_problem(spec, classes, supplied, root=directory, judgings=judgings)
-    planned = {task.id for task in binding.plan.of(Kind.STAGE)}
-    for task in supplied:  # a file no task reads would be dropped without a word
-        if task not in planned:
-            raise EvaluationContractError(
-                f"input {task.label!r}: no evaluator of the problem reads that stage of "
-                f"{task.sample}"
-            )
+    binding = _bind_problem(spec, classes, root=directory, judgings=judgings)
     configuration = configure(spec, values, statistics or default_statistics(spec))
-    configuration = unseeded(configuration, {(t.sample or "", t.name) for t in supplied})
     prepared = _preflight(binding, configuration, judging=judging)
     if isinstance(prepared, Rejected):
         raise CandidateRejected(str(prepared))
@@ -103,7 +77,6 @@ def evaluate_candidate(
         spec,
         prepared,
         key,
-        supplied=supplied,
         geometry=None if geometry is None else GeometryWork(given=geometry),
         workdir=workdir,
         checked_seconds=checked,
@@ -115,7 +88,6 @@ def _execute_plan(
     prepared: _Prepared,
     key: CandidateKey,
     *,
-    supplied: Mapping[TaskId, Path],
     geometry: GeometryWork | None,
     workdir: Path | None,
     checked_seconds: float,
@@ -123,7 +95,6 @@ def _execute_plan(
     """Run the tasks of a prepared candidate, one after another in plan order, in this thread;
     evaluator checks and defaults are not repeated.
 
-    ``supplied`` holds the files the caller supplies by stage task, the ones the plan was made with;
     ``geometry`` says how the candidate's geometry is made, and ``None`` gives none (to evaluators
     that need none). Each task writes below ``workdir``, in the directory the plan gives it.
     ``checked_seconds``, the time the candidate's validation and preflight took, counts towards
@@ -135,7 +106,6 @@ def _execute_plan(
         Workspace("candidate", workdir),
         prepared,
         key,
-        supplied,
         geometry,
         started,
         judging=prepared.judging,  # what its preflight settled, as a session sets it

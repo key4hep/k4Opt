@@ -1,12 +1,11 @@
 """Internal: a candidate's ``summary.json``, made from its task results alone.
 
 :func:`assemble` makes the record: each task's part from that task's result, and what the
-candidate's status, message, required tasks, diagnostics and metrics derive from them, as
+candidate's status, message, required tasks and diagnostics derive from them, as
 :meth:`~k4opt.record.CheckedRecord.from_summary` derives them again. Every path the record holds
 of a file in the run directory is relative to it, so a record stays true wherever the directory
-is moved; the run directory itself is recorded once, as ``run_dir``. :func:`peak_memory` reads
-back what a record says of the memory its tasks took, :func:`observed_stages` what its stages used
-and :func:`unused_local` the local builds none of them read.
+is moved; the run directory itself is recorded once, as ``run_dir``. :func:`observed_stages`
+reads back what its stages used and :func:`unused_local` the local builds none of them read.
 """
 
 from __future__ import annotations
@@ -17,15 +16,14 @@ from typing import Any, cast
 
 from k4opt import __version__
 from k4opt.errors import realpath
-from k4opt.evaluation import Artifact, Scalar
+from k4opt.execution.results import Artifact, Scalar
+from k4opt.execution.spec import EvaluatorSpec, ProblemSpec, Stage
+from k4opt.execution.statistics import Statistics
+from k4opt.execution.tasks import GEOMETRY, Judging, Kind, Task, attempt_directory, evaluations
 from k4opt.frozen import Json, thaw
 from k4opt.problem.candidate import Configuration
-from k4opt.problem.models import EvaluatorSpec, ProblemSpec, Stage
-from k4opt.problem.plan import GEOMETRY, Judging, Kind, Task, attempt_directory, evaluations
-from k4opt.problem.statistics import Statistics
-from k4opt.record.assess import Assessment
-from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within, peak
-from k4opt.record.results import DONE, CandidateRecord, PeakMemory, TaskResult
+from k4opt.record.read import SUMMARY_SCHEMA, _measurement, _within
+from k4opt.record.results import DONE, CandidateRecord, TaskResult
 from k4opt.software import Software
 
 
@@ -68,12 +66,11 @@ def _fragment(result: TaskResult) -> dict[str, object]:
 
 
 def _reads(task: Task, result: TaskResult) -> dict[str, object]:
-    """What every task's part of the summary says of the tasks before it: those it reads, those
-    of them that kept it from running, and the parameters whose values reach it."""
+    """What every task's part of the summary says of the tasks before it: those it reads, and
+    those of them that kept it from running."""
     return {
         "reads": [need.label for need in task.needs],
         "blocked_by": [cause.label for cause in result.blocked_by],
-        "varies": list(task.varies),
     }
 
 
@@ -182,7 +179,6 @@ def assemble(
     spec: ProblemSpec,
     values: Mapping[str, Scalar],
     candidate: CandidateRecord,
-    assessment: Assessment | None,
     run_dir: Path,
     taken: Mapping[str, Mapping[str, Json]],
     run: object,
@@ -190,7 +186,6 @@ def assemble(
     configuration: Configuration,
     execution: Mapping[str, Json],
     statistics: Statistics,
-    replicate: int = 0,
     judging: Judging | None = None,
     *,
     identified: Mapping[str, Mapping[str, Json] | None],
@@ -199,8 +194,7 @@ def assemble(
 
     Each task's part (``geometry``; each sample's ``stages`` and ``evaluations``; the
     ``evaluations`` of the candidate) is made from that task's result alone; the candidate's
-    ``status``, ``message``, ``required``, ``diagnostics``, ``metrics`` and ``assessment`` derive
-    from them and the plan, as
+    ``status``, ``message``, ``required`` and ``diagnostics`` derive from them and the plan, as
     :meth:`~k4opt.record.CheckedRecord.from_summary` derives them again.
     ``record_id`` is the record's identity; the rest is what the session holds: the problem,
     what it recorded of each implementation (``taken``: its class, stage, source and metrics)
@@ -208,16 +202,15 @@ def assemble(
     evaluator's settings as its parameters set them) and how it executed the tasks
     (``execution``: provenance, which no identity or comparison of records reads), the
     ``statistics`` it was evaluated with (the events of each sample and the seed every stage's
-    derives from) and the ``replicate`` its seeds are of
-    (:func:`k4opt.problem.candidate.configure`); what it is evaluated for (``judging``, the
-    problem's own by default) decides which metrics it names, as the ``assessment`` and the plan
-    were made for its criteria, and whether the problem's other
-    evaluations ran as diagnostics (:func:`~k4opt.problem.plan.judged_plan`). The record holds
-    both (``criteria``, ``diagnosed``), so that it is read back without knowing what it was
-    evaluated for. ``identified`` holds the identity of each file the evaluators read beyond the
-    stages, by where it is named (``evaluators.<binding>.settings.<name>``), as the session
-    identified it; each evaluation that was called records those of its binding. It is required:
-    a record without them, of a binding with data, does not hold up.
+    derives from, :func:`k4opt.problem.candidate.configure`); what it is evaluated for
+    (``judging``, the problem's own by default) decides which tasks are required, as the plan was
+    made for its criteria, and whether the problem's other evaluations ran as diagnostics
+    (:func:`~k4opt.execution.tasks.judged_plan`). The record holds both (``criteria``,
+    ``diagnosed``), so that it is read back without knowing what it was evaluated for.
+    ``identified`` holds the identity of each file the evaluators read beyond the stages, by where
+    it is named (``evaluators.<binding>.settings.<name>``), as the session identified it; each
+    evaluation that was called records those of its binding. It is required: a record without
+    them, of a binding with data, does not hold up.
     """
     judged, diagnosed = judging or Judging()
     plan, results = candidate.plan, candidate.results
@@ -248,35 +241,21 @@ def assemble(
         # the events of each sample and the seed it was asked to be evaluated with (a study's):
         # each stage's definition holds what it ran with, derived from them
         "statistics": statistics.to_dict(),
-        # 0, or the replicate whose seeds its stages ran with: the same candidate on other events
-        "replicate": replicate,
         # what it is judged by (none for a standalone evaluation: every evaluation required), and
         # whether the problem's other evaluations ran as diagnostics
         "criteria": None if judged is None else judged.to_dict(),
         "diagnosed": diagnosed,
         "status": candidate.status,
         "message": candidate.message,
-        # the tasks the status is decided by: what the objectives, constraints and the evaluators
-        # marked required read; the others are diagnostics
+        # the tasks the status is decided by: what the evaluators marked required read; the others
+        # are diagnostics
         "required": [task.id.label for task in plan.tasks if task.required],
         # each diagnostic that did not succeed, which the status leaves out
         "diagnostics": [
             {"task": result.id.label, "status": result.status, "message": result.message}
             for result in candidate.diagnostics
         ],
-        # False if a required stage file was supplied that was not made from this candidate
-        "represents_candidate": candidate.represents_candidate,
-        "supplied": sorted(candidate.supplied),
         "warnings": list(candidate.warnings),
-        # the objective and constraint metrics, each from the binding it names
-        "metrics": [
-            {"evaluator": ref.evaluator, "sample": ref.sample}
-            | {"metric": ref.metric, "label": ref.label}
-            | _measurement(candidate.value(ref))
-            for ref in (() if judged is None else judged.references)
-        ],
-        # the objectives and the constraints judged, from those metrics; none without criteria
-        "assessment": None if assessment is None else assessment.to_dict(),
         # the implementation of each binding: what its class declared, which class, its source
         "implementations": {binding: thaw(entry) for binding, entry in taken.items()},
         # each sample's stages, each recorded once, and the evaluations of the sample
@@ -302,7 +281,7 @@ def assemble(
         # what a geometry that was made changed and reads; one that was not, why
         "geometry": {"status": geometry.status}
         | (made if geometry.status == DONE else {"message": geometry.message} | _attempt(geometry))
-        | {"varies": list(plan[GEOMETRY].varies), "elapsed_seconds": geometry.elapsed_seconds}
+        | {"elapsed_seconds": geometry.elapsed_seconds}
         | _memory(geometry),
         "environment": {
             # observed in this process; the programs are the executables every stage ran
@@ -320,29 +299,6 @@ def assemble(
             },
         },
     }
-
-
-def peak_memory(summary: Mapping[str, object]) -> dict[str, PeakMemory]:
-    """The peak memory of each task a ``summary.json`` records, by the task's label
-    (``geometry``, ``gamma/simulation``, ``gamma/calo.photon``, ``pi0_rejection``), for the tasks
-    that ran; read as the record holds it, in bytes. Raises
-    :class:`~k4opt.record.RecordError` for one that is not a peak memory."""
-    entries: dict[str, object] = {"geometry": summary.get("geometry")}
-    samples = summary.get("samples")
-    for sample, part in (samples if isinstance(samples, Mapping) else {}).items():
-        for kind in ("stages", "evaluations"):
-            tasks = part.get(kind) if isinstance(part, Mapping) else None
-            for name, entry in (tasks if isinstance(tasks, Mapping) else {}).items():
-                entries[f"{sample}/{name}"] = entry
-    evaluations = summary.get("evaluations")
-    entries |= dict(evaluations) if isinstance(evaluations, Mapping) else {}
-    found: dict[str, PeakMemory] = {}
-    for label, entry in entries.items():
-        value = entry.get("peak_memory_bytes") if isinstance(entry, Mapping) else None
-        memory = peak(value, f"{label}: peak_memory_bytes")
-        if memory is not None:
-            found[label] = memory
-    return found
 
 
 def observed_stages(summary: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
@@ -402,29 +358,11 @@ def recorded_footprints(summary: Mapping[str, object]) -> dict[str, tuple[str, o
     return found
 
 
-def unverified_edits(summary: Mapping[str, object]) -> list[tuple[str, str]]:
-    """The files in which a ``summary.json``'s parameters set values that the program of a stage
-    may not have read (``edited.<file>.opened`` ``None``: it was not observed at the ``files``
-    level), each with the stage's label: their values may have had no effect. A stage that
-    reused another's output names those of the stage that made it (``reused.unverified``)."""
-    found = []
-    for sample in _within(summary, "samples"):
-        for name in _within(summary, "samples", sample, "stages"):
-            stage = _within(summary, "samples", sample, "stages", name)
-            edited = _within(stage, "edited")
-            files = [
-                f for f, e in edited.items() if isinstance(e, Mapping) and e.get("opened") is None
-            ]
-            held = _within(stage, "reused").get("unverified")
-            files += [str(f) for f in held] if isinstance(held, (list, tuple)) else []
-            found += [(f"{sample}/{name}", str(file)) for file in files]
-    return found
-
-
 def unused_local(summary: Mapping[str, object]) -> list[str]:
-    """The local entries of the software that no stage of a ``summary.json`` read from: a local
-    build put in front of the stack that did not run. Empty where that is not known: unless every
-    stage ended ``done``, by running its program itself, observed completely, or without one."""
+    """The local directories of libraries (``LD_LIBRARY_PATH``) that no stage of a ``summary.json``
+    read from: a local build put in front of the stack that did not run. Empty where that is not
+    known: unless every stage ended ``done``, by running its program itself, observed completely,
+    or without one."""
     observed = observed_stages(summary)
     for sample in _within(summary, "samples"):
         for name in _within(summary, "samples", sample, "stages"):
@@ -438,7 +376,8 @@ def unused_local(summary: Mapping[str, object]) -> list[str]:
                 return []
     used = {path for entry in observed.values() for path in cast(Any, entry.get("local") or ())}
     software = _within(summary, "environment", "observed", "software")
-    return sorted({entry["path"] for entry in cast(Any, software.get("local") or ())} - used)
+    entries = cast(Any, software.get("local") or ())
+    return sorted({e["path"] for e in entries if e["variable"] == "LD_LIBRARY_PATH"} - used)
 
 
 SUMMARY_NAME = "summary.json"

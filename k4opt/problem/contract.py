@@ -2,12 +2,12 @@
 record.
 
 A session checks each binding of the problem against the
-:class:`~k4opt.evaluation.Declaration` of the implementation it is given, once
+:class:`~k4opt.execution.results.Declaration` of the implementation it is given, once
 (:func:`check_entries`, :func:`check_bindings`), and each result of an evaluation as it comes
 (:func:`check_result`: its measurements, :func:`check_measurements`, and its artifacts,
 :func:`check_artifacts`). Reading a record back checks the declarations and results the record
 holds with the same functions, without the implementation. Each caller passes its own error
-(:class:`~k4opt.evaluation.EvaluationContractError` live, a record error when read back), so a
+(:class:`~k4opt.errors.EvaluationContractError` live, a record error when read back), so a
 record holds up only where a live evaluation would have accepted what it says. What only an
 instance has (the kinds of its settings, its collections, that each instance declares what the
 first did) is checked live alone, and what only a record has (where its files are, how its tasks
@@ -19,9 +19,9 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 
 from k4opt.errors import K4OptError
-from k4opt.evaluation import Declaration, Measurement, Status
-from k4opt.problem.models import Criteria, ProblemSpec, measured
-from k4opt.problem.plan import TaskId
+from k4opt.execution.results import Declaration, Measurement, Status
+from k4opt.execution.spec import ProblemSpec
+from k4opt.execution.tasks import TaskId
 
 
 def check_entries(
@@ -56,40 +56,12 @@ def check_entries(
 
 
 def check_bindings(
-    spec: ProblemSpec,
-    declarations: Mapping[str, Declaration],
-    error: type[K4OptError],
-    criteria: Sequence[Criteria] = (),
+    spec: ProblemSpec, declarations: Mapping[str, Declaration], error: type[K4OptError]
 ) -> None:
-    """Each metric that ``criteria`` name (all a candidate may be judged by: a study's at each of
-    its levels; none for a standalone evaluation) is one its evaluator declares among its
-    ``metrics``, so that every candidate is judged by it in one unit, and a constraint ``unit`` is
-    that unit. Each combined evaluator gets for its roles what its implementation declares: every
+    """Each combined evaluator gets for its roles what its implementation declares: every
     role and no other, one item unless the role reads ``many``, evaluations where the role reads
     them (of evaluators that declare the metrics and artifacts it reads) and the files of its
     stage otherwise. Raises ``error``."""
-    for ref in measured(criteria):
-        metrics = declarations[ref.evaluator].metrics
-        if metrics is None:
-            raise error(
-                f"evaluator {ref.evaluator!r} does not say in which unit it measures "
-                f"{ref.metric}, so candidates cannot be compared by it; add "
-                f"metrics = {{{ref.metric!r}: '<unit>'}} to its class ('1' without a unit)"
-            )
-        if ref.metric not in metrics:
-            raise error(
-                f"evaluator {ref.evaluator!r} does not measure {ref.metric}; "
-                f"supported: {', '.join(sorted(metrics))}"
-            )
-    for constraint in dict.fromkeys(c for each in criteria for c in each.constraints):
-        metrics = declarations[constraint.evaluator].metrics
-        assert metrics is not None  # or refused above
-        unit = metrics[constraint.metric]
-        if constraint.unit not in (None, unit):
-            raise error(
-                f"constraint on {constraint.label} declares unit {constraint.unit!r} but "
-                f"evaluator {constraint.evaluator!r} measures it in {unit!r}"
-            )
     for entry in spec.evaluators:
         declared = declarations[entry.binding].roles
         if not entry.roles or declared is None:

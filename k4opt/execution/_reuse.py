@@ -74,17 +74,17 @@ from pathlib import Path
 from typing import Any
 
 from k4opt.errors import K4OptError, is_file, is_io_failure
-from k4opt.evaluation import Artifact
 from k4opt.event_files import FILES
 from k4opt.execution._files import Made, Observed, snapshot
 from k4opt.execution._kept import KEPT, KeptStage, read_stage, stage_files
 from k4opt.execution.batch import LAUNCH_NAME
 from k4opt.execution.errors import RunError
+from k4opt.execution.results import Artifact
+from k4opt.execution.stages import stage_output
+from k4opt.execution.tasks import ATTEMPTS, Task
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat, sha256_of
 from k4opt.problem.config import parse_problem
-from k4opt.problem.plan import ATTEMPTS, Task
-from k4opt.problem.stages import stage_output
 from k4opt.record.read import SUMMARY_SCHEMA, check_summary
 from k4opt.record.results import DONE, TaskResult
 from k4opt.record.signature import SIGNATURE, digest

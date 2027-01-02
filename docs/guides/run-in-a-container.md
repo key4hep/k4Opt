@@ -3,7 +3,7 @@
 Key4hep runs on AlmaLinux 9 and 10 and on Ubuntu. On a machine with another system (a cluster
 running SLES, say), `source setup.sh` stops with Key4hep's "Unsupported OS". k4opt can then run
 Key4hep in a container for you: you start k4opt on the machine itself, and every simulation,
-reconstruction and evaluation runs in the container you name. You never enter the container or
+reconstruction and measurement runs in the container you name. You never enter the container or
 set Key4hep up yourself.
 
 This works for studies on one machine and for Slurm and HTCondor jobs. The container is started by
@@ -86,10 +86,8 @@ An image of your own needs:
 - **The system libraries Key4hep is built for**: those of CERN's `HEP_OSlibs` package. Many
   AlmaLinux 9 images lack some of them. k4opt checks before it starts a study, and names the
   library that is missing.
-- **`strace`**, for k4opt to see which files each stage reads. Without it, other studies cannot
-  reuse the simulations, and a study whose parameters set values in files needs
-  `--observe libraries` (or `none`): k4opt then cannot tell whether a stage read those files, nor,
-  when you resume the study, whether one that a stage read has changed.
+- **`strace`**, for k4opt to see which files each program reads. Without it, a study on one machine runs, but k4opt
+  cannot tell whether one of these files changed when the study goes on. Batch jobs need it.
 - **`/usr/bin/python3`**, any version from 3.6.
 
 ## Run Slurm jobs in a container
@@ -111,7 +109,7 @@ container.
 - The container's program (`apptainer`) must be on the compute nodes too, at the same path as
   on the login node: the first job checks it before the study's.
 - Keep k4opt running on the login node for the whole study, as for any Slurm study: inside
-  `tmux`. If it is killed, `--resume` removes the jobs left behind.
+  `tmux`. If it is killed, the next start removes the jobs left behind.
 
 ## Run HTCondor jobs in a container
 
@@ -131,8 +129,7 @@ HTCondor has to be inside the container.
   `requirements` (the attribute your site advertises for it); the first job checks a machine
   before the study's.
 - Each job is given its Kerberos ticket by HTCondor, and the container must see it there to reach
-  EOS and AFS. Run one candidate before a study to find out:
-  `k4opt evaluate STUDY --on condor-el9 --output DIR`.
+  EOS and AFS. Run a small study first to find out.
 
 ## Choose the Key4hep build
 
@@ -145,7 +142,7 @@ another:
 ```
 
 k4opt needs Python 3.13.4 or later, which the stable releases have from 2026-04-08 on. A release
-has its own version of the detector geometries: one that your problem names may not be in it.
+has its own version of the detector geometries: one that your study names may not be in it.
 
 k4opt sets the build up with Key4hep's own setup, which lists the builds there are if yours is not
 one of them. A build that cannot run k4opt is refused before anything runs.
@@ -161,8 +158,7 @@ everything up, k4opt included ([Execution profiles](../reference/profiles.md#sof
 ## Run the study
 
 ```bash
-k4opt optimize STUDY --on el9 --output runs/my-study
-k4opt evaluate STUDY --on el9 --output runs/one-candidate
+k4opt run STUDY --on el9
 ```
 
 k4opt says where it runs before it starts:
@@ -173,19 +169,13 @@ Running in a container (profile el9)
   software   Key4hep nightly
 ```
 
-Everything else is as on a machine where you set Key4hep up by hand: the same progress, the same
-records. Each record notes the container it was made in. Results do not depend on it: studies run
-through profiles with the same `software:`, with or without a container, can
-[reuse](../concepts/reuse.md) each other's simulations.
-
-This is for the command line. From Python, `optimize(..., on="el9")` refuses a profile with a
-container or `software:`, since Python already runs on the software it was started with.
+Everything else is as on a machine where you set Key4hep up by hand. Each record notes the container it was made in.
 
 Ctrl-C stops the study as it does outside a container. If the container does not stop, a second
 Ctrl-C tells it to stop, and a third (or 30 seconds later) kills it.
 
-The nightly is rebuilt every week: for a study you will resume later, name a release (or a
-weekday's slot) in the profile, so that the resume sets up the same build.
+The nightly is rebuilt every week: for a study that will take longer, name a release (or a
+weekday's slot) in the profile, so that it goes on with the same build.
 
 ## Pin the container image
 

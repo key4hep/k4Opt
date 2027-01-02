@@ -17,7 +17,7 @@ from k4opt.geometry import (
     UnknownTargetError,
     parse_reference,
 )
-from k4opt.geometry.xmlio import find_by_locator, parse_xml_file
+from k4opt.geometry.xmlio import find_by_locator, parse_xml_bytes
 from tests.support.common import write_tree
 from tests.support.geometry import MINI_GEO
 
@@ -427,7 +427,10 @@ def test_every_target_is_unique_per_file_and_parses(mini_catalog: Catalog) -> No
 
 
 def test_locators_identify_the_recorded_attribute(mini_catalog: Catalog) -> None:
-    trees = {rel: parse_xml_file(MINI_GEO / rel) for rel in mini_catalog.files}
+    trees = {
+        rel: parse_xml_bytes((MINI_GEO / rel).read_bytes(), label=str(rel))
+        for rel in mini_catalog.files
+    }
     for parameter in mini_catalog:
         element = find_by_locator(trees[parameter.file], parameter.locator)
         assert element.get(parameter.attribute) == parameter.value

@@ -105,7 +105,7 @@ def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_pat
     study = f"studies/{uuid.uuid4()}"
     snapshot = f"{study}/snapshots/0123456789abcdef.json"
     # each kind of file k4opt publishes that Studio asks for: one not passed on is a 404 there alone
-    beside = [f"{study}/{kind}/fedcba9876543210.json" for kind in ("effects", "commands")]
+    beside = [f"{study}/commands/fedcba9876543210.json", f"{study}/software/0123456789abcdef.json"]
     files = {"catalog.json": "{}", snapshot: '{"a": "study"}'}
     files |= {path: f'{{"of": "{path}"}}' for path in beside}
     files["private/notes.json"] = "secret"
@@ -140,6 +140,19 @@ def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_pat
             assert "Set-Cookie" not in headers
             for path in beside:
                 assert ask(f"/data/{path}")[:2] == (200, files[path])
+            # a file an author published is downloaded, never shown as a page
+            (tmp_path / study / "files").mkdir()
+            (tmp_path / study / "files" / "0123456789abcdef").write_text("<script>x</script>")
+            status, text, headers = ask(f"/data/{study}/files/0123456789abcdef")
+            assert (status, text) == (200, "<script>x</script>")
+            assert headers.get_all("Content-Type") == ["application/octet-stream"]
+            assert headers["Content-Disposition"] == "attachment"
+            assert "sandbox" in headers["Content-Security-Policy"]
+            # the ids k4opt gives studies: 32 digits
+            plain = f"studies/{'0' * 32}/snapshots/0123456789abcdef.json"
+            (tmp_path / plain).parent.mkdir(parents=True)
+            (tmp_path / plain).write_text('{"a": "study"}')
+            assert ask(f"/data/{plain}")[:2] == (200, '{"a": "study"}')
 
             for other in (
                 "",

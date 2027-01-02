@@ -20,8 +20,8 @@ The two talk by request and response, each message a tuple whose first item says
   which the coordinator kills if the worker dies, and ends with ``("done", outcome, observed)``
   or ``("failed", Failure)``.
 
-An evaluation creates its one instance of its implementation and calls its ``evaluate()`` with the
-request the coordinator's preflight made, whose ``check`` it already passed; what the evaluator
+An evaluation creates its one instance of its measurement class and calls its ``measure()`` with
+the request the coordinator's preflight made, whose ``check`` it already passed; what the class
 prints while it is created and called goes to ``evaluator.log`` in its own directory. The worker
 ends when the coordinator closes its end.
 """
@@ -42,14 +42,14 @@ from pathlib import Path
 from types import FrameType
 
 from k4opt.errors import K4OptError
-from k4opt.evaluation import load_evaluator
 from k4opt.execution._instances import _Bound
+from k4opt.execution._measure import load_measurement
 from k4opt.execution._tasks import Observations, SessionContext, TaskSpec
 from k4opt.execution._work import LOG_NAME, execute_task
 from k4opt.execution.errors import InfrastructureLossError, ProvenanceError, RunError
+from k4opt.execution.tasks import Kind, TaskId
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Known, known, learn
-from k4opt.problem.plan import Kind, TaskId
 from k4opt.revision import code_fingerprint
 from k4opt.software import Software, compared_variables
 from k4opt.terminal import flush_output
@@ -61,7 +61,7 @@ _IDENTITY = ("path", "bytes", "sha256", "helpers", "executed")
 
 @dataclass(frozen=True, slots=True)
 class Implementation:
-    """An evaluator implementation as a worker loads it again: its ``reference``
+    """A measurement class as a worker loads it again: its ``reference``
     (``/abs/path/file.py:Class`` or ``package.module:Class``) and the ``source`` identity the
     session recorded (:func:`~k4opt.usercode.source_of`)."""
 
@@ -101,8 +101,9 @@ def session_spec(
 ) -> SessionSpec:
     """The :class:`SessionSpec` of a session with ``context`` whose evaluations are bound as
     ``evaluations``. Raises :class:`~k4opt.execution.RunError` for an implementation a worker could
-    not load again by its reference and recognize: one :func:`~k4opt.evaluation.load_evaluator`
-    did not load from its file, or that comes from ``__main__``, and for one whose identity is not
+    not load again by its reference and recognize: one
+    :func:`~k4opt.execution._measure.load_measurement` did not load from its file, or that comes
+    from ``__main__``, and for one whose identity is not
     of the code that runs (``executed``): a worker that loads it from its source could run other
     code than this process did."""
     implementations: dict[type, Implementation] = {}
@@ -118,13 +119,11 @@ def session_spec(
             or cls.__module__ == "__main__"
         ):
             raise RunError(
-                f"evaluator {bound.entry.binding!r}: with workers each evaluator runs in a "
+                f"evaluator {bound.entry.binding!r}: with workers each measurement runs in a "
                 "worker process, which loads it again by its reference (FILE.py:Class or "
-                f"module:Class); {cls.__qualname__} was not loaded that way by "
-                "k4opt.evaluation.load_evaluator (or its module was imported before, or is "
-                "__main__), so a worker could not tell it is the same code; put it in a file and "
-                "load it with load_evaluator('FILE.py:Class'), or evaluate a single candidate "
-                "inline (workers='inline')"
+                f"module:Class); {cls.__qualname__} was not loaded from its source (its module "
+                "was imported before, or is __main__), so a worker could not tell it is the same "
+                "code; evaluate a single candidate inline (workers='inline')"
             )
         if source.get("executed") is not True:
             raise RunError(
@@ -136,7 +135,7 @@ def session_spec(
             )
         implementations[cls] = Implementation(reference, FrozenMap(source))
     try:
-        payload = pickle.dumps((replace(context, listed={}), dict(evaluations)))
+        payload = pickle.dumps((context, dict(evaluations)))
     except Exception as exc:
         raise RunError(
             f"the session cannot be described to a worker process: {type(exc).__name__}: {exc}"
@@ -241,7 +240,7 @@ class Session:
             raise ProvenanceError(f"a worker process does not run as the session: {changed}")
         variables = _variables()  # what a task could change of it, looked at after each one
         for implementation in spec.implementations:
-            loaded = source_of(load_evaluator(implementation.reference))
+            loaded = source_of(load_measurement(implementation.reference))
             then = {key: implementation.source.get(key) for key in _IDENTITY}
             if {key: loaded.get(key) for key in _IDENTITY} != then:
                 raise ProvenanceError(

@@ -14,15 +14,11 @@
    "published": "2026-12-01T12:00:00+00:00",
    "trials": 2,
    "outcomes": {
-    "feasible": 2,
+    "complete": 2,
     "infeasible": 0,
+    "inconclusive": 0,
     "invalid": 0,
-    "failed": 0,
-    "rejected": 0,
-    "malformed": 0,
-    "unscored": 0,
-    "error": 0,
-    "running": 0
+    "failed": 0
    },
    "detector": {
     "concept": "CLD",
@@ -116,11 +112,10 @@
     "outside": 0
    },
    "snapshot": {
-    "sha256": "b284ce61e01ba4a6db2ff2a2aab19dec96ff6c0fb5d9a104b37f7218bb498a06",
-    "bytes": 16353
+    "sha256": "965ffed870227fc0eaccfc323706cd23832c7e7ff67a8ffab0cf63e7e222e715",
+    "bytes": 6780
    },
    "software": null,
-   "effects": null,
    "commands": null
   },
   {
@@ -136,15 +131,11 @@
    "published": "2026-12-02T12:00:00+00:00",
    "trials": 8,
    "outcomes": {
-    "feasible": 4,
+    "complete": 4,
     "infeasible": 2,
+    "inconclusive": 0,
     "invalid": 1,
-    "failed": 1,
-    "rejected": 0,
-    "malformed": 0,
-    "unscored": 0,
-    "error": 0,
-    "running": 0
+    "failed": 1
    },
    "detector": {
     "concept": null,
@@ -241,11 +232,10 @@
     "outside": 2
    },
    "snapshot": {
-    "sha256": "89efc041c3dbf82bc94659dec8ddddac32bd3b65e3116b5989b8529cf2a21e4e",
-    "bytes": 26268
+    "sha256": "42730091f507da28d5ee48fe5dba256505b316b0d89d45c273671d40c25f3ede",
+    "bytes": 10688
    },
    "software": null,
-   "effects": null,
    "commands": null
   }
  ]

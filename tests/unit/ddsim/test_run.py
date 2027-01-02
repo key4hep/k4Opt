@@ -225,6 +225,14 @@ def test_a_ddsim_that_runs_out_of_time_is_killed_with_what_it_started(
     assert _ended(int(wrapped.read_text())), "the wrapper's child outlived it"
 
 
+def test_the_limit_is_said_as_the_study_gives_it(
+    tmp_path: Path, wrapped: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(program, "execute", lambda *args, **kwargs: None)  # out of time at once
+    run = _simulate(tmp_path, timeout=7200)
+    assert run.error is not None and run.error.startswith("ddsim ran longer than 2 h and was")
+
+
 def test_an_interrupted_ddsim_is_killed_with_what_it_started(tmp_path: Path, wrapped: Path) -> None:
     def interrupt(signum: int, frame: object) -> None:
         raise KeyboardInterrupt  # what Ctrl-C, or SIGTERM in k4opt optimize, raises

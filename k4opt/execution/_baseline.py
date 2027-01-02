@@ -36,10 +36,10 @@ from k4opt.execution._binding import _Binding, _implementations
 from k4opt.execution._stages import Resolved
 from k4opt.execution._work import content
 from k4opt.execution.errors import ChangedError, ProvenanceError, RunError, as_loss
+from k4opt.execution.spec import ProblemSpec, ResolvedProblem
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.hashing import file_identity, readable_identity, sha256_of
 from k4opt.problem.candidate import Configuration
-from k4opt.problem.models import ProblemSpec, ResolvedProblem
 from k4opt.program import identify
 from k4opt.record.results import TaskResult
 from k4opt.revision import code_identity, code_unchanged, stage_fingerprint

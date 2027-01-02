@@ -8,10 +8,10 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from k4opt.execution._schedule import Scheduler
+from k4opt.execution.statistics import counted, seeded
+from k4opt.execution.tasks import Judging, Plan, Task, TaskId
 from k4opt.problem import Criteria, ProblemSpec, Statistics
-from k4opt.problem.config import constraints_of, objectives_of, parse_problem, read_problem
-from k4opt.problem.plan import Judging, Plan, Task, TaskId
-from k4opt.problem.statistics import counted, seeded
+from k4opt.problem.config import parse_problem, read_problem
 from k4opt.record.results import TaskResult
 
 _BASE: dict[str, object] = {
@@ -66,17 +66,9 @@ def optimization() -> dict[str, Any]:
     return copy.deepcopy(_STUDY)  # type: ignore[return-value]
 
 
-def judging(
-    spec: ProblemSpec,
-    objectives: object,
-    constraints: object = (),
-    *,
-    diagnostics: bool = True,
-) -> Judging:
-    """What a study of ``spec`` with these ``objectives`` and ``constraints`` (as a study's
-    ``optimization`` lists them) judges a candidate by."""
-    listed = constraints_of(spec, constraints) if constraints else ()
-    return Judging(Criteria(objectives_of(spec, objectives), listed), diagnostics)
+def judging(*required: str, diagnostics: bool = True) -> Judging:
+    """What a study that requires the evaluators ``required`` (by binding) judges a candidate by."""
+    return Judging(Criteria(required), diagnostics)
 
 
 EVENTS = 3
@@ -198,6 +190,9 @@ def add_targets(parameter: dict[str, Any], **kinds: Any) -> dict[str, Any]:
 
 
 def evaluated(session: Any, candidate: Mapping[str, Any], output: Any, **changes: Any) -> Any:
-    """``session.evaluate`` of ``candidate`` into ``output`` with :func:`statistics` of the
-    session's problem (``changes``: those of the evaluation)."""
-    return session.evaluate(candidate, output, statistics(session.spec), **changes)
+    """``candidate`` evaluated by ``session`` into ``output`` with :func:`statistics` of the
+    session's problem (``changes``: those of the evaluation,
+    :func:`~tests.support.alone.evaluate_in`)."""
+    from tests.support.alone import evaluate_in
+
+    return evaluate_in(session, candidate, output, statistics(session.spec), **changes)

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from itertools import chain, combinations, product
 from typing import Any
 
+from k4opt.execution.statistics import named
 from k4opt.frozen import thaw
 from k4opt.problem._fields import _fail
 
@@ -204,12 +205,3 @@ def check_sample(name: str, written: Mapping[str, Sequence[str]], path: str) -> 
 def written_name(sample: str, written: Mapping[str, Sequence[str]]) -> str:
     """The name under which the problem writes ``sample``: of a point, its scan's."""
     return next((name for name, samples in written.items() if sample in samples), sample)
-
-
-def named(written: Mapping[str, Sequence[str]]) -> str:
-    """The samples ``written`` in a problem, for a message: ``photons (photons_10gev,
-    photons_20gev), pions``."""
-    return ", ".join(
-        name if tuple(samples) == (name,) else f"{name} ({', '.join(samples)})"
-        for name, samples in written.items()
-    )
