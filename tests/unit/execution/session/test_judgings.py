@@ -170,9 +170,6 @@ def test_the_diagnostics_of_a_session_are_those_of_a_judging(
         assert session.diagnostics() == ("test.trade_off",)
         # a judging without diagnostics runs none: what its criteria do not read is not run
         assert session.diagnostics(inner_judging) == ()
-        assert session.notice() is None  # the level below judges by it
-    with EvaluationSession.open(nested_file, implementations, judgings=[BY_CELLS]) as session:
-        assert "test.trade_off" in (session.notice() or "")
 
 
 def test_candidates_of_two_judgings_in_one_evaluation_share_their_stages(

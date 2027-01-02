@@ -2,7 +2,6 @@
 
 import { eventsOf, type Model, settingsOf, type Thing } from "./model";
 import { type Row, RowSection, shown } from "./Rows";
-import { resolve } from "./read";
 import { samplesOf } from "./TaskDetails";
 
 type Settings = Record<string, unknown>;
@@ -44,9 +43,7 @@ export function SetupDetails({ model, thing }: { model: Model; thing: Thing }) {
     const samples = samplesOf(model, thing);
     const many = samples.length > 1;
     const labelOf = (sample: string) => strip.labels[strip.members.indexOf(sample)] ?? sample;
-    const definitions = resolve({ problem: model.definition }, ["problem", "samples"]) as
-      | Record<string, Settings>
-      | undefined;
+    const definitions = Object.fromEntries(model.map.samples) as Record<string, Settings>;
     if (many)
       rows.push([
         "Samples",

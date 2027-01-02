@@ -294,13 +294,3 @@ def test_the_files_of_a_result_are_in_its_directory(tmp_path: Path, where: str) 
         measure(Free, settings={"path": f"{own}/{where}"}, workdir=own)
     with pytest.raises(EvaluationContractError, match="in the directory of"):
         measure(Free, settings={"path": f"{own}/table"})
-
-
-def test_the_test_shown_in_the_guide_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    root = Path(__file__).resolve().parents[3]
-    guide = (root / "docs" / "guides" / "write-an-evaluator.md").read_text()
-    shown = guide.split("## Test it", 1)[1].split("```python\n", 1)[1].split("```", 1)[0]
-    monkeypatch.chdir(root / "examples" / "workspace")
-    names: dict[str, Any] = {}
-    exec(shown, names)
-    names["test_the_hottest_of_two_cells"]()

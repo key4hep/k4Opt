@@ -8,16 +8,15 @@
   </a>
   <br><br>
   <b>Detector optimization studies on the Key4hep software stack</b><br>
-  📖 <a href="https://key4hep.github.io/k4Opt/">Read the docs</a> &nbsp;·&nbsp; 👉 <a href="https://k4opt-dashboard.app.cern.ch/">Open k4Opt Studio</a> &nbsp;·&nbsp; 🧩 <a href="https://key4hep.github.io/k4Opt/hub/">Browse k4OptHub</a>
+  📖 <a href="https://key4hep.github.io/k4Opt/">Read the docs</a> &nbsp;·&nbsp; 👉 <a href="https://k4opt-dashboard.app.cern.ch/">Open k4Opt Studio</a> &nbsp;·&nbsp; 🧩 <a href="https://github.com/key4hep/k4OptHub">Browse k4OptHub</a>
 </p>
 
 <br>
 
-**k4Opt** answers detector design questions by simulation. Describe the question in two short
-YAML files (what can vary in a [k4geo](https://github.com/key4hep/k4geo) detector, and how a
-candidate is measured), and k4Opt builds every candidate geometry, simulates and reconstructs it
-with the Key4hep tools, measures it with Python evaluators, and searches for the best trade-offs,
-keeping a complete record of every result.
+**k4Opt** answers detector design questions by simulation. Describe the question in one YAML file: a
+[k4geo](https://github.com/key4hep/k4geo) detector, the particles, what is measured and what can change. k4Opt builds
+every candidate detector, simulates and reconstructs it with the Key4hep tools, measures it with your Python classes,
+and keeps a complete record of every result.
 
 ## Quickstart
 
@@ -26,29 +25,19 @@ On a machine with CVMFS, such as lxplus:
 ```bash
 git clone https://github.com/key4hep/k4Opt.git && cd k4Opt
 source setup.sh
-k4opt optimize examples/workspace/studies/quickstart.yaml --workers 2 --output runs/quickstart
-k4opt study show runs/quickstart
+k4opt init ../my-study && cd ../my-study
+k4opt run studies/example.yaml --workers 2
 ```
 
-This simulates photons in the CLD calorimeter at two cell sizes and reports how each trades the
-measured photon direction against the number of fired cells: a complete study in about three
-minutes. [Continue with the getting-started guide](https://key4hep.github.io/k4Opt/getting-started/).
-
-To start a study of your own, with a small working example to change:
-
-```bash
-k4opt init my-study
-```
+This makes a workspace with a small study and runs it: it shoots photons at the CLD calorimeter with two cell sizes, and
+measures how well each sees where a photon went. It takes about two minutes.
+[Continue with your first study](https://key4hep.github.io/k4Opt/getting-started/first-study/).
 
 ## Documentation
 
-- [Getting started](https://key4hep.github.io/k4Opt/getting-started/): installation, a first
-  study, and adapting it to your question.
-- [Guides](https://key4hep.github.io/k4Opt/guides/): scans, geometry and reconstruction
-  optimization, custom metrics, sharing results.
-- [k4OptHub](https://key4hep.github.io/k4Opt/hub/): studies and reusable evaluators by
-  physicists working on the FCC detector concepts, and how to contribute your own.
-- [Reference](https://key4hep.github.io/k4Opt/reference/): every command, YAML key and API.
+- [Getting started](https://key4hep.github.io/k4Opt/getting-started/): installation and a first study.
+- [Guides](https://key4hep.github.io/k4Opt/guides/): study files, events, your own measurements, batch systems.
+- [Reference](https://key4hep.github.io/k4Opt/reference/): every command, key and class.
 
 ## Contributing
 

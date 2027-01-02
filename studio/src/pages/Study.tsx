@@ -9,9 +9,8 @@ import type { Sections } from "../components/Sections";
 import { StudyHeading } from "../components/StudyHeading";
 import { StudyView } from "../components/StudyView";
 import type { Theme } from "../figure/figure";
-import type { Comparison } from "../hub/compare";
 import { linkToHub } from "../hub/link";
-import { findComparison, findEvaluators, findRecipe } from "../hub/recipe";
+import { findEvaluators, findRecipe } from "../hub/recipe";
 import { follow as followLink, isPlain } from "../links";
 import type { Shelf } from "../map/trials";
 import {
@@ -26,7 +25,7 @@ import {
 } from "../publication";
 import type { Commands } from "../results/commands";
 import { type Averages, refused } from "../results/effects";
-import { type Fields, ReadError, type Results, shortName, type TrialRef } from "../results/read";
+import { ReadError, shortName, type TrialRef } from "../results/read";
 import {
   type Opened,
   placeOf,
@@ -107,21 +106,6 @@ function useRecipe(problem: string | null): string | null {
   }, [problem]);
   if (found === null || found.key === null || found.problem !== problem) return null;
   return linkToHub({ key: found.key });
-}
-
-/** How the files of the study `top` compare with those of k4OptHub, once it is known. */
-function useComparison(top: Results | null): Comparison | null {
-  const study = top?.source?.study ?? null;
-  const [found, setFound] = useState<{ study: Fields; comparison: Comparison | null } | null>(null);
-  useEffect(() => {
-    if (study === null) return;
-    let isWanted = true;
-    void findComparison(study).then((comparison) => isWanted && setFound({ study, comparison }));
-    return () => {
-      isWanted = false;
-    };
-  }, [study]);
-  return found?.study === study ? found.comparison : null;
 }
 
 /** What k4OptHub holds of the evaluators, once it is known. */
@@ -339,7 +323,6 @@ export function Study(props: Props) {
   const current = entryOf(shown?.about.id);
   const title = shown && (current?.title ?? shortName(shown.top));
   const recipe = useRecipe(shown ? (current?.problem ?? null) : null);
-  const comparison = useComparison(shown?.top ?? null);
   useEffect(() => {
     if (title === null) return;
     const before = document.title;
@@ -400,7 +383,7 @@ export function Study(props: Props) {
               onList={onList}
               recipe={recipe}
               onRecipe={onGo}
-              comparison={comparison}
+              comparison={null}
             />
           }
           origin={{

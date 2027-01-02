@@ -22,18 +22,15 @@ reaches another sample, binding or candidate.
 from __future__ import annotations
 
 import difflib
-import json
 import os
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from k4opt.errors import ConfigError
 from k4opt.evaluation import (
     Declaration,
-    Description,
-    DescriptionError,
     EvaluationContractError,
     Evaluator,
     EvaluatorLoadError,
@@ -43,12 +40,11 @@ from k4opt.evaluation import (
     collection_names,
     declared_inputs,
     declared_settings,
-    description_of,
     given_settings,
     load_evaluator,
 )
-from k4opt.event_files import EventFile, EventFilesError, listed
-from k4opt.execution._conditions import StageContext, stage_paths
+from k4opt.event_files import EventFile
+from k4opt.execution._conditions import StageContext
 from k4opt.execution._instances import _Bound, _Declared, _declared
 from k4opt.execution._stages import (
     Resolved,
@@ -60,18 +56,16 @@ from k4opt.execution._stages import (
 )
 from k4opt.execution._tasks import Measuring, SessionContext
 from k4opt.execution.errors import RunError
-from k4opt.frozen import FrozenMap, Json, freeze, thaw
+from k4opt.frozen import FrozenMap, Json, freeze
 from k4opt.geometry import Catalog, GeometrySource
 from k4opt.problem.contract import check_bindings, check_entries
 from k4opt.problem.models import (
-    Criteria,
     Domain,
     EvaluatorSpec,
     FileDestination,
     Parameter,
     ProblemSpec,
     SettingDestination,
-    StageDestination,
     canonical_reference,
 )
 from k4opt.problem.plan import (
@@ -88,7 +82,6 @@ from k4opt.problem.plan import (
 )
 from k4opt.usercode import class_name, source_of
 from k4opt.workspace import check_belongs, check_reference
-from k4opt.xrootd import is_url
 
 type Implementations = Mapping[str, type[Evaluator]]
 """Classes given for bindings that name no ``implementation``, by binding."""
@@ -124,7 +117,7 @@ def implementations_of(
     if missing:
         raise EvaluationContractError(
             f"no evaluator given for {', '.join(map(repr, missing))}: its entry names no "
-            "implementation, so give its class (k4opt evaluate --evaluator BINDING=FILE.py:Class)"
+            "implementation, so give its class"
         )
     loaded: dict[str, type[Evaluator]] = {}
     for binding in bindings:
@@ -195,72 +188,6 @@ def _bound(
         )
 
 
-def _identical(spec: ProblemSpec, evaluators: Sequence[_Bound]) -> tuple[str, ...]:
-    """A warning for each binding that binds an implementation as an earlier one does on the same
-    sample, or on the candidate: with the same settings (their defaults filled in), collections
-    and roles, it measures the same twice. And one for each sample whose stages are those of an
-    earlier one: it reads the same files, or simulates with the same seeds
-    (:func:`~k4opt.problem.statistics.stage_seed`)."""
-    keys = {
-        bound.entry.binding: (
-            bound.implementation,
-            # with the parameters that set its settings: each sets them anew for a candidate
-            _canonical(
-                {
-                    **given_settings(bound.implementation, bound.entry.settings, varied),
-                    **varied,
-                }
-            ),
-            _canonical(bound.collections),
-            _canonical(
-                {role: tuple(i.label for i in items) for role, items in bound.entry.roles.items()}
-            ),
-        )
-        for bound in evaluators
-        for varied in [_set_by(spec, bound.entry.binding)]
-    }
-    names = {bound.entry.binding: class_name(bound.implementation) for bound in evaluators}
-    seen: dict[tuple[str | None, tuple[object, str, str, str]], str] = {}
-    warnings: dict[str, None] = {}
-    for task, entry in evaluations(spec.samples, spec.evaluators):
-        key = (task.sample, keys[entry.binding])
-        if key not in seen:
-            seen[key] = entry.binding
-            continue
-        where = "" if task.sample is None else f" on {task.sample}"
-        warning = (
-            f"evaluators {seen[key]!r} and {entry.binding!r} bind {names[entry.binding]} with "
-            f"the same settings and {'inputs' if entry.roles else 'collections'}{where}; each is "
-            "evaluated separately"
-        )
-        warnings[warning] = None
-    first: dict[object, str] = {}
-    for name, sample in spec.samples.items():
-        # with the parameter that sets each option or value in a file: two samples alike but for
-        # which parameter sets one are made alike for no candidate
-        set_by = sorted(
-            (
-                destination.stage,
-                destination.option
-                if isinstance(destination, StageDestination)
-                else f"{destination.file}: {destination.xpath}",
-                parameter.name,
-            )
-            for parameter, destination in spec.destinations
-            if isinstance(destination, (StageDestination, FileDestination))
-            and name in destination.samples
-        )
-        stages = (tuple(sample.stages.items()), tuple(set_by))
-        if stages in first:
-            warnings[
-                f"samples {first[stages]} and {name} have identical stages: they measure the same "
-                "events, not independent ones"
-            ] = None
-        else:
-            first[stages] = name
-    return tuple(warnings)
-
-
 def _set_by(spec: ProblemSpec, binding: str) -> dict[str, str]:
     """The settings of ``binding`` that parameters set, each with its parameter, as a setting
     of its own: ``{key: "parameters.<name>"}``."""
@@ -318,12 +245,6 @@ def check_study_values(
                     f"{'' if unit is None else f' {unit}'}, but of evaluator "
                     f"{destination.evaluator!r} {exc}"
                 ) from None
-
-
-def _canonical(settings: Mapping[str, Json]) -> str:
-    """``settings`` as text that is the same for equal settings, whatever the key order of any
-    nested mapping; a default that is not JSON is written as its ``repr``."""
-    return json.dumps(thaw(settings), sort_keys=True, default=repr)
 
 
 def _unused_constants(spec: ProblemSpec, catalog: Catalog | None) -> tuple[str, ...]:
@@ -409,7 +330,7 @@ class _Binding:
     evaluations: tuple[tuple[TaskId, _Bound], ...]  # plan order
     targets: Mapping[str, tuple[str, ...]]  # the pipeline stages tasks read, by sample
     plans: Mapping[Judging, Plan]  # the tasks of a candidate, by judging; ``provided`` given
-    # collections the simulation is not expected to write, what is measured or simulated twice
+    # collections the simulation is not expected to write
     warnings: tuple[str, ...] = ()
     properties: Mapping[str, Mapping[str, Json]] = FrozenMap({})  # by sample
     # seconds a stage that runs or an evaluation may take unless it sets its own: the problem's
@@ -457,27 +378,6 @@ def _named(binding: str) -> Iterator[None]:
         raise EvaluationContractError(f"evaluator {binding!r}: {exc}") from None
 
 
-def check_evaluators(
-    spec: ProblemSpec,
-    implementations: Mapping[str, type[Evaluator]],
-    criteria: Sequence[Criteria] = (),
-    domains: Mapping[str, Domain] = FrozenMap({}),
-    held: Mapping[str, Scalar] = FrozenMap({}),
-    root: Path | None = None,
-) -> dict[str, Declaration]:
-    """Check each evaluator of the problem against what its class declares, that the metrics
-    ``criteria`` name are measured and that the settings take the values of a study
-    (:func:`check_study_values`), as a session does before its first candidate, but without the
-    stages, the geometry and the files of the problem, which may be elsewhere (a setting names one
-    from ``root``). Returns what each binding declares, with the metrics its settings add. Raises
-    :class:`~k4opt.evaluation.EvaluationContractError`."""
-    bound = _bind(spec, implementations, root, is_run=False)
-    declarations = {each.entry.binding: each.declaration for each in bound}
-    check_bindings(spec, declarations, EvaluationContractError, criteria)
-    check_study_values(spec, bound, domains, held)
-    return declarations
-
-
 def _bind_problem(
     spec: ProblemSpec,
     implementations: Mapping[str, type[Evaluator]],
@@ -504,8 +404,8 @@ def _bind_problem(
     both: a stage option, as its executor will check it once a candidate gives it, and a setting,
     which the implementation must declare, of a kind the parameter's values fit. An evaluator that
     declares collections of a stage without an EDM4hep file (the gun's, or a HepMC file) is refused.
-    Raises :class:`EvaluationContractError`. Collections the simulation is not expected to write,
-    and what is measured or simulated twice, are only warnings."""
+    Raises :class:`EvaluationContractError`. Collections the simulation is not expected to write
+    are only a warning."""
     provided = provided or {}
     found = event_files or {}
     contexts = {
@@ -538,11 +438,8 @@ def _bind_problem(
         EvaluationContractError,
         criteria,
     )
-    warnings = (
-        _unused_constants(spec, catalog)
-        + _unexpected_collections(spec, catalog, evaluators, provided)
-        + _identical(spec, evaluators)
-        + _misdescribed(evaluators)
+    warnings = _unused_constants(spec, catalog) + _unexpected_collections(
+        spec, catalog, evaluators, provided
     )
     planned = tuple(
         (task, of[entry.binding]) for task, entry in evaluations(spec.samples, spec.evaluators)
@@ -585,42 +482,6 @@ def _bind_problem(
         edits,
         FrozenMap({bound.entry.binding: bound.files for bound in evaluators}),
     )
-
-
-def named_files(spec: ProblemSpec, root: Path) -> list[tuple[str, Path]]:
-    """Every file or directory the problem names for its stages, whether it is there or not, each
-    after where it is named, relative paths taken from the workspace ``root``. A pattern stands for
-    the files of the workspace that match it, and for itself if none does or it is of files
-    elsewhere, which are not looked for. The URL of a file of a server is left out, as is a path
-    with an environment variable that is not set."""
-    named: list[tuple[str, Path]] = []
-    for sample in spec.samples:
-        context = StageContext.of(spec, sample, root)
-        for name, stage in context.stages.items():
-            for text in stage_paths(stage):
-                if is_url(text) and stage.is_source:
-                    continue
-                path = context.path(text, variables=stage.executor == "k4run")
-                if "$" in str(path):
-                    continue
-                paths = [path]
-                if stage.is_source and Path(os.path.abspath(path)).is_relative_to(root):
-                    with suppress(EventFilesError):
-                        paths = [Path(file) for file in listed([text], context.path)]
-                named += [(f"samples.{sample}.{name}: {text}", path) for path in paths]
-    return named
-
-
-def named_by_settings(
-    spec: ProblemSpec, implementations: Mapping[str, type[Evaluator]], root: Path
-) -> dict[str, Path]:
-    """As :func:`named_files`, the files that the settings of the evaluators name."""
-    named = {}
-    for entry in spec.evaluators:
-        for name, path in _paths(implementations[entry.binding], entry, root).items():
-            if "$" not in str(path):
-                named[f"evaluators.{entry.binding}.settings.{name}"] = path
-    return named
 
 
 def _paths(cls: type[Evaluator], entry: EvaluatorSpec, root: Path | None) -> dict[str, Path]:
@@ -706,41 +567,15 @@ def task_cpus(contexts: Mapping[str, StageContext], task: Task) -> int:
     return stage_cpus(task.id.name, contexts[task.id.sample].stages[task.id.name])
 
 
-def _described(cls: type[Evaluator]) -> tuple[Description | None, list[str]]:
-    """The words of ``cls`` (:mod:`k4opt.evaluation.description`) and what is wrong with them:
-    they are for readers, so a mistake there stops nothing."""
-    try:
-        words = description_of(cls)
-        return words, [] if words is None else words.mistakes(cls)
-    except DescriptionError as exc:
-        return None, [str(exc)]
-
-
-def _misdescribed(evaluators: Iterable[_Bound]) -> tuple[str, ...]:
-    classes = dict.fromkeys(bound.implementation for bound in evaluators)
-    return tuple(mistake for cls in classes for mistake in _described(cls)[1])
-
-
 def _implementations(binding: _Binding) -> dict[str, Mapping[str, Json]]:
     """What a record says of the implementation of each binding, by binding in problem order:
-    what its class declares (:meth:`~k4opt.evaluation.Declaration.to_dict`), what it is in words
-    (``description``), which class (``class``) and the identity of its source. Two bindings of one
-    class say the same."""
+    what its class declares (:meth:`~k4opt.evaluation.Declaration.to_dict`), which class
+    (``class``) and the identity of its source. Two bindings of one class say the same."""
     taken: dict[str, Mapping[str, Json]] = {}
     for bound in binding.evaluators:
         declaration = bound.declaration
-        words = _described(bound.implementation)[0]
-        metrics = declaration.metrics or {}
         data = {
             **declaration.to_dict(),
-            "description": None
-            if words is None
-            else {
-                "title": words.title,
-                "summary": words.summary,
-                "metrics": {n: said for n in metrics if (said := words.of("metrics", n))},
-                "diagnostics": dict(words.said.get("diagnostics", {})),  # any trial has its own
-            },
             "class": class_name(bound.implementation),
             "source": source_of(bound.implementation),
         }

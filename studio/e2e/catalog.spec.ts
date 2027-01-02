@@ -356,7 +356,7 @@ test("every kind of plot is drawn, and a study without results says so", async (
   await publish(page, { ...catalog, studies });
   await page.goto("./?as=list");
   await expect(count(page)).toHaveText("5 studies");
-  await expect(rowOf(page, "nothing")).toContainText("No results yet");
+  await expect(rowOf(page, "nothing")).toContainText("No plot");
   await page.getByRole("button", { name: "Cards" }).click();
   await expect(rowOf(page, "nothing")).toContainText("Trials4");
   await page.getByRole("button", { name: "List", exact: true }).click();

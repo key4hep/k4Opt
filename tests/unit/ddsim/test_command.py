@@ -78,6 +78,14 @@ def test_units_are_carried_into_the_expressions() -> None:
     assert "--gun.phiMin=-1*rad" in generated
 
 
+def test_a_range_of_momentum_is_filled_evenly() -> None:
+    gun = GENERATOR | {"energy": {"min": 1, "max": 2.5, "unit": "GeV"}}
+    assert {"--gun.momentumMin=1*GeV", "--gun.momentumMax=2.5*GeV"} <= set(args(gun))
+    for wrong in ({"min": 0, "max": 1}, {"min": 2, "max": 1}, {"min": 1}):
+        with pytest.raises(DdsimError, match=r"generation\.energy"):
+            args(GENERATOR | {"energy": {**wrong, "unit": "GeV"}})
+
+
 def test_a_particle_with_a_mass_is_fired_by_its_momentum() -> None:
     """ddsim's own ``--gun.energy`` is a momentum: with an energy, a proton would have another."""
     gun = GENERATOR | {"particle": "proton"}
@@ -122,7 +130,7 @@ def edit(path: str, value: object) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("path", "value", "message"),
     [
-        ("direction.distribution", "eta", "cos"),
+        ("direction.distribution", "ffbar", "cos"),
         ("direction.distribution", "uniform_solid_angle", "cos"),
         ("direction.distribution", KeyError, "missing"),
         ("direction.unit", "grad", "unit"),
@@ -284,6 +292,7 @@ def test_options_are_written_the_way_ddsim_reads_them(
         ({"physics.list": 3}, "must be the name of a physics list"),
         ({"physics.pdgfile": False}, "must be the path of a file, got False"),
         ({"part.userParticleHandler": None}, "must be a text, a number or a boolean"),
+        ({"part.userParticleHandler": " "}, "must be a text, a number or a boolean"),
         ({"physics.rangecut": float("nan")}, "finite"),
         ({"action.run": []}, "must not be an empty list"),
         ({"--physics.list": "x"}, "without the leading --"),

@@ -1,13 +1,13 @@
-// The JSON export of a study (`k4opt study export --format json`), read into what Studio shows.
+// results.json of a study, which k4opt writes beside its results, read into what Studio shows.
 //
 // Only the structure is checked here: that every field Studio shows is there and of its kind.
 // Whether the values hold up (the identity of the study, the judgment of every trial, the Pareto
 // front) is k4opt's to say: StudyResults.from_dict checks it.
 
 import { count, exact, type Scalar, shownUnit } from "./format";
-import { type Measured, measured, titled } from "./names";
+import { distinct } from "./names";
 
-export const FORMAT = "k4opt.study-results/1";
+export const FORMAT = "k4opt.results/1";
 export const LARGEST = 50 * 1024 * 1024;
 
 /** Which trial of which study: a number alone says too little, every inner study has a trial 0. */
@@ -97,6 +97,18 @@ export interface Trial {
   inner: Results | null;
   /** The trial of that study whose values this one has. */
   selected: TrialRef | null;
+  /** The same candidate measured again on new events, once the search ended. */
+  confirmed: Confirmed | null;
+}
+
+/** A candidate measured again on new events: in which round, how it ended, and what it measured. */
+export interface Confirmed {
+  round: number;
+  outcome: string;
+  message: string | null;
+  objectives: Map<string, ObjectiveValue>;
+  limits: Limit[];
+  others: Measurement[];
 }
 
 /** Where a study is among the levels of a nested one; an ordinary study is a top one with none below. */
@@ -131,10 +143,10 @@ export interface Results {
   strategy: string;
   /** What the study was made with, a row per fact; a digest or id apart from what it identifies. */
   provenance: Fact[];
-  /** Of the study a file is the export of: its map, and the record it is a map of (map/model.ts); and
-   * the averages of its parameters (effects.ts) and the commands to run its trials again
+  /** Of the study a file is the export of: its map, with its parameters (map/model.ts); and the
+   * averages of its parameters (effects.ts) and the commands to run its trials again
    * (commands.ts), if the file holds them. */
-  source: { map: unknown; study: Fields } | null;
+  plan: { map: unknown; parameters: unknown } | null;
   effects: unknown;
   commands: unknown;
 }
@@ -157,12 +169,6 @@ export function fields(value: unknown, where: string): Fields {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     refuse(where, "is missing or is not an object");
   return value as Fields;
-}
-
-/** What `held` says of `name`, a name of the study's: not what every object of JavaScript has by one,
- * such as `constructor`. */
-function own(held: Fields, name: string): unknown {
-  return Object.hasOwn(held, name) ? held[name] : undefined;
 }
 
 export function list(value: unknown, where: string): unknown[] {
@@ -237,342 +243,315 @@ export function readResults(data: unknown): Results {
       "the file",
       typeof form.format === "string" && form.format.startsWith("k4opt.")
         ? `has the format ${form.format}; this version of Studio reads ${FORMAT}`
-        : "is not the JSON export of a k4opt study",
+        : "is not results.json of a k4opt study",
     );
   const study = fields(form.study, "study");
-  const problem = fields(fields(study.problem, "problem").definition, "problem.definition");
-  const scope = fields(study.scope, "scope");
-  const about = optional(study.about, "study.about", fields);
-  const geometry = fields(study.geometry, "geometry"); // by its file, whatever the problem sets in it
-  const optimization = fields(study.optimization, "optimization");
-  const searched = list(scope.searched, "scope.searched");
-  const fixed = fields(scope.fixed, "scope.fixed");
+  const id = text(study.id, "study.id");
+  const parameters = list(form.parameters, "parameters").map((each, i) =>
+    fields(each, `parameters[${i}]`),
+  );
+  return level(form, { study, parameters, id, level: 0, parent: null, path: [], held: null });
+}
 
-  const samples = Object.entries(fields(problem.samples ?? {}, "problem.samples")).map(
-    ([name, entry]) => ({
-      name,
-      title: optional(fields(entry, `sample ${name}`).title, `sample ${name}'s title`, text),
-    }),
-  );
-  const calledSamples = titled(samples);
-  const declared = Object.entries(fields(problem.parameters, "problem.parameters")).map(
-    ([name, entry]) => {
-      const at = `parameter ${name}`;
-      const held = fields(entry, at);
-      return {
-        name,
-        title: optional(held.title, `${at}'s title`, text),
-        unit: optional(held.unit, `${at}'s unit`, text),
-        isCategorical: held.type === "categorical",
-        isInteger: held.type === "integer",
-      };
-    },
-  );
-  const calledParameters = titled(declared);
+/** Where a level of a study is: the study, the trial above it and what that trial was given. */
+interface Place {
+  study: Fields;
+  parameters: Fields[];
+  id: string;
+  level: number;
+  parent: TrialRef | null;
+  path: number[];
+  held: Map<string, Scalar> | null;
+}
 
-  // the levels of the study, the top first; this one's objectives and domains are its own level's
-  const domains: Fields[] = [fields(optimization.parameters ?? {}, "optimization.parameters")];
-  const levels: Criterion[][] = [
-    list(optimization.objectives, "optimization.objectives").map((o) => criterion(o, "objective")),
-  ];
-  for (let level = optimization.inner; level !== undefined && level !== null; ) {
-    const held = fields(level, "optimization.inner");
-    levels.push([criterion(held.objective, "optimization.inner.objective")]);
-    domains.push(fields(held.parameters ?? {}, "optimization.inner.parameters"));
-    level = held.inner;
-  }
-  const calledObjectives = measured(levels.flat(), calledSamples);
-  const level = finite(scope.level, "scope.level");
-  const ownLevel = levels[level] ?? refuse("scope.level", "is no level of the study");
-  const constraints = list(optimization.constraints, "optimization.constraints");
-  const calledConstraints = measured(
-    constraints.map((c) => criterion(c, "constraint")),
-    calledSamples,
+/** The results of one level of a study: its objectives, limits and candidates. */
+function level(held: Fields, place: Place): Results {
+  const { study } = place;
+  const objectives = list(held.objectives, "objectives").map((each, i) => {
+    const o = fields(each, `objectives[${i}]`);
+    const label = text(o.name, `objectives[${i}]'s name`);
+    return { label, called: label, direction: text(o.goal, `objectives[${i}]'s goal`) };
+  });
+  const constraints = list(held.constraints, "constraints");
+  const candidates = list(held.candidates, "candidates");
+  const called = calledOf(
+    candidates,
+    objectives.map(({ label }) => label),
   );
-
-  const evaluators = new Set(Object.keys(fields(problem.evaluators ?? {}, "problem.evaluators")));
-  const words = wordsOf(fields(study.implementations ?? {}, "implementations"));
-  const trials = list(form.trials, "trials").map((t, i) =>
-    trial(t, i, { calledConstraints, calledSamples, evaluators, words }),
-  );
+  for (const each of objectives) each.called = called(each.label);
+  const isNested = candidates.some((each) => fields(each, "a candidate").inner != null);
+  const trials = candidates.map((each, i) => trial(each, i, place, isNested, called));
   if (new Set(trials.map((t) => t.number)).size !== trials.length)
-    refuse("trials", "holds two trials of one number");
-  const statistics = fields(study.statistics, "statistics");
+    refuse("candidates", "holds two candidates of one number");
+  const events = fields(study.events ?? {}, "study.events");
   return {
-    id: text(study.id, "study.id"),
+    id: place.id,
     name: text(study.name, "study.name"),
-    title: optional(about?.title, "study.about.title", text),
-    authors: list(about?.authors ?? [], "study.about.authors").map((a) => text(a, "an author")),
-    problem: text(problem.name, "problem.name"),
-    detector: text(geometry.compact, "geometry.compact")
-      .replace(/^.*\//, "")
-      .replace(/\.xml$/, ""),
-    created: text(study.created, "study.created"),
-    scope: {
-      level,
-      parent: optional(scope.parent, "scope.parent", (value, where) => {
-        const { study: above, trial: number } = fields(value, where);
-        return [text(above, `${where}'s study`), finite(number, `${where}'s trial`)] as const;
-      }),
-      path: list(scope.path ?? [], "scope.path").map((n) => finite(n, "scope.path")),
-      isNested: level < levels.length - 1,
-    },
-    parameters: declared.map(({ name, unit, isCategorical, isInteger }) => {
-      const held = optional(own(fixed, name), `the fixed value of ${name}`, scalar);
-      const domain = domains
-        .slice(level)
-        .map((each) => own(each, name))
-        .find((each) => each !== undefined);
+    title: optional(study.title, "study.title", text),
+    authors: list(study.authors ?? [], "study.authors").map((a) => text(a, "an author")),
+    problem: text(study.file, "study.file"),
+    detector:
+      optional(study.detector, "study.detector", text)
+        ?.replace(/^.*\//, "")
+        .replace(/\.xml$/, "") ?? "no detector",
+    created: text(study.started, "study.started"),
+    scope: { level: place.level, parent: place.parent, path: place.path, isNested },
+    parameters: place.parameters.map((p, i) => {
+      const at = `parameters[${i}]`;
+      const name = text(p.name, `${at}'s name`);
+      const unit = optional(p.unit, `${at}'s unit`, text);
+      const role = text(p.role, `${at}'s role`);
+      // varied at this level, tuned at one below, or held: by the levels above, or by the study
+      const varied = optional(p.level, `${at}'s level`, finite);
+      const own = varied === place.level || (role === "formula" && place.level === 0);
+      const below = varied !== null && varied > place.level;
+      const value = place.held?.get(name) ?? optional(p.value, `${at}'s value`, scalar);
+      const reach = own || below ? reachOf(p, at) : null;
       return {
         name,
-        called: calledParameters.get(name) ?? name,
+        called: optional(p.title, `${at}'s title`, text) ?? name,
         unit,
-        isCategorical,
-        isInteger,
-        // as the record says, never from the values of the trials, which may agree by chance
-        role: searched.includes(name) ? "searched" : held === null ? "tuned" : "fixed",
-        domain: held === null ? domainOf(domain, unit, `the domain of ${name}`) : null,
-        reach: held === null ? reachOf(domain, `the domain of ${name}`) : null,
-        held,
+        isCategorical: p.kind === "categorical",
+        isInteger: p.kind === "integer",
+        role: own ? "searched" : below ? "tuned" : "fixed",
+        domain: role === "formula" ? "a formula" : domainOf(reach, unit),
+        reach,
+        held: own || below ? null : value,
       };
     }),
-    objectives: ownLevel.map(({ label, direction }) => ({
-      label,
-      called: calledObjectives.get(label) ?? label,
-      direction,
-    })),
+    objectives,
     constraints: constraints.length,
     trials,
-    outcomes: Object.entries(fields(form.outcomes, "outcomes"))
-      .map(([outcome, n]): [string, number] => [outcome, finite(n, `outcomes.${outcome}`)])
-      .filter(([, n]) => n > 0),
-    events: eventsOf(fields(statistics.events ?? {}, "statistics.events"), calledSamples),
-    strategy: strategy(study.strategy),
-    provenance: provenance(study, statistics, form.exhausted),
-    source: form.map === undefined ? null : { map: form.map, study },
-    effects: form.effects ?? null,
-    commands: form.commands ?? null,
+    outcomes: Object.entries(fields(held.outcomes, "outcomes")).map(
+      ([outcome, n]): [string, number] => [outcome, finite(n, `outcomes.${outcome}`)],
+    ),
+    events: eventsOf(events),
+    strategy: optional(study.strategy, "study.strategy", text) ?? "scan",
+    provenance: provenance(study, place.id),
+    // what k4opt does not write yet: the averages of the parameters and the commands to run
+    // trials again; none of an inner search
+    plan:
+      place.level > 0 || held.map === undefined || held.map === null
+        ? null
+        : { map: held.map, parameters: held.parameters },
+    effects: place.level > 0 ? null : (held.effects ?? null),
+    commands: place.level > 0 ? null : (held.commands ?? null),
   };
 }
 
-function reachOf(value: unknown, where: string): Domain | null {
-  const held = optional(value, where, fields);
-  if (held === null) return null;
-  if (held.values !== undefined)
-    return { values: list(held.values, where).map((v) => scalar(v, where)) };
-  const [low, high] = list(held.range, where).map((v) => finite(v, where));
-  if (low === undefined || high === undefined) return refuse(where, "has no two ends");
+/** What a trial is evaluated on: `50 × photons`, or `2000 events of each of 8 samples`. */
+function eventsOf(events: Fields): string {
+  const counts = Object.entries(events).map(([sample, n]): [string, number | null] => [
+    sample,
+    optional(n, `the events of ${sample}`, finite),
+  ]);
+  const [first] = counts;
+  if (first && counts.length > 2 && counts.every(([, n]) => n === first[1]) && first[1] !== null)
+    return `${count(first[1], "event")} of each of ${counts.length} samples`;
+  return counts.map(([sample, n]) => `${n ?? "all"} × ${sample}`).join(", ");
+}
+
+function reachOf(p: Fields, at: string): Domain | null {
+  if (Array.isArray(p.values)) return { values: list(p.values, at).map((v) => scalar(v, at)) };
+  if (!Array.isArray(p.range)) return null;
+  const [low, high] = list(p.range, at).map((v) => finite(v, at));
+  if (low === undefined || high === undefined) return refuse(at, "has no two ends");
   return { low, high };
 }
 
 /** The values a parameter is searched in: `5.1, 20 mm`, `16 values`, `2.5 to 10 mm`. */
-function domainOf(value: unknown, unit: string | null, where: string): string | null {
-  const held = optional(value, where, fields);
-  if (held === null) return null;
+function domainOf(reach: Domain | null, unit: string | null): string | null {
+  if (reach === null) return null;
   const shown = shownUnit(unit);
   const inUnit = (words: string) => (shown === null ? words : `${words} ${shown}`);
-  if (held.values !== undefined) {
-    const values = list(held.values, where).map((v) => exact(scalar(v, where)));
+  if ("values" in reach) {
+    const values = reach.values.map(exact);
     return values.length > 4 ? `${values.length} values` : inUnit(values.join(", "));
   }
-  const ends = list(held.range, where).map((v) => exact(finite(v, where)));
-  return inUnit(ends.join(" to "));
+  return inUnit([reach.low, reach.high].map(exact).join(" to "));
 }
 
-/** What a trial is evaluated on: `50 × 10 GeV γ`, or `2000 events of each of 8 samples`. */
-function eventsOf(events: Fields, called: Map<string, string>): string {
-  const counts = Object.entries(events).map(([sample, n]): [string, number] => [
-    called.get(sample) ?? sample,
-    finite(n, `the events of ${sample}`),
-  ]);
-  const [first] = counts;
-  if (first && counts.length > 2 && counts.every(([, n]) => n === first[1]))
-    return `${count(first[1], "event")} of each of ${counts.length} samples`;
-  return counts.map(([sample, n]) => `${n} × ${sample}`).join(", ");
+/** The values of a candidate's metrics, and how each ended. */
+function measuredOf(value: unknown, at: string): (Measurement & { measurement: string })[] {
+  return list(value ?? [], `${at}'s measured`).flatMap((each, i) => {
+    const m = fields(each, `${at}'s measured[${i}]`);
+    if (typeof m.value !== "number") return [];
+    const label = text(m.name, `${at}'s measured[${i}]'s name`);
+    return [
+      {
+        label,
+        called: label,
+        measurement: text(m.measurement, `${at}'s measured[${i}]'s measurement`),
+        value: finite(m.value, `${at}'s ${label}`),
+        unit: optional(m.unit, `${at}'s ${label}'s unit`, text),
+        uncertainty: optional(m.uncertainty, `${at}'s ${label}'s uncertainty`, finite),
+        about: null,
+        status: text(m.status, `${at}'s ${label}'s status`),
+      },
+    ];
+  });
 }
 
-type Criterion = Measured & { direction: string };
-
-function criterion(value: unknown, where: string): Criterion {
-  const held = fields(value, where);
+/** What a candidate was judged by: its objectives, its limits and the rest of what it measured. */
+function judged(held: Fields, at: string, called: (label: string) => string) {
+  const objectives = new Map(
+    list(held.objectives ?? [], `${at}'s objectives`).map((each) => {
+      const o = fields(each, `${at}'s objective`);
+      const label = text(o.name, `${at}'s objective's name`);
+      const value = finite(o.value, `${at}'s ${label}`);
+      const unit = optional(o.unit, `${at}'s ${label}'s unit`, text);
+      const uncertainty = optional(o.uncertainty, `${at}'s ${label}'s uncertainty`, finite);
+      return [label, { label, value, unit, uncertainty }];
+    }),
+  );
+  const limits = list(held.limits ?? [], `${at}'s limits`).map((each): Limit => {
+    const l = fields(each, `${at}'s limit`);
+    const label = text(l.name, `${at}'s limit's name`);
+    const value = optional(l.value, `${at}'s ${label}`, finite);
+    const max = optional(l.max, `${at}'s ${label}'s max`, finite);
+    const min = optional(l.min, `${at}'s ${label}'s min`, finite);
+    const margins = [
+      max === null || value === null ? null : value - max,
+      min === null || value === null ? null : min - value,
+    ].filter((m): m is number => m !== null);
+    const margin = margins.length > 0 ? Math.max(...margins) : null;
+    // with both ends, the one that is missed, or the nearer one
+    const upper = max !== null && (min === null || value === null || value - max >= min - value);
+    return {
+      label,
+      called: called(label),
+      bound: upper ? "max" : "min",
+      limit: (upper ? max : min) ?? refuse(`${at}'s ${label}`, "has no limit"),
+      unit: optional(l.unit, `${at}'s ${label}'s unit`, text),
+      value,
+      uncertainty: optional(l.uncertainty, `${at}'s ${label}'s uncertainty`, finite),
+      margin,
+      satisfied: margin === null ? null : margin <= 0,
+    };
+  });
+  const measured = measuredOf(held.measured, at).map((m) => ({ ...m, called: called(m.label) }));
+  // what a limit has no value of was not judged by it
+  const limited = limits.filter((l) => l.value !== null).map((l) => l.label);
+  const taken = new Set([...objectives.keys(), ...limited]);
   return {
-    label: labelOf(held, where),
-    metric: text(held.metric, `${where}'s metric`),
-    title: optional(held.title, `${where}'s title`, text),
-    sample: optional(held.sample, `${where}'s sample`, text),
-    direction: optional(held.direction, `${where}'s direction`, text) ?? "",
+    objectives,
+    limits,
+    others: measured.filter(({ label }) => !taken.has(label)),
+    measured,
   };
 }
 
-/** `[sample/]evaluator/metric`, as k4opt names a metric. */
-export function labelOf(held: Fields, where: string): string {
-  const parts = [held.evaluator, held.metric].map((part) => text(part, where));
-  const sample = optional(held.sample, `${where}'s sample`, text);
-  return (sample === null ? parts : [sample, ...parts]).join("/");
-}
-
-function strategy(value: unknown): string {
-  const held = fields(value, "strategy");
-  const name = text(held.name, "strategy.name");
-  const sampler = optional(held.sampler, "strategy.sampler", fields);
-  return sampler === null ? name : `${name}, ${text(sampler.name, "strategy.sampler.name")}`;
-}
-
-/** What each evaluator says of its metrics and diagnostics; a name may end with `*`. */
-type Words = Map<string, [name: string, about: string][]>;
-
-function wordsOf(implementations: Fields): Words {
-  return new Map(
-    Object.entries(implementations).map(([binding, value]) => {
-      const at = `the description of ${binding}`;
-      const said = fields(fields(value, binding).description ?? {}, at);
-      const lines = [said.metrics, said.diagnostics].flatMap((held) =>
-        Object.entries(fields(held ?? {}, at)).map(([name, about]): [string, string] => [
-          name,
-          text(about, at),
-        ]),
-      );
-      return [binding, lines];
-    }),
+/** What each value is called: its name, or the end of a name of parts (`calo/photon/residual`)
+ * where no other value is called by it. */
+function calledOf(candidates: unknown[], more: string[]): (label: string) => string {
+  const labels = new Set(more);
+  for (const each of candidates) {
+    const held = fields(each, "a candidate");
+    for (const key of ["measured", "objectives", "limits"])
+      for (const value of list(held[key] ?? [], key)) {
+        const name = fields(value, key).name;
+        if (typeof name === "string") labels.add(name);
+      }
+  }
+  const names = distinct(
+    new Map([...labels].map((label) => [label, [label.split("/").at(-1) ?? label, label]])),
   );
+  return (label) => names.get(label) ?? label;
 }
 
-/** The line of a metric, else that of the longest pattern it fits. */
-const aboutOf = (words: Words, binding: string, metric: string) => {
-  const lines = words.get(binding) ?? [];
-  const fits = (name: string) => name.endsWith("*") && metric.startsWith(name.slice(0, -1));
-  const longest = lines.filter(([name]) => fits(name)).sort(([a], [b]) => b.length - a.length)[0];
-  return (lines.find(([name]) => name === metric) ?? longest)?.[1];
-};
-
-/** What the evaluations of a trial, its `tasks`, measured, but for what is in `judged`. */
-function othersOf(tasks: Fields, judged: Set<string>, study: StudyNames, at: string) {
-  const found = Object.entries(tasks).flatMap(([task, entry]) => {
-    const split = task.lastIndexOf("/");
-    const sample = split < 0 ? null : task.slice(0, split);
-    const held = fields(entry, `${at}'s task ${task}`);
-    const status = text(held.status, `${at}'s task ${task}'s status`);
-    return list(held.measurements ?? [], `${at}'s ${task}'s measurements`).map((each) => {
-      const found = fields(each, `${at}'s ${task}'s measurement`);
-      const metric = text(found.metric, `${at}'s ${task}'s metric`);
-      const label = `${task}/${metric}`;
-      return {
-        label,
-        metric,
-        sample,
-        title: null,
-        value: finite(found.value, `${at}'s ${label}`),
-        unit: optional(found.unit, `${at}'s ${label}'s unit`, text),
-        uncertainty: optional(found.uncertainty, `${at}'s ${label}'s uncertainty`, finite),
-        status,
-        about: aboutOf(study.words, task.slice(split + 1), metric) ?? null,
-      };
-    });
-  });
-  const called = measured(found, study.calledSamples);
-  return found
-    .filter(({ label }) => !judged.has(label))
-    .map(({ label, value, unit, uncertainty, about, status }) => ({
-      label,
-      called: called.get(label) ?? label,
-      value,
-      unit,
-      uncertainty,
-      about,
-      status,
-    }));
-}
-
-/** What the trials of a study are read with. */
-interface StudyNames {
-  calledConstraints: Map<string, string>;
-  calledSamples: Map<string, string>;
-  evaluators: Set<string>;
-  words: Words;
-}
-
-function trial(value: unknown, index: number, study: StudyNames): Trial {
-  const { calledConstraints, evaluators } = study;
-  const held = fields(value, `trials[${index}]`);
-  const n = finite(held.number, `trials[${index}]'s number`);
-  if (!Number.isInteger(n) || n < 0) refuse(`trials[${index}]`, "has no trial number");
-  const at = `trial ${n}`;
-  const assessment = optional(held.assessment, `${at}'s assessment`, fields);
-  const objectives = optional(assessment?.objectives, `${at}'s objectives`, list) ?? [];
-  const limits = optional(assessment?.limits, `${at}'s limits`, list) ?? [];
-  const record = optional(held.record, `${at}'s record`, fields);
-  const tasks = fields(held.tasks, `${at}'s tasks`);
-  const judged = [...objectives, ...limits]
-    .map((each) => fields(each, at))
-    .filter(({ value }) => typeof value === "number")
-    .map((each) => labelOf(each, at));
+function trial(
+  value: unknown,
+  index: number,
+  place: Place,
+  isNested: boolean,
+  called: (label: string) => string,
+): Trial {
+  const held = fields(value, `candidates[${index}]`);
+  const n = finite(held.number, `candidates[${index}]'s number`);
+  if (!Number.isInteger(n) || n < 0) refuse(`candidates[${index}]`, "has no candidate number");
+  const at = `candidate ${n}`;
+  const candidate = new Map(
+    Object.entries(fields(held.values, `${at}'s values`)).map(([name, v]) => [
+      name,
+      scalar(v, `${at}'s ${name}`),
+    ]),
+  );
+  const { objectives, limits, others, measured } = judged(held, at, called);
+  const runs = [...new Map(measured.map((m) => [m.measurement, m.status])).entries()];
+  const innerId = `${place.id}-${n}`;
+  const confirmed = optional(held.confirmed, `${at}'s confirmation`, fields);
   return {
     number: n,
     outcome: text(held.outcome, `${at}'s outcome`),
-    pareto: flag(held.pareto, `${at}'s pareto`),
-    recovered: flag(held.recovered, `${at}'s recovered`),
-    candidate: new Map(
-      Object.entries(fields(held.candidate, `${at}'s candidate`)).map(([name, v]) => [
-        name,
-        scalar(v, `${at}'s ${name}`),
-      ]),
-    ),
-    objectives: new Map(
-      objectives.map((entry) => {
-        const o = fields(entry, `${at}'s objective`);
-        const name = labelOf(o, `${at}'s objective`);
-        const value = finite(o.value, `${at}'s ${name}`);
-        const unit = optional(o.unit, `${at}'s ${name}'s unit`, text);
-        const uncertainty = optional(o.uncertainty, `${at}'s ${name}'s uncertainty`, finite);
-        return [name, { label: name, value, unit, uncertainty }];
-      }),
-    ),
-    limits: limits.map((entry) => {
-      const l = fields(entry, `${at}'s limit`);
-      const name = labelOf(l, `${at}'s limit`);
-      return {
-        label: name,
-        called: calledConstraints.get(name) ?? name,
-        bound: text(l.bound, `${at}'s ${name}'s bound`),
-        limit: finite(l.limit, `${at}'s ${name}'s limit`),
-        unit: optional(l.unit, `${at}'s ${name}'s unit`, text),
-        value: optional(l.value, `${at}'s ${name}`, finite),
-        uncertainty: optional(l.uncertainty, `${at}'s ${name}'s uncertainty`, finite),
-        margin: optional(l.margin, `${at}'s ${name}'s margin`, finite),
-        satisfied: optional(l.satisfied, `${at}'s ${name}'s satisfied`, flag),
-      };
+    pareto: flag(held.best, `${at}'s best`),
+    recovered: false,
+    candidate,
+    objectives,
+    limits,
+    others,
+    seconds: optional(held.seconds, `${at}'s seconds`, finite),
+    message: optional(held.why, `${at}'s why`, text),
+    tasks:
+      held.tasks === undefined
+        ? runs.map(([label, status]) => ({
+            label,
+            status,
+            required: false,
+            message: null,
+            seconds: null,
+            reused: false,
+            isEvaluation: true,
+          }))
+        : list(held.tasks, `${at}'s tasks`).map((each, i) => {
+            const t = fields(each, `${at}'s tasks[${i}]`);
+            const label = text(t.label, `${at}'s tasks[${i}]'s label`);
+            return {
+              label,
+              status: text(t.status, `${at}'s ${label}'s status`),
+              required: false,
+              message: optional(t.message, `${at}'s ${label}'s message`, text),
+              seconds: optional(t.seconds, `${at}'s ${label}'s seconds`, finite),
+              reused: flag(t.reused, `${at}'s ${label}'s reused`),
+              isEvaluation: t.kind === "evaluation",
+            };
+          }),
+    record: optional(held.record, `${at}'s record`, (value, where) => {
+      const r = fields(value, where);
+      return { id: text(r.id, `${where}'s id`), sha256: text(r.sha256, `${where}'s sha256`) };
     }),
-    others: othersOf(tasks, new Set(judged), study, at),
-    seconds: optional(held.elapsed_seconds, `${at}'s elapsed_seconds`, finite),
-    message: optional(held.message, `${at}'s message`, text),
-    tasks: Object.entries(tasks).map(([name, entry]) => {
-      const t = fields(entry, `${at}'s task ${name}`);
-      return {
-        label: name,
-        status: text(t.status, `${at}'s ${name}'s status`),
-        required: flag(t.required, `${at}'s ${name}'s required`),
-        message: optional(t.message, `${at}'s ${name}'s message`, text),
-        seconds: optional(t.elapsed_seconds, `${at}'s ${name}'s elapsed_seconds`, finite),
-        reused: flag(t.reused, `${at}'s ${name}'s reused`),
-        isEvaluation: evaluators.has(name.slice(name.lastIndexOf("/") + 1)),
-      };
-    }),
-    record: record && {
-      id: text(record.id, `${at}'s record's id`),
-      sha256: text(record.sha256, `${at}'s record's sha256`),
-    },
-    inner: optional(held.inner, `${at}'s inner study`, (value, where) =>
-      within(where, () => readResults(value)),
+    inner: !isNested
+      ? null
+      : optional(held.inner, `${at}'s inner search`, (inside, where) =>
+          within(where, () =>
+            level(fields(inside, where), {
+              ...place,
+              id: innerId,
+              level: place.level + 1,
+              parent: [place.id, n],
+              path: [...place.path, n],
+              held: new Map([...(place.held ?? []), ...candidate]),
+            }),
+          ),
+        ),
+    selected: optional(
+      held.selected,
+      `${at}'s selected`,
+      (v, where) => [innerId, finite(v, where)] as const,
     ),
-    selected: optional(held.selected, `${at}'s selected trial`, (value, where) => {
-      const { study, trial: number } = fields(value, where);
-      return [text(study, `${where}'s study`), finite(number, `${where}'s number`)] as const;
-    }),
+    confirmed:
+      confirmed === null
+        ? null
+        : {
+            round: finite(confirmed.round, `${at}'s round`),
+            outcome: text(confirmed.outcome, `${at}'s confirmation's outcome`),
+            message: optional(confirmed.why, `${at}'s confirmation's why`, text),
+            ...judged(confirmed, `${at}'s confirmation`, called),
+          },
   };
 }
 
-/** What the study was made with, as far as its record says. */
-function provenance(study: Fields, statistics: Fields, exhausted: unknown): Fact[] {
+/** What the study was made with, as far as its results say. */
+function provenance(study: Fields, id: string): Fact[] {
   const rows: Fact[] = [];
   const add = (name: string, value: unknown, digest?: unknown) => {
     const fact: Fact = { name };
@@ -581,23 +560,10 @@ function provenance(study: Fields, statistics: Fields, exhausted: unknown): Fact
     if (typeof digest === "string") fact.digest = digest;
     if (fact.value !== undefined || fact.digest !== undefined) rows.push(fact);
   };
-  const k4opt = fields(study.k4opt ?? {}, "k4opt");
-  const git = fields(k4opt.git ?? {}, "k4opt.git");
-  const build = fields(fields(study.software ?? {}, "software").build ?? {}, "software.build");
-  add(
-    "k4opt",
-    [k4opt.version, git.dirty === true && "with changes"].filter(Boolean).join(" "),
-    git.commit,
-  );
-  add("Key4hep", [build.release, build.platform].filter(Boolean).join(" · "));
-  add("Key4hep built", build.built);
-  add("Seed", statistics.seed);
-  if (typeof exhausted === "boolean")
-    add("Search", exhausted ? "complete: nothing more to propose" : "could propose more trials");
-  const sources = list(study.sources ?? [], "sources").map((s) => fields(s, "source"));
-  for (const { role, name, sha256 } of sources) add(`Source, ${role}`, name, sha256);
-  add("Study id", undefined, study.id);
-  add("Identity", undefined, study.identity);
+  add("Study", study.file);
+  add("Seed", study.seed);
+  for (const each of list(study.sources ?? [], "sources")) add("File", fields(each, "source").name);
+  add("Study id", undefined, id);
   return rows;
 }
 
