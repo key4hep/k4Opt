@@ -1,0 +1,367 @@
+"""Runs a study: every candidate of a scan, those of a search, or the one of a study that varies
+nothing.
+
+The directory of a study holds ``study.json`` (what was asked for, what it runs with, and whether
+it ended), ``results.jsonl`` and ``results.csv`` (:mod:`k4opt.run.results`), ``candidates/``, what
+was made for each of them, and with a search inside each candidate ``inner/``, the same for each of
+these. A study that was stopped goes on where it was: what is finished is not repeated.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from k4opt.execution import (
+    EvaluationSession,
+    RunError,
+    Workers,
+    launched_with,
+)
+from k4opt.execution.batch import LAUNCH_NAME, SCHEDULERS_NAME
+from k4opt.hashing import sha256_of
+from k4opt.jsonio import replace, staged_for
+from k4opt.plan import Candidate, Checked, Plan
+from k4opt.plan.check import example_of
+from k4opt.plan.explain import explained_search
+from k4opt.program import Observation
+from k4opt.revision import origin_of
+from k4opt.run.candidates import Row, rows_of
+from k4opt.run.export import write_export
+from k4opt.run.files import contents
+from k4opt.run.keys import digest
+from k4opt.run.lock import LOCK_NAME, Lock, now, terminate_as_interrupt
+from k4opt.run.problem import NO_DETECTOR, Problem, problem_of
+from k4opt.run.results import Line
+from k4opt.run.running import Running, Told
+from k4opt.study import Document
+from k4opt.study.reading import Map
+from k4opt.study.samples import MAX_POINTS
+from k4opt.usercode import source_of
+from k4opt.workspace import as_given
+
+STUDY = "study.json"
+PROBLEM = "problem.json"
+SCHEMA = "k4opt.study/1"
+"""The first entry of ``study.json``, by which a copy of the workspace leaves the study out."""
+
+
+def is_study(directory: Path) -> bool:
+    """Whether a study was started in ``directory``."""
+    return (directory / STUDY).is_file()
+
+
+def recorded(directory: Path) -> dict[str, Any]:
+    """What ``study.json`` says of the study in ``directory``."""
+    path = directory / STUDY
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+        if found["schema"] != SCHEMA:
+            raise ValueError(f"it is a {found['schema']}, and this k4opt reads {SCHEMA}")
+        needed = {
+            "id",
+            "document",
+            "files",
+            "code",
+            "strategies",
+            "contents",
+            "definition",
+            "search",
+        }
+        if lost := needed - found.keys():
+            raise ValueError(f"it is damaged, without {', '.join(sorted(lost))}")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RunError(f"{path} cannot be read: {exc}") from None
+    assert isinstance(found, dict)
+    return found
+
+
+def run(
+    checked: Checked,
+    output: Path,
+    *,
+    workers: Workers = "inline",
+    most: int = MAX_POINTS,
+    delete_events: bool = False,
+    reuse: Sequence[Path] = (),
+    repeat_failed: bool = False,
+    observe: Observation = "files",
+    command: Sequence[str] = (),
+    told: Told | None = None,
+) -> list[Line]:
+    """Measure every candidate of ``checked`` into the directory ``output``, and return what is
+    known of each. A study that is there already goes on: only what is missing is measured, and with
+    ``repeat_failed`` also what failed. ``delete_events`` deletes events that were made here as soon
+    as everything that reads them has finished. What the studies in the directories ``reuse`` made
+    is taken over where everything it depends on is the same."""
+    told = told or Told()
+    rows = [] if checked.plan.search else rows_of(checked, most)
+    problem = problem_of(checked, _example(checked, rows))
+    if not is_study(output):
+        refuse_used(output)
+        try:
+            output.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise RunError(f"cannot make {output}: {exc.strerror or exc}") from None
+    with contextlib.ExitStack() as held:
+        held.enter_context(terminate_as_interrupt())
+        lock = held.enter_context(Lock(output))
+        going_on = is_study(output)  # now that no other process can start it
+        if going_on:
+            study = recorded(output)
+            _same_study(study, checked, problem, rows)
+            if study["search"] is not None:  # it may go on to more trials
+                study["search"]["trials"] = checked.plan.search and checked.plan.search.trials
+        else:
+            refuse_used(output, held=True)
+            study = _new(checked, problem, rows, command)
+        definition = dict(problem.definition)
+        if checked.detector is None:
+            nothing = output / NO_DETECTOR  # beside no output, which is never inside a detector
+            nothing.parent.mkdir(exist_ok=True)
+            nothing.write_text("<lccdd/>\n", encoding="utf-8")
+            definition["geometry"] = {"file": str(nothing), "root": str(nothing.parent)}
+        replace(output / PROBLEM, json.dumps(definition, indent=1) + "\n")
+        if told.status is not None:
+            told.status("opening the study: its detector, its files, the software it runs on")
+        session = held.enter_context(
+            EvaluationSession.open(
+                output / PROBLEM,
+                root=checked.plan.document.root,
+                event_files=problem.files,
+                workers=workers,
+                observe=observe,
+                judgings=[problem.judging(each) for each in checked.plan.searches],
+            )
+        )
+        session.check_limits()
+        for message in session.warnings:
+            told.warn(message)
+        running = Running(
+            output,
+            study["id"],
+            checked,
+            problem,
+            rows,
+            session,
+            told,
+            delete_events=delete_events,
+            reuse=reuse,
+            repeat_failed=repeat_failed,
+        )
+        running.check()
+        root = checked.plan.document.root
+        held.enter_context(
+            session.owned(lock, study["id"], read=[root], write=output, status=told.status)
+        )
+        if not going_on:
+            _keep_launch(output)
+        study["ended"] = False
+        replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
+        try:
+            lines = running.finish()
+            study["ended"] = True  # every candidate measured, and confirmed where it is asked
+            replace(output / STUDY, json.dumps(study, indent=2, ensure_ascii=False) + "\n")
+            return lines
+        finally:
+            try:
+                write_export(output)
+            except Exception as exc:  # the results are kept; what ended the run is told
+                told.warn(f"{output}/results.json could not be written: {exc!r}")
+
+
+def _example(checked: Checked, rows: Sequence[Row]) -> Candidate:
+    """A candidate that can be built."""
+    if checked.plan.search is None:
+        found = next((row.candidate for row in rows if row.candidate is not None), None)
+        if found is None:
+            raise RunError(f"no candidate can be measured; the first: {rows[0].why}")
+        return found
+    return example_of(checked.plan, checked.catalog)
+
+
+def _keep_launch(output: Path) -> None:
+    """Keep what the study was started with, which it is resumed with."""
+    launch = launched_with()
+    if launch is not None:
+        replace(output / LAUNCH_NAME, json.dumps(dict(launch), indent=2) + "\n")
+    else:
+        (output / LAUNCH_NAME).unlink(missing_ok=True)
+
+
+def refuse_used(output: Path, *, held: bool = False) -> None:
+    """Raise if there is something in ``output``, but for what a start that was stopped left. While
+    another process holds its lock (not ``held`` here), it is that lock that refuses."""
+    if not output.exists() and not output.is_symlink():
+        return
+    if not held and (output / LOCK_NAME).exists():
+        return
+    left = {LOCK_NAME, LAUNCH_NAME, SCHEDULERS_NAME, PROBLEM, Path(NO_DETECTOR).parent.name}
+    if not output.is_dir() or {staged_for(p.name) or p.name for p in output.iterdir()} - left:
+        raise RunError(f"{output} is there already, and holds no study; choose another --output")
+
+
+# --- the record of a study ------------------------------------------------------------------------
+
+
+def _new(
+    checked: Checked, problem: Problem, rows: Sequence[Row], command: Sequence[str]
+) -> dict[str, Any]:
+    plan = checked.plan
+    started = now()
+    name = plan.document.name
+    return {
+        "schema": SCHEMA,
+        "id": digest([name, started, os.getpid(), os.urandom(8).hex()])[:32],
+        "study": name,
+        "started": started,
+        "command": list(command),
+        "document": _plain(plan.document.data),
+        "sources": {
+            each: (plan.document.root / each).read_text(encoding="utf-8")
+            for each in plan.document.files
+        },
+        "origin": _origin(plan),
+        "files": {
+            sample: [
+                {"path": str(each.path), "events": each.events, "stat": each.stat} for each in files
+            ]
+            for sample, files in checked.files.items()
+        },
+        "code": _code(plan),
+        "strategies": _strategies(plan),
+        "contents": contents(plan.document),
+        "candidates": len(rows) or None,  # of a search it is not known
+        "search": explained_search(plan.search),
+        "definition": digest(_plain([problem.definition, [dict(row.values) for row in rows]])),
+    }
+
+
+def _origin(plan: Plan) -> dict[str, Any] | None:
+    """The commit that the files of the study are of, ``None`` if they are of none."""
+    root = str(plan.document.root)
+    files = [*plan.document.files]
+    own = [each.own.cls for each in plan.searches if each.own is not None]
+    for cls in [*(each.cls for each in plan.measurements.values()), *own]:
+        source = str(source_of(cls).get("path"))
+        files += [  # named in the copy the study runs from, or where the person has it
+            os.path.relpath(source, base)
+            for base in {root, as_given(root)}
+            if source.startswith(f"{base}/")
+        ]
+    origin = origin_of(plan.document.root, {each: each for each in dict.fromkeys(files)})
+    return None if origin is None else origin.to_dict()
+
+
+def _plain(data: object) -> Any:
+    return json.loads(json.dumps(data))
+
+
+def _same_study(
+    study: Mapping[str, Any], checked: Checked, problem: Problem, rows: Sequence[Row]
+) -> None:
+    """Raise if what is asked for now is not what ``study`` was started with."""
+    refuse_changed(study, checked.plan.document)
+    if study["definition"] != _new(checked, problem, rows, ())["definition"]:
+        raise _changed(["what its files or its detector make of it"])
+
+
+def refuse_changed(study: Mapping[str, Any], document: Document) -> None:
+    """Raise if ``document`` is not what ``study`` was started with: its text, the files that it
+    names, or those that its classes import. The classes are read and not run: the software they
+    need may not be here."""
+    if study["study"] != document.name:
+        raise RunError(
+            f"these results are of {study['study']}, not of {document.name}: "
+            f"give {document.name} another --output"
+        )
+    changes = list(_differences(study["document"], _plain(document.data), ()))
+    for code in filter(None, (*study["code"].values(), *study["strategies"])):
+        where = code["class"].rpartition(":")[0]
+        if where.endswith(".py"):  # else it is installed: software, which the study keeps
+            file = document.root / where
+            files = {file: code["sha256"]}
+            files |= {file.parent / name: helper for name, helper in code["helpers"].items()}
+            changes += [
+                f"{os.path.relpath(path, document.root)} was edited"
+                for path, digested in files.items()
+                if not path.is_file() or sha256_of(path) != digested
+            ]
+    then, there = study["contents"], contents(document)
+    changes += [
+        f"{name} was edited" if name in there else f"{name} is no longer there"
+        for name in then
+        if then[name] != there.get(name)
+    ]
+    if not changes and _varied(study["document"]) != _varied(document.data):
+        changes = ["the order of what is varied"]  # which that of its candidates follows
+    if changes:
+        raise _changed(list(dict.fromkeys(changes)))
+
+
+def _varied(document: Mapping[str, Any]) -> list[list[str]]:
+    search = document.get("optimize") or {}
+    blocks = (document.get("scan"), search.get("parameters"))
+    return [list(each or ()) for each in (*blocks, (search.get("inner") or {}).get("parameters"))]
+
+
+def _changed(changes: Sequence[str]) -> RunError:
+    more = f", and {len(changes) - 3} more" if len(changes) > 3 else ""
+    return RunError(
+        f"the study changed since it was started: {'; '.join(changes[:3])}{more}. A study is "
+        "one set of results: start the changed one with another --output"
+    )
+
+
+def _code(plan: Plan) -> dict[str, Any]:
+    """The class of each measurement, with the content of its file and of those that it imports."""
+    given = plan.document.data["measurements"]
+    assert isinstance(given, Map)
+    found = {}
+    for name, measured in plan.measurements.items():
+        source, how = source_of(measured.cls), given[name]
+        assert isinstance(how, Map)
+        files = {key: source.get(key) for key in ("sha256", "helpers")}
+        found[name] = {"class": str(how["use"]), **files}
+    return found
+
+
+def _strategies(plan: Plan) -> list[dict[str, Any] | None]:
+    """The same of the strategy of each search, ``None`` for those of k4Opt."""
+    found: list[dict[str, Any] | None] = []
+    for search in plan.searches:
+        source = {} if search.own is None else source_of(search.own.cls)
+        files = {key: source.get(key) for key in ("sha256", "helpers")}
+        found.append({"class": search.strategy, **files} if source else None)
+    return found
+
+
+_FOR_PEOPLE = ("title", "description", "topics", "authors")
+
+
+def _differences(then: object, current: object, keys: tuple[str, ...]) -> Iterator[str]:
+    if isinstance(then, dict) and isinstance(current, dict):
+        for key in dict.fromkeys((*then, *current)):
+            told = not keys or (keys[0] == "parameters" and len(keys) == 2)
+            more = keys == ("optimize",) and key == "trials"  # a search may go on
+            more |= keys == ("optimize", "confirm") and key == "candidates"  # in a new round
+            if not (more or (told and key in _FOR_PEOPLE)):
+                old, new = then.get(key), current.get(key)
+                if keys == ("optimize",) and key == "confirm":  # as when it is not given
+                    default = {"candidates": 1, "events_factor": 1}
+                    old, new = ({**default, **(each or {})} for each in (old, new))
+                yield from _differences(old, new, (*keys, key))
+    elif then != current:
+        yield f"{'.'.join(keys)} was {_short(then)}, and is {_short(current)}"
+
+
+def _short(data: object) -> str:
+    text = "not given" if data is None else data if isinstance(data, str) else json.dumps(data)
+    return text if len(text) <= 60 else f"{text[:57]}..."
+
+
+__all__: Sequence[str] = ("is_study", "recorded", "refuse_changed", "refuse_used", "run")

@@ -33,16 +33,15 @@ const at = (levels: ReadonlyMap<string, Level>, ...path: number[]): Level => {
 const trialAt = ({ results }: Level, number: number) =>
   trialOf(results, [results.id, number]) as Trial;
 
-/** A trial of which an interruption left no result. */
+/** A trial that failed before anything was measured. */
 const interrupted = {
-  status: "running",
-  outcome: "running",
-  pareto: false,
-  assessment: null,
-  elapsed_seconds: null,
-  message: null,
-  tasks: {},
-  record: null,
+  outcome: "failed",
+  best: false,
+  objectives: [],
+  limits: [],
+  measured: [],
+  why: null,
+  seconds: null,
 };
 
 describe("the studies of a file", () => {
@@ -62,7 +61,7 @@ describe("the studies of a file", () => {
   });
 
   it("know the way back, whatever the order of their trials", () => {
-    const shuffled = read((data) => data.trials.reverse());
+    const shuffled = read((data) => data.candidates.reverse());
     const level = at(shuffled, 1, 0);
     expect(wayTo(level).map((l) => l.above?.trial.number)).toEqual([undefined, 1, 0]);
     expect(wayTo(level)[0]?.results.id).toBe(nested.study.id);
@@ -86,12 +85,7 @@ describe("the studies of a file", () => {
   it("do not take a value the whole study holds for one that tells them apart", () => {
     const level = at(
       read((data) => {
-        const hold = (study: Any) => {
-          study.study.problem.definition.parameters.field = { type: "continuous", unit: "T" };
-          study.study.scope.fixed.field = 2;
-          for (const { inner } of study.trials) if (inner) hold(inner);
-        };
-        hold(data);
+        data.parameters.push({ name: "field", unit: "T", role: "fixed", kind: "number", value: 2 });
       }),
       1,
     );
@@ -108,13 +102,6 @@ describe("the studies of a file", () => {
       false,
     ]);
   });
-
-  it("may be opened from the file of an inner one alone, as a top study", () => {
-    const inner = levelsOf(readResults(nested.trials[1]?.inner));
-    const [top] = inner.values();
-    expect(inner.size).toBe(3);
-    expect([top?.above, top && givenTo(top)]).toEqual([null, []]);
-  });
 });
 
 describe("what is said of a study to a reader who knows nothing of its levels", () => {
@@ -128,12 +115,14 @@ describe("what is said of a study to a reader who knows nothing of its levels", 
   it("lists a few parameters, counts many, and is nothing where none is tuned", () => {
     const also = (...names: string[]) =>
       read((data) => {
-        const { parameters } = data.study.problem.definition;
-        for (const name of names) parameters[name] = { type: "continuous" };
+        for (const name of names)
+          data.parameters.push({ name, role: "tuned", level: 1, kind: "number" });
       });
     expect(introOf(at(also("p1")))).toContain("of Cluster size, Hit threshold and p1 were tried");
     expect(introOf(at(also("p1", "p2", "p3")))).toContain("settings of 5 parameters were tried");
-    const none = read((data) => data.study.scope.searched.push("threshold", "size"));
+    const none = read((data) => {
+      for (const each of data.parameters) Object.assign(each, { role: "searched", level: 0 });
+    });
     expect(introOf(at(none))).toBeNull();
     const plain = levelsOf(readResults(synthetic));
     expect([...plain.values()].map(introOf)).toEqual([null]);
@@ -144,15 +133,15 @@ describe("the trial shown first", () => {
   it("is the one the optimization selected, not the first on the front", () => {
     const levels = read((data) => {
       // all alike, as of a geometry that measures nothing: each is on the front
-      for (const trial of data.trials[0].inner.trials) trial.pareto = true;
+      for (const trial of data.candidates[0].inner.candidates) trial.best = true;
     });
     expect(firstOf(at(levels, 0))).toBe(1);
   });
   it("is otherwise a place to start: on the front, or the first there is", () => {
     const levels = read((data) => {
-      Object.assign(data.trials[0], interrupted, { selected: null });
-      data.trials[1].inner.trials = [];
-      Object.assign(data.trials[1], interrupted, { selected: null });
+      Object.assign(data.candidates[0], interrupted, { selected: null });
+      data.candidates[1].inner.candidates = [];
+      Object.assign(data.candidates[1], interrupted, { selected: null });
     });
     expect(firstOf(at(levels, 0))).toBe(1); // the one on the front
     expect(firstOf(at(levels, 2))).toBe(0); // none is feasible
@@ -173,33 +162,25 @@ describe("what a trial is to the one above", () => {
     expect(role([0], 0)).toBe(
       "Tried for trial 0, but not used: trial 1 here was chosen as the best.",
     );
-    expect(role([2], 0)).toBe(
-      "Tried for trial 2. None of its settings is feasible, so none is used.",
-    );
+    expect(role([2], 0)).toBe("Tried for trial 2. None of its settings could be used.");
   });
-  it("says how far an interrupted search got", () => {
-    const stop = (change: object) => (data: Any) => Object.assign(data.trials[0], change);
-    expect(role([0], 0, stop({ ...interrupted, selected: null }))).toMatch(/is not chosen yet\.$/);
+  it("says how a configuration ended that nothing measured", () => {
+    const stop = (change: object) => (data: Any) => Object.assign(data.candidates[0], change);
     expect(role([0], 1, stop(interrupted))).toMatch(
-      /still to be evaluated on independent events\.$/,
-    );
-    expect(role([0], 1, stop({ ...interrupted, outcome: "error" }))).toMatch(/were not evaluated/);
-    const failed = { outcome: "failed", assessment: null };
-    expect(role([0], 1, stop(failed))).toMatch(
       /Evaluating them on independent events ended as failed\.$/,
     );
   });
   it("compares nothing where the settings are chosen by what the trial above has no objective of", () => {
     const apart = read((data) => {
-      data.study.optimization.objectives.shift(); // Cells hit, by which all settings are chosen
-      for (const { assessment } of data.trials) assessment?.objectives.shift();
+      data.objectives.shift(); // the cells hit, by which all settings are chosen
+      for (const { objectives } of data.candidates) objectives.shift();
     });
     const [top, inner] = [at(apart), at(apart, 0)];
     expect([...trialAt(top, 0).objectives.values()].map((o) => o.value)).toEqual([0.005]);
     const said = [tuning(top.results, trialAt(top, 0)), roleOf(inner, trialAt(inner, 1))];
     expect(said).toEqual([
-      "2 settings tried. The best (trial 1 of them) is used here. It was chosen by Cells hit, which is not an objective of this trial. The objectives above were measured afterwards.",
-      "Chosen as the best settings for trial 0, and used there. They were chosen by Cells hit, which is not an objective of trial 0: its own objectives were measured afterwards.",
+      "2 settings tried. The best (trial 1 of them) is used here. It was chosen by ecal_barrel.mean_hit_cells, which is not an objective of this trial. The objectives above were measured afterwards.",
+      "Chosen as the best settings for trial 0, and used there. They were chosen by ecal_barrel.mean_hit_cells, which is not an objective of trial 0: its own objectives were measured afterwards.",
     ]);
     // a level further down, both have it
     expect(tuning(inner.results, trialAt(inner, 1))).toMatch(/can differ from the one/);
@@ -216,98 +197,25 @@ describe("what a trial is to the one above", () => {
 describe("a file whose studies do not belong together is refused", () => {
   it.each<[string, (data: Any) => void, RegExp]>([
     [
-      "two of one id",
-      (d) => {
-        const { trials } = d.trials[0].inner;
-        trials[1].inner.study.id = trials[0].inner.study.id;
-        trials[1].selected.study = trials[0].inner.study.id;
-      },
-      /two of its studies have the id/,
-    ],
-    [
-      "an inner study with the id of the whole",
-      (d) => {
-        d.trials[2].inner.study.id = d.study.id;
-        for (const { inner } of d.trials[2].inner.trials)
-          inner.study.scope.parent.study = d.study.id;
-      },
-      /two of its studies have the id/,
-    ],
-    [
-      "one of another trial",
-      (d) => {
-        d.trials[0].inner.study.scope.parent.trial = 1;
-      },
-      /^trial 0 holds an inner study that was recorded for another trial/,
-    ],
-    [
-      "one of another study",
-      (d) => {
-        d.trials[1].inner.trials[0].inner.study.scope.parent.study = d.study.id;
-      },
-      /^trial 1 › 0 holds an inner study that was recorded for another trial/,
-    ],
-    [
-      "one reached another way",
-      (d) => {
-        d.trials[1].inner.trials[0].inner.study.scope.path = [0, 0];
-      },
-      /^trial 1 › 0 holds an inner study/,
-    ],
-    [
-      "one of another level",
-      (d) => {
-        d.trials[1].inner.study.scope.level = 2;
-      },
-      /^trial 1 holds an inner study/,
-    ],
-    [
-      "an inner study where the study has no level below",
-      (d) => {
-        const [last, below] = [
-          d.trials[0].inner.trials[0].inner,
-          d.trials[0].inner.trials[1].inner,
-        ];
-        Object.assign(below.study.optimization.inner.inner, {
-          inner: structuredClone(below.study.optimization.inner.inner), // a level of its own alone
-        });
-        const { id } = last.study;
-        Object.assign(below.study.scope, {
-          level: 3,
-          path: [0, 0, 0],
-          parent: { study: id, trial: 0 },
-        });
-        last.trials[0].inner = below;
-      },
-      /^trial 0 › 0 › 0 has an inner study, of a study that has none/,
-    ],
-    [
       "a selection of a trial that is not there",
       (d) => {
-        d.trials[0].selected.trial = 7;
+        d.candidates[0].selected = 7;
       },
       /^trial 0 selected trial 7, which its inner study does not have/,
     ],
     [
-      "a selection from another study",
-      (d) => {
-        d.trials[0].selected.study = d.trials[1].selected.study;
-      },
-      /^trial 0 selected a trial of a study that is not its inner study/,
-    ],
-    [
       "a selection without an inner study",
       (d) => {
-        d.trials[0].inner = null;
+        d.candidates[0].inner = null;
       },
       /^trial 0 selected a trial of an inner study, but has none/,
     ],
   ])("%s", (_, change, message) => expect(() => read(change)).toThrow(message));
 
-  it("but not for what an interruption leaves", () => {
+  it("but not for what a failure leaves", () => {
     const levels = read((d) => {
-      Object.assign(d.trials[0], interrupted, { inner: null, selected: null });
-      Object.assign(d.trials[1], interrupted);
+      Object.assign(d.candidates[0], interrupted, { inner: null, selected: null });
+      Object.assign(d.candidates[1], interrupted);
     });
     expect(levels.size).toBe(1 + 2 + 4);
   });

@@ -482,9 +482,11 @@ describe("the surfaces of a model", () => {
       "layers × material": [true, false],
     });
     const few = made();
-    const { optimization } = few.study;
-    optimization.parameters = { ...optimization.parameters, layers: { range: [10, 13] } };
-    for (const each of few.trials) each.candidate.layers = 10 + (each.number % 4);
+    Object.assign(
+      few.parameters.find((p: Any) => p.name === "layers"),
+      { range: [10, 13] },
+    );
+    for (const each of few.candidates) each.values.layers = 10 + (each.number % 4);
     for (const { one, two } of few.effects.studies[0].objectives) {
       for (const each of one) if (each.parameter === "layers") each.grid = [10, 11, 12, 13];
       for (const each of two)
@@ -514,7 +516,7 @@ describe("the surfaces of a model", () => {
 
   it("are read where the pointer is, so that a line has the value written on it", () => {
     const data = made();
-    data.study.problem.definition.parameters.layers.type = "continuous";
+    data.parameters.find((p: Any) => p.name === "layers").kind = "number";
     const { matrix } = of(data, ["size", "layers"]);
     const { boxes } = placesOf(matrix, 900, 700);
     const place = boxes.find(({ panel }) => panel.surface);
@@ -702,8 +704,10 @@ describe("a study without averages", () => {
 
   it("has no panel of a parameter with a single value to take", () => {
     const data = made();
-    const { optimization } = data.study;
-    optimization.parameters = { ...optimization.parameters, thickness: { values: [1.4] } };
+    Object.assign(
+      data.parameters.find((p: Any) => p.name === "thickness"),
+      { values: [1.4] },
+    );
     const results = readResults(data);
     const { effect } = of(made());
     expect(inputsOf(results, effect).map((p) => p.name)).toEqual(["size", "layers", "material"]);

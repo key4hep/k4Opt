@@ -1153,7 +1153,7 @@ export function bestOf(
   let best: { number: number; value: number; uncertainty: number | null } | null = null;
   for (const trial of model.tried) {
     const got = trial.objectives.get(end.label);
-    if (got === undefined || trial.outcome !== "feasible") continue;
+    if (got === undefined || trial.outcome !== "complete") continue;
     if (best === null || (end.isUp ? got.value > best.value : got.value < best.value))
       best = { number: trial.number, value: got.value, uncertainty: got.uncertainty };
   }

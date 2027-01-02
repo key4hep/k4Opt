@@ -558,7 +558,7 @@ test("an evaluator says what its settings name, and its diagnostics", async ({ p
 test("an evaluator of a study leads to the same file in the Hub", async ({ page }) => {
   const [{ id, snapshot }] = catalog.studies;
   const study = readFileSync(new URL("../tests/fixtures/quickstart.json", import.meta.url), "utf8");
-  const held = JSON.parse(study).study.implementations["calo.photon"];
+  const held = JSON.parse(study).record.implementations["calo.photon"];
   const same = structuredClone(hub);
   same.files["evaluators/calo_photon.py"].sha256 = held.source.sha256;
   await publish(page, {

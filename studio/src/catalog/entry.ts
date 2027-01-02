@@ -1,10 +1,12 @@
-// What the catalog says of a study (`k4opt/publication/catalog.py`): all that a list of studies shows,
+// What the catalog says of a study (`k4opt/run/publish.py`): all that a list of studies shows,
 // searches and sorts by.
 
 import { fields, finite, list, optional, ReadError, text } from "../results/read";
 import { type Direction, type Preview, readPreview } from "./preview";
 
-export const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+/** The id of a study, as k4opt makes one (32 digits, or those of a UUID), and of a search inside
+ * one of its candidates: the id with the numbers of the candidates that lead to it, `ID-3-0`. */
+export const ID = /^[0-9a-f]{8}(-?[0-9a-f]{4}){3}-?[0-9a-f]{12}(-\d+)*$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 
 /** A published study, as the catalog lists it. */
@@ -27,12 +29,13 @@ export interface Entry {
   parameters: { name: string; title: string; level: number }[];
   objectives: { label: string; title: string; direction: Direction; level: number }[];
   constraints: Limit[];
-  /** How each level proposes its trials; the class of a strategy of one's own. */
+  /** How each level proposes its trials (`scan` and `evaluation` where nothing is searched); the
+   * class of a strategy of one's own. */
   levels: { strategy: string; class: string | null }[];
   problem: string | null;
   evaluators: { binding: string; class: string }[];
   files: string[];
-  /** `null` while nothing was measured. */
+  /** `null` where fewer than two trials measured what it shows. */
   preview: Preview | null;
   /** The first digits of the SHA-256 of its current snapshot, which name it, and all of them. */
   snapshot: string;
