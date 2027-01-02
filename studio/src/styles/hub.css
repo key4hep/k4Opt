@@ -59,8 +59,8 @@
 .hub .sign[data-kind="samples"] {
   --k: var(--samples);
 }
-.hub .sign[data-kind="evaluator"] {
-  --k: var(--evaluator);
+.hub .sign[data-kind="measurement"] {
+  --k: var(--measurement);
 }
 .hub .sign sub {
   font-size: 0.65em;
@@ -402,7 +402,7 @@ aside .hub-section > h2 + * {
   margin-top: 6px;
 }
 
-/* What an evaluator is for */
+/* What a measurement is for */
 .hub-labels {
   display: flex;
   flex-wrap: wrap;
@@ -438,7 +438,7 @@ a.hub-label:hover {
   --k: var(--samples);
 }
 .hub-labels [data-tone="3"] .hub-label {
-  --k: var(--evaluator);
+  --k: var(--measurement);
 }
 .hub-with .hub-label {
   padding: 1px 8px;

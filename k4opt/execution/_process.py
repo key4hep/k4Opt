@@ -31,7 +31,6 @@ from multiprocessing.connection import Connection
 from pathlib import Path
 
 import k4opt
-from k4opt.evaluation import EvaluationResult, Status
 from k4opt.execution._backends import Completion, Handle, claimed
 from k4opt.execution._files import portable
 from k4opt.execution._stages import stage_logs
@@ -39,8 +38,10 @@ from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec, Workspac
 from k4opt.execution._work import LOG_NAME
 from k4opt.execution._worker import Failure, RefusedError, SessionSpec
 from k4opt.execution.errors import InfrastructureLossError, UnexplainedLossError
-from k4opt.problem.plan import Kind
+from k4opt.execution.results import MeasurementResult, Status
+from k4opt.execution.tasks import Kind
 from k4opt.program import crashed, handed_on
+from k4opt.terminal import duration
 
 _HOME = Path(k4opt.__file__).resolve().parents[1]  # where a worker imports this very k4opt from
 
@@ -60,7 +61,7 @@ _GRACE = 5.0  # seconds a worker has to end after SIGTERM before it is killed
 _KILLED = 10.0
 
 
-# seconds a worker has to set up the session (import, load the evaluators) before it is stopped
+# seconds a worker has to set up the session (import, load the measurements) before it is stopped
 _SETUP = 300.0
 
 
@@ -112,7 +113,7 @@ class ProcessBackend:
     tries the task again, :attr:`retries` times at most; crashed on its own, the task fails.
     A task that runs longer than its time limit (``spec.timeout``; a stage gets
     :data:`_BACKSTOP` more, as it stops its own program at the limit) has its worker ended as a
-    cancelled one is, and the worker is replaced: an evaluation fails, naming its limit, and any
+    cancelled one is, and the worker is replaced: a measurement fails, naming its limit, and any
     other task is lost (only a filesystem that stalls holds it that long). Cancelled tasks end
     their workers: SIGTERM, then SIGKILL after a grace period, then every process group of what
     they started.
@@ -185,7 +186,7 @@ class ProcessBackend:
                 # (ROOT's interpreter sets CLING_PREBUILT_MODULE_PATH with C's setenv)
                 env=handed_on(),
                 stdin=subprocess.DEVNULL,
-                stdout=2,  # what it prints outside an evaluation: the coordinator's stderr
+                stdout=2,  # what it prints outside a measurement: the coordinator's stderr
                 pass_fds=(theirs.fileno(),),
                 process_group=0,  # out of reach of the terminal's Ctrl-C, which is ours
             )
@@ -282,10 +283,10 @@ class ProcessBackend:
         return ended + self._expire(expired)
 
     def _expire(self, workers: list[_Worker]) -> list[Completion]:
-        """End ``workers``, whose tasks ran longer than their time limit, as :meth:`cancel` does. An
-        evaluation fails, naming its limit, with what it left. A geometry, and a stage, which
+        """End ``workers``, whose tasks ran longer than their time limit, as :meth:`cancel` does. A
+        measurement fails, naming its limit, with what it left. A geometry, and a stage, which
         stops its program itself at its limit, are lost: only k4opt's own work on their files
-        takes that long, on a filesystem that stalls. So is an evaluation whose worker does not
+        takes that long, on a filesystem that stalls. So is a measurement whose worker does not
         end though it was killed."""
         self._stop(workers)
         ended: list[Completion] = []
@@ -303,10 +304,10 @@ class ProcessBackend:
                 )
                 ended.append((handle, lost, Observations()))
                 continue
-            if task.kind is not Kind.EVALUATOR:
-                beyond = f"{spec.timeout:g} s"
+            if task.kind is not Kind.MEASUREMENT:
+                beyond = duration(spec.timeout)
                 if task.kind is Kind.STAGE:
-                    beyond = f"its timeout of {beyond} and {_BACKSTOP:g} s more"
+                    beyond = f"its timeout of {beyond} and {duration(_BACKSTOP)} more"
                 lost = InfrastructureLossError(
                     f"{task.label}: k4opt's own work on its files had not ended after {beyond}, "
                     "and was stopped (does the filesystem respond?)"
@@ -314,7 +315,7 @@ class ProcessBackend:
                 ended.append((handle, lost, Observations()))
                 continue
             how = (
-                f"{task.label} ran longer than the evaluator timeout ({spec.timeout:g} s) and was "
+                f"{task.label} ran longer than its timeout ({duration(spec.timeout)}) and was "
                 "stopped"
             )
             ended.append((handle, _died(spec, root, how, elapsed), Observations()))
@@ -371,7 +372,7 @@ class ProcessBackend:
         how = f"the worker process that ran {task.label} died ({_ended(status)})"
         root = self._roots.get(spec.workspace)
         if began is None:
-            # it died as it set up the session (importing, loading the evaluators: a library
+            # it died as it set up the session (importing, loading the measurements: a library
             # that crashes where this worker runs), before anything of the task ran: whatever
             # ended it, a crash signal too, says nothing about the candidate
             lost = f"{how} while it was set up, before the task began"
@@ -441,7 +442,7 @@ def _partial() -> str:
 def _slow() -> str:
     return (
         f"a worker process did not set up the session within {_SETUP:g} s (importing k4opt "
-        "or loading the evaluators) and was stopped"
+        "or loading the measurements) and was stopped"
     )
 
 
@@ -482,7 +483,7 @@ def _died(spec: TaskSpec, root: Path | None, how: str, elapsed: float | None = N
     task, directory = spec.task.id, spec.own
     own = None if root is None or directory is None else root / directory
     message = how if own is None else f"{how}; what it left is in {own}"
-    if task.kind is not Kind.EVALUATOR:  # the logs of what it ran, as far as it got
+    if task.kind is not Kind.MEASUREMENT:  # the logs of what it ran, as far as it got
         found = {} if own is None or task.kind is not Kind.STAGE else stage_logs(task.name, own)
         logs = {role: portable(path, root) for role, path in found.items()}
         return TaskOutcome(task, Status.FAILED, message, artifacts=logs, elapsed_seconds=elapsed)
@@ -496,6 +497,6 @@ def _died(spec: TaskSpec, root: Path | None, how: str, elapsed: float | None = N
         message,
         artifacts={} if log is None else {"log": log},
         elapsed_seconds=elapsed,
-        result=EvaluationResult.failed(message),
+        result=MeasurementResult.failed(message),
         workdir=workdir,
     )

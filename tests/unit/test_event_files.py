@@ -1,4 +1,4 @@
-"""The files a sample's events are read from: what a problem may write, which files that is, and
+"""The files a sample's events are read from: what a study may write, which files that is, and
 which events of them."""
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import pytest
 
 from k4opt import event_files, hashing, xrootd
 from k4opt.event_files import EventFile, EventFilesError, copy_events, find, listed, parts
-from k4opt.problem.stages import executors
 from k4opt.program import ProgramError
 from tests.support import stack
 
@@ -24,10 +23,9 @@ COMPACT = "/cvmfs/somewhere/ALLEGRO_o1_v03.xml"
 @pytest.mark.parametrize(
     ("files", "message"),
     [
-        (None, "simulation.files: must be a path, a pattern such as"),
-        ([], "simulation.files: must be a path, a pattern such as"),
-        ("", "simulation.files: must be a path, got ''"),
-        (["a.root", 3], r"simulation.files\[1\]: must be a path, got 3"),
+        ([], "samples.g.simulated: must be a path, a pattern such as"),
+        ("", r"samples.g.simulated: must be a path, got ''"),
+        (["a.root", 3], r"samples.g.simulated: must be a path, got 3"),
         ("events", "is no EDM4hep file .*; for the files of a directory, write events/"),
         ("events/zbb_*", r"is no EDM4hep file .*; write events/zbb_\*\.root$"),
         ("events/*.txt", r"is no EDM4hep file \(\.root or \.sio\)$"),
@@ -48,9 +46,9 @@ COMPACT = "/cvmfs/somewhere/ALLEGRO_o1_v03.xml"
     ],
 )
 def test_what_names_no_files_is_refused(files: object, message: str) -> None:
-    check = executors("simulation")["files"].options
+    written = files if isinstance(files, list) else [files]
     with pytest.raises(ProgramError, match=message):
-        check({} if files is None else {"files": files}, ())  # type: ignore[dict-item]
+        event_files.check_files(written, "samples.g.simulated")
 
 
 @pytest.mark.parametrize(
@@ -69,22 +67,12 @@ def test_what_names_no_files_is_refused(files: object, message: str) -> None:
 )
 def test_a_url_that_may_hold_a_secret_is_refused_without_quoting_it(url: str) -> None:
     with pytest.raises(ProgramError) as refused:
-        executors("simulation")["files"].options({"files": url}, ())
+        event_files.check_files([url], "samples.g.simulated")
     assert "SECRET" not in str(refused.value)
     for read in (xrootd.version, xrootd.sha256):
         with pytest.raises(FileNotFoundError) as unread:
             read(url)
         assert "SECRET" not in str(unread.value)
-
-
-def test_a_stage_read_from_files_takes_nothing_else() -> None:
-    for stage in ("simulation", "reconstruction"):
-        executor = executors(stage)["files"]
-        executor.options({"files": ["a.root", "b_*.sio"]}, ())
-        with pytest.raises(ProgramError, match=f"{stage}: .* so it takes no physics.list"):
-            executor.options({"files": "a.root", "physics.list": "FTFP_BERT"}, ())
-        with pytest.raises(ProgramError, match="the same for every candidate"):
-            executor.settable("files")
 
 
 def test_a_pattern_stands_for_its_files_in_the_order_of_their_names(tmp_path: Path) -> None:
@@ -97,8 +85,8 @@ def test_a_pattern_stands_for_its_files_in_the_order_of_their_names(tmp_path: Pa
             listed([wrong], lambda text: tmp_path / text)
 
 
-def test_the_replicates_of_a_dataset_read_each_event_once() -> None:
-    # three files of 40,000 events, 30,000 for each candidate: two replicates, then a check
+def test_the_events_of_a_dataset_are_read_from_the_first_one_asked_for() -> None:
+    # three files of 40,000 events, 30,000 at a time from where each slice starts
     files = [EventFile(Path(f"zbb_{i}.root"), 40_000) for i in range(3)]
     assert parts(files, 0, 30_000) == [(0, 0, 30_000)]
     assert parts(files, 30_000, 30_000) == [(0, 30_000, 40_000), (1, 0, 20_000)]

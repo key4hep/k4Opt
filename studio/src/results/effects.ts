@@ -1,9 +1,9 @@
-// The averages of a study's parameters, which k4opt made (k4opt/optimization/effects.py): how an
-// objective changes with one or two of them, whatever the others are. Studio reads and draws them; it
-// makes none itself.
+// The parameter effects of a study, which k4opt writes into results.json (k4opt/run/effects.py): how an
+// objective, or a value a scan measured, changes with one or two parameters, whatever the others are.
+// Studio reads and draws them; it makes none itself.
 //
 // They are checked against the study they are shown with, so that none is drawn of a parameter,
-// objective or value that is not its own.
+// quantity or value that is not its own.
 
 import type { Scalar } from "./format";
 import type { Levels } from "./levels";
@@ -22,8 +22,6 @@ import {
   text,
 } from "./read";
 
-const FORMAT = "k4opt.effects/1";
-
 /** How far the trials support an average: well, weakly, not at all (none is near), or they were
  * invalid there. */
 export type Support = "s" | "w" | "n" | "x";
@@ -37,8 +35,7 @@ export interface Average {
   mean: (number | null)[];
   support: Support[];
   /** Of one parameter: where the objective is at each value for the middle 68% of the settings of the
-   * others, or more of them if few were measured. `null` where too few trials support it; missing in
-   * averages made before k4opt had it. */
+   * others, or more of them if few were measured. `null` where too few trials support it. */
   band?: Band[];
 }
 
@@ -47,7 +44,7 @@ export type Band = readonly [low: number, high: number] | null;
 const STATUSES = ["exact", "predicted", "limited", "measured"] as const;
 export type Status = (typeof STATUSES)[number];
 
-/** What k4opt has to say of one objective. */
+/** What k4opt has to say of one objective, or of one value a scan measured. */
 export interface Effect {
   label: string;
   status: Status;
@@ -67,7 +64,7 @@ export interface Effect {
 }
 
 export interface Effects {
-  /** By the id of the study, then by the label of the objective. */
+  /** By the id of the study, then by the label of the objective or value. */
   studies: ReadonlyMap<string, ReadonlyMap<string, Effect>>;
   /** What made them, and by which rules, a row per fact. */
   madeWith: Fact[];
@@ -76,30 +73,20 @@ export interface Effects {
 
 /** What a page has of the averages of the study it shows. */
 export type Averages =
-  /** `newer` leads to those made of the study since, if there are any. */
-  | { state: "there"; effects: Effects; newer: string | null }
-  | { state: "loading" }
+  | { state: "there"; effects: Effects }
   /** None are shown, and why. */
   | { state: "none"; said: string };
 
-/** Those a file of the reader's own holds. */
+/** Those results.json of a study holds. */
 export function averagesIn({ effects }: Results, levels: Levels): Averages {
   if (effects === null)
-    return {
-      state: "none",
-      said: "No averages in this file. Export the study again with scikit-learn installed and without --no-effects.",
-    };
+    return { state: "none", said: "No averages in this file: run or publish the study again." };
   try {
-    return { state: "there", effects: readEffects(effects, levels), newer: null };
+    return { state: "there", effects: readEffects(effects, levels) };
   } catch (error) {
-    return refused(error);
+    if (!(error instanceof ReadError)) throw error;
+    return { state: "none", said: `Averages not shown: ${error.message}.` };
   }
-}
-
-/** What is said of averages that cannot be shown for `error`. */
-export function refused(error: unknown): Averages {
-  if (!(error instanceof ReadError)) throw error;
-  return { state: "none", said: `Averages not shown: ${error.message}.` };
 }
 
 const wrong = (where: string, problem: string) => new ReadError(`${where} ${problem}`);
@@ -117,11 +104,14 @@ export function readEffects(data: unknown, levels: Levels): Effects {
     const searched = new Map(
       results.parameters.filter((p) => p.role === "searched").map((p) => [p.name, p]),
     );
+    const labels = new Set(results.objectives.map((o) => o.label));
+    if (labels.size === 0)
+      for (const trial of results.trials) for (const m of trial.others) labels.add(m.label);
     const effects = new Map<string, Effect>();
-    for (const each of list(study.objectives, `the averages' objectives of ${id}`)) {
+    for (const each of list(study.quantities, `the averages' quantities of ${id}`)) {
       const effect = effectOf(each, searched);
-      if (!results.objectives.some((o) => o.label === effect.label) || effects.has(effect.label))
-        throw wrong(`the averages of ${effect.label}`, "are of no objective here, or there twice");
+      if (!labels.has(effect.label) || effects.has(effect.label))
+        throw wrong(`the averages of ${effect.label}`, "are of no quantity here, or there twice");
       effects.set(effect.label, effect);
     }
     studies.set(id, effects);
@@ -133,18 +123,9 @@ export function readEffects(data: unknown, levels: Levels): Effects {
   };
 }
 
-/** The averages of a published file, made of the snapshot with the checksum `snapshot`. */
-export function readPublished(data: unknown, snapshot: string, levels: Levels): Effects {
-  const held = fields(data, "the averages");
-  if (held.format !== FORMAT) throw wrong("the averages", "have a format Studio does not read");
-  if (!text(held.snapshot, "the averages' snapshot").startsWith(snapshot))
-    throw wrong("the averages", "are of another version of the study");
-  return readEffects(data, levels);
-}
-
 function effectOf(value: unknown, searched: ReadonlyMap<string, Parameter>): Effect {
-  const held = fields(value, "an objective of the averages");
-  const label = text(held.label, "an objective's label");
+  const held = fields(value, "a quantity of the averages");
+  const label = text(held.label, "a quantity's label");
   const at = `the averages of ${label}`;
   const status = STATUSES.find((each) => each === held.status);
   if (status === undefined) throw wrong(at, "have a status Studio does not know");
@@ -152,8 +133,7 @@ function effectOf(value: unknown, searched: ReadonlyMap<string, Parameter>): Eff
     ...list(held.one, `${at} by one parameter`).map((entry) => {
       const { parameter, grid, ...rest } = fields(entry, at);
       const average = averageOf([parameter], [grid], rest, searched, at);
-      const band = bandOf(rest, average.support, status, at);
-      return band === null ? average : { ...average, band };
+      return { ...average, band: bandOf(rest, average.support, status, at) };
     }),
     ...list(held.two, `${at} by two parameters`).map((entry) => {
       const { parameters, grids, ...rest } = fields(entry, at);
@@ -218,8 +198,8 @@ function averageOf(
 
 /** The band of a curve, as k4opt makes it: with two ends where the trials support the average well, and
  * nowhere else; none at all from limited evidence. */
-function bandOf(rest: Fields, support: Support[], status: Status, at: string): Band[] | null {
-  if (!("low" in rest || "high" in rest)) return null;
+function bandOf(rest: Fields, support: Support[], status: Status, at: string): Band[] {
+  if (!("low" in rest && "high" in rest)) throw wrong(at, "do not have a band");
   const [low = [], high = []] = [rest.low, rest.high].map((ends) =>
     list(ends, `${at}'s band`).map((v) => optional(v, `${at}'s band`, finite)),
   );

@@ -6,14 +6,13 @@ from __future__ import annotations
 import json
 import os
 import pickle
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from k4opt.software import IGNORED, Build, Software, SoftwareError, System, compared_variables
-from k4opt.software.identity import ELSEWHERE, PLACE, carried_variables, release_setups
+from k4opt.software.identity import ELSEWHERE, PLACE, carried_variables
 from tests.support.software import (
     PLATFORM,
     RELEASE_PLATFORM,
@@ -99,17 +98,6 @@ def test_a_stable_release_is_identified_by_its_date_and_its_setup(
     assert Build.of(str(elsewhere)).kind == "unrecognized"
 
 
-def test_a_release_is_looked_for_among_the_releases_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    setup = release_setup(tmp_path / "releases", monkeypatch)
-    release = Build.of(str(setup))
-    assert release_setups(release) == [setup]
-    for elsewhere in ("..", "../releases/2026-04-08", str(setup.parents[3]), "*", "", None):
-        assert release_setups(replace(release, release=elsewhere)) == []
-    assert release_setups(replace(release, platform="*")) == []
-
-
 def test_any_other_stack_is_identified_by_the_content_of_its_setup(tmp_path: Path) -> None:
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
@@ -149,7 +137,7 @@ def test_no_stack_is_an_unrecognized_build_with_nothing_to_identify_it() -> None
         "MY_SCALE",
         "HOME",
         "TZ",
-        "PATH",  # ROOT runs g++ through it, an evaluator any program
+        "PATH",  # ROOT runs g++ through it, a measurement any program
         "XDG_CONFIG_HOME",  # where matplotlib and others read their settings
         "GIT_DIR",
     ],

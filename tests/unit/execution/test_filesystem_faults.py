@@ -3,7 +3,7 @@ never says anything about the candidate.
 
 A candidate is evaluated and every look (a ``stat``, an ``open``, a listing) at the files of its
 problem, of its run directory, of the geometry it starts from and of the session's scratch
-directory, of k4opt's own code and of its evaluator's is noted, with the lines of k4opt that took
+directory, of k4opt's own code and of its measurement's is noted, with the lines of k4opt that took
 it: the event file it reads, an option's
 file, a reconstruction's job, options and data, the XML settings a parameter sets in the job's
 copy (its dry run's too), the geometry's files (an include a parameter switches to another, one
@@ -40,10 +40,12 @@ import k4opt
 from k4opt.execution import EvaluationSession, Rejected, RunOutcome
 from k4opt.execution.errors import LostError
 from tests.support import simulation, stack
-from tests.support.evaluators import reco_cells
+from tests.support.alone import evaluate_in
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
+from tests.support.measurements import beside, entry
 from tests.support.problems import statistics
-from tests.support.simulation import COLLECTION, events_with
+from tests.support.simulation import events_with
+from tests.support.specs import open_spec
 from tests.support.stack import install_k4run
 from tests.unit.execution.test_parallel import RADIUS
 
@@ -54,8 +56,8 @@ FAULTS = (
 SETTINGS = "PandoraSettingsCLD/Settings.xml"
 CUT = "/pandora/algorithm[@type='A']/Cut"
 _K4OPT = str(Path(k4opt.__file__).parent)
-_EVALUATORS = Path(__file__).parents[2] / "support"
-"""Where the evaluator of the problem is (``test.reco_cells``), and the modules it imports."""
+_MEASUREMENTS = Path(__file__).parents[2] / "support"
+"""Where the measurement of the problem is (``test.reco_cells``), and the modules it imports."""
 
 type Look = tuple[str, str, str]
 """A look: the call (``os.stat``, ``io.open``), the path as a template, and the line of k4opt
@@ -72,7 +74,7 @@ def _template(path: str, run: Path) -> str:
     directory ``run``, the test's own directory, two above it, each attempt's (or file's) id,
     the session's scratch directories."""
     # the fixed places first, whose own names may look like ids
-    text = path.replace(_K4OPT, "{k4opt}").replace(str(_EVALUATORS), "{evaluators}")
+    text = path.replace(_K4OPT, "{k4opt}").replace(str(_MEASUREMENTS), "{measurements}")
     text = text.replace(str(run), "{run}").replace(str(run.parents[1]), "{test}")
     text = _SCRATCH.sub("{scratch}", text)
     text = _COUNTED.sub("dry-run-{n}", text)
@@ -232,16 +234,11 @@ def problem(tmp_path: Path, doc: dict[str, Any], geometry: Path) -> Path:
     doc["parameters"] = {
         RADIUS: {
             "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
-            "type": "continuous",
-            "unit": "mm",
         },
         "cut": {
-            "type": "continuous",
             "targets": {"reconstruction": {"file": SETTINGS, "xpath": CUT}},
         },
         "display": {
-            "type": "categorical",
-            "choices": ["display.xml", "display_alt.xml"],
             "targets": {"geometry": DISPLAY},
         },
     }
@@ -255,11 +252,10 @@ def problem(tmp_path: Path, doc: dict[str, Any], geometry: Path) -> Path:
         "geometry": "compactFile",
         "data": {"dataFolder": str(inputs / "calibration")},
     }
-    doc["evaluators"] = {
-        "test.reco_cells": {"stage": "reconstruction", "collections": {"hits": COLLECTION}}
-    }
+    doc["measurements"] = {"test.reco_cells": entry("RecoCells", {"events": "gamma"})}
     path = tmp_path / "problem.yaml"
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    beside(tmp_path)
     return path
 
 
@@ -280,7 +276,7 @@ def opening(
     opened: list[EvaluationSession] = []
 
     def open_() -> EvaluationSession:
-        session = EvaluationSession.open(problem, {"test.reco_cells": reco_cells()}, observe="none")
+        session = open_spec(problem, observe="none")
         opened.append(session)
         return session
 
@@ -300,7 +296,7 @@ def _evaluate(session: EvaluationSession, run: Path) -> RunOutcome | Rejected:
         "cut": 1.0 + step * 0.001,
         "display": "display_alt.xml",
     }
-    return session.evaluate(candidate, run, statistics(session.spec))
+    return evaluate_in(session, candidate, run, statistics(session.spec))
 
 
 def _verdict(session: EvaluationSession, run: Path) -> str | None:
@@ -338,7 +334,7 @@ def test_no_look_at_a_file_the_filesystem_fails_is_a_verdict_on_the_candidate(
     runs = tmp_path / "runs"
     runs.mkdir()
     roots = [tmp_path / name for name in ("inputs", "runs", "scratch", "geometry", "external")]
-    roots += [Path(_K4OPT), _EVALUATORS]  # k4opt's own code, and the evaluator's, checked too
+    roots += [Path(_K4OPT), _MEASUREMENTS]  # k4opt's own code, and the measurement's, checked too
     session = opening()
     first, firsts = _recorded(monkeypatch, session, roots, runs / "first")
     looks, kinds = _recorded(monkeypatch, session, roots, runs / "second")  # as every later one
@@ -350,9 +346,9 @@ def test_no_look_at_a_file_the_filesystem_fails_is_a_verdict_on_the_candidate(
     assert any("/attempts/{id}" in path for path in paths)  # an attempt's own files
     assert any(path.endswith(SETTINGS) and "{run}" in path for path in paths)  # its XML copy
     assert any(path.startswith("{test}/scratch") for path in paths)  # its dry run
-    # the code a candidate is checked to run: k4opt's own, the evaluator's
+    # the code a candidate is checked to run: k4opt's own, the measurement's
     assert any(path.startswith("{k4opt}/") for path in paths)
-    assert any(path.startswith("{evaluators}/") for path in paths)
+    assert any(path.startswith("{measurements}/") for path in paths)
     # the geometry's: the include switched to, the one through a link, the external's nested one
     for name in ("display_alt.xml", "display_link.xml", "nested.xml"):
         assert any(path.endswith(name) for path in paths), name
@@ -413,7 +409,7 @@ def test_a_dry_run_the_filesystem_failed_keeps_no_answer_for_the_candidate(
     with monkeypatch.context() as patched:
         patched.setattr(io, "open", failing)
         with pytest.raises(LostError, match="Input/output error"):
-            session.evaluate(candidate, tmp_path / "a", statistics(session.spec))
+            evaluate_in(session, candidate, tmp_path / "a", statistics(session.spec))
     assert failed
-    outcome = session.evaluate(candidate, tmp_path / "b", statistics(session.spec))
+    outcome = evaluate_in(session, candidate, tmp_path / "b", statistics(session.spec))
     assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "valid"

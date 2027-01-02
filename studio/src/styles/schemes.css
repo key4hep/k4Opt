@@ -4,7 +4,7 @@
   --study: #a3b3c8;
   --problem: #6f84a6;
   --samples: #d3a067;
-  --evaluator: #4c8bd9;
+  --measurement: #4c8bd9;
   --tone-0: #5f6f86;
   --tone-1: #6d6f8c;
   --tone-2: #85707c;
@@ -20,7 +20,7 @@
   --study: #7689a8;
   --problem: #a8bbdc;
   --samples: #e3b985;
-  --evaluator: #6fabf5;
+  --measurement: #6fabf5;
   --tone-0: #8b9ab0;
   --tone-1: #9c9db8;
   --tone-2: #b09aa6;
@@ -33,7 +33,7 @@
   --study: #b3c1d4;
   --problem: #7b91b3;
   --samples: #dcb488;
-  --evaluator: #6ba3e6;
+  --measurement: #6ba3e6;
   --tone-0: #6c7c94;
   --tone-1: #7a7c9a;
   --tone-2: #92808a;
@@ -49,7 +49,7 @@
   --study: #8d9db6;
   --problem: #bccbe4;
   --samples: #ecc99d;
-  --evaluator: #8bbcf8;
+  --measurement: #8bbcf8;
   --tone-0: #97a5ba;
   --tone-1: #a6a7c0;
   --tone-2: #b8a5b0;
@@ -62,7 +62,7 @@
   --study: #a0b9d6;
   --problem: #5a7cab;
   --samples: #d0a273;
-  --evaluator: #45a0b5;
+  --measurement: #45a0b5;
   --tone-0: #56708f;
   --tone-1: #62709a;
   --tone-2: #84708a;
@@ -78,7 +78,7 @@
   --study: #7490b4;
   --problem: #a6c2ea;
   --samples: #e5bb8c;
-  --evaluator: #6cc6da;
+  --measurement: #6cc6da;
   --tone-0: #839bba;
   --tone-1: #919fca;
   --tone-2: #ab97b8;
@@ -91,7 +91,7 @@
   --study: #c4bcb1;
   --problem: #978b7e;
   --samples: #d59c63;
-  --evaluator: #5f93d3;
+  --measurement: #5f93d3;
   --tone-0: #7c7367;
   --tone-1: #7b7280;
   --tone-2: #91706a;
@@ -107,7 +107,7 @@
   --study: #968d82;
   --problem: #d0c7bb;
   --samples: #ecb880;
-  --evaluator: #82b3f2;
+  --measurement: #82b3f2;
   --tone-0: #a99f93;
   --tone-1: #a89fae;
   --tone-2: #bb9b94;
@@ -120,7 +120,7 @@
   --study: #adb5ca;
   --problem: #6d799a;
   --samples: #cfaa7b;
-  --evaluator: #7874d8;
+  --measurement: #7874d8;
   --tone-0: #63708c;
   --tone-1: #6f6c9c;
   --tone-2: #887089;
@@ -136,7 +136,7 @@
   --study: #8089a4;
   --problem: #bcc6e0;
   --samples: #e6c190;
-  --evaluator: #a09cfa;
+  --measurement: #a09cfa;
   --tone-0: #8e9ab4;
   --tone-1: #9f9cca;
   --tone-2: #b299b2;
@@ -149,7 +149,7 @@
   --study: #a9b8bf;
   --problem: #667f8b;
   --samples: #d1a16f;
-  --evaluator: #58a18b;
+  --measurement: #58a18b;
   --tone-0: #5f7680;
   --tone-1: #6b7189;
   --tone-2: #86716f;
@@ -165,7 +165,7 @@
   --study: #7e929b;
   --problem: #b5cbd4;
   --samples: #e6bb8a;
-  --evaluator: #7fd0b6;
+  --measurement: #7fd0b6;
   --tone-0: #8ba1ab;
   --tone-1: #989fb8;
   --tone-2: #b39b98;
@@ -178,7 +178,7 @@
   --study: #4a92ea;
   --problem: #8a76d8;
   --samples: #eb9a4b;
-  --evaluator: #3fae9f;
+  --measurement: #3fae9f;
   --tone-0: #4a78b8;
   --tone-1: #6a68b4;
   --tone-2: #b0647e;
@@ -194,7 +194,7 @@
   --study: #6fb4ff;
   --problem: #b09cf7;
   --samples: #ffb870;
-  --evaluator: #6fd6c6;
+  --measurement: #6fd6c6;
   --tone-0: #7fa3d6;
   --tone-1: #9896d2;
   --tone-2: #cf8fa5;

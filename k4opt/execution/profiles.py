@@ -617,7 +617,7 @@ def resolve(
         what = "a container" if profile.container else "software"
         raise ProfileError(
             f"profile {profile.name!r} names {what} to run in, which only the command line sets "
-            f"up: run the study with k4opt optimize or k4opt evaluate, --on {profile.name}"
+            f"up: run the study with k4opt run --on {profile.name}"
         )
     if not profile.batch:
         return local_workers(profile, workers=workers, jobs=jobs, default=default)

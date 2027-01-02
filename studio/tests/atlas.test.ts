@@ -8,13 +8,13 @@ import { planOf } from "../src/hub/atlas/places";
 import { barsOf, dateText, hubAt, periodOf } from "../src/hub/atlas/time";
 import { partsOf, problemsNamed, usesOf } from "../src/hub/connections";
 import { ARRANGEMENTS } from "../src/hub/link";
-import { type Evaluator, entriesOf, type Problem, readHub, type Samples } from "../src/hub/read";
+import { entriesOf, type Measurement, type Problem, readHub, type Samples } from "../src/hub/read";
 import written from "./hub.json";
 import { manyOf } from "./many";
 
 const HUBS = {
   "of k4opt": written,
-  "of 25": manyOf(written, { problems: 8, studies: 6, samples: 4, evaluators: 7 }),
+  "of 25": manyOf(written, { problems: 8, studies: 6, samples: 4, measurements: 7 }),
   "of 299": manyOf(written),
 };
 
@@ -37,7 +37,7 @@ describe.each(Object.entries(HUBS))("the map of a Hub %s", (_, data) => {
     }
     function madeOf(key: string) {
       const parts = partsOf(hub, key);
-      return [...parts.samples, ...parts.evaluators].map((part) => part.key);
+      return [...parts.samples, ...parts.measurements].map((part) => part.key);
     }
   });
 
@@ -97,11 +97,11 @@ describe.each(Object.entries(HUBS))("the map of a Hub %s", (_, data) => {
   });
 
   it("keeps the groups readable where most entries are not used yet", () => {
-    const { evaluators, problems, ...rest } = hub;
-    const [one] = evaluators as [Evaluator];
+    const { measurements, problems, ...rest } = hub;
+    const [one] = measurements as [Measurement];
     const loose = Array.from({ length: 60 }, (_, i) => ({ ...one, key: `loose.${i}` }));
     const { places } = planOf(
-      networkOf({ ...rest, problems, evaluators: [...evaluators, ...loose] }),
+      networkOf({ ...rest, problems, measurements: [...measurements, ...loose] }),
       "groups",
     );
     const xs = [...places.values()].map(({ x }) => x);
@@ -176,7 +176,15 @@ describe("the Hub over time", () => {
 
   it("ends with the Hub of today, and has nothing to show of a single day", () => {
     expect(at(period.days)).toEqual(today);
-    expect(periodOf(readHub(written))).toBeNull();
+    const oneDay = structuredClone(written);
+    for (const each of [
+      ...oneDay.studies,
+      ...oneDay.problems,
+      ...oneDay.samples,
+      ...oneDay.measurements,
+    ])
+      Object.assign(each, { added: "2026-12-01" });
+    expect(periodOf(readHub(oneDay))).toBeNull();
     expect(dateText(period, 0)).toMatch(/^\d+ \w+ 202\d$/);
   });
 
@@ -230,7 +238,7 @@ describe("the Hub over time", () => {
     const catalog = structuredClone(written);
     const [found] = catalog.samples;
     if (!found) throw new Error("no samples");
-    for (const each of [...catalog.studies, ...catalog.problems, ...catalog.evaluators])
+    for (const each of [...catalog.studies, ...catalog.problems, ...catalog.measurements])
       Object.assign(each, { added: "2026-01-01" });
     for (const each of catalog.samples) Object.assign(each, { added: "2026-01-02" });
     const hub = readHub(catalog);
@@ -260,7 +268,7 @@ describe("the Hub over time", () => {
 });
 
 it("keeps the columns of a picture apart, however many there are", () => {
-  const n = { problems: 900, studies: 700, samples: 30, evaluators: 6 };
+  const n = { problems: 900, studies: 700, samples: 30, measurements: 6 };
   const network = networkOf(readHub(manyOf(written, n)));
   const busiest = network.marks.toSorted((a, b) => b.usedBy.length - a.usedBy.length)[0];
   const { spots } = pictureOf(network, busiest?.key ?? "");
@@ -278,11 +286,11 @@ describe("the arrangements of a Hub that holds little", () => {
   const [first] = rest.samples as [Samples];
   const samples = (key: string): Samples => ({ ...first, key });
   const uses = (key: string, used: string[]): Problem => ({
-    ...{ ...problem, key, includes: [], bindings: [] },
+    ...{ ...problem, key, includes: [], measurements: [] },
     samples: used.map((key) => ({ key, name: key, samples: [key], physics: null })),
   });
   const hubOf = (problems: Problem[], samples: Samples[]) =>
-    networkOf({ ...rest, evaluators: [], studies: [], problems, samples });
+    networkOf({ ...rest, measurements: [], studies: [], problems, samples });
   it("puts samples beside the problems that use them", () => {
     const network = hubOf(
       [uses("p1", ["a"]), uses("p2", ["b"]), uses("p3", ["b", "z"])],

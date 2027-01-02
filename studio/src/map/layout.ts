@@ -1,5 +1,5 @@
 // Where every card of the map stands, and the wires between them. The steps of a study stand in
-// columns, the same in every pass (Vary, Build, Run, Evaluate, Combine, Decide), so that folding or
+// columns, the same in every pass (Vary, Build, Run, Measure, Combine, Decide), so that folding or
 // opening something moves only what is below it.
 
 import { modelOf } from "./detectors";
@@ -7,9 +7,9 @@ import { linesOf, widthOf } from "./measure";
 import {
   type End,
   type EndGroup,
-  type Evaluator,
   type Geometry,
   type Loop,
+  type Measurement,
   type Model,
   type Param,
   type Pass,
@@ -24,7 +24,7 @@ export const SIZE = {
   geometry: 204,
   tile: 148,
   gap: 24,
-  evaluator: 200,
+  measurement: 200,
   gather: 214,
   end: 240,
   pad: 14,
@@ -68,7 +68,7 @@ export type Box = Place &
     | { kind: "value"; value: Value }
     | { kind: "geometry"; geometry: Geometry }
     | { kind: "pipeline"; strip: Strip }
-    | { kind: "evaluator"; evaluator: Evaluator }
+    | { kind: "measurement"; measurement: Measurement }
     | { kind: "end"; end: End }
     | { kind: "ends"; group: EndGroup }
     | { kind: "pass" | "folded"; pass: Pass }
@@ -168,25 +168,25 @@ export function stageNamesOf(model: Model): string[] {
   ];
 }
 
-/** Whether anything is evaluated beside what runs, and not only of several results at once. */
-const evaluates = (model: Model) =>
+/** Whether anything is measured beside what runs, and not only of several results at once. */
+const measures = (model: Model) =>
   model.passes.some(
     (pass) =>
-      pass.strips.some((strip) => strip.evaluators.length > 0) ||
-      pass.evaluators.some((e) => e.gathers === 0),
+      pass.strips.some((strip) => strip.measurements.length > 0) ||
+      pass.measurements.some((e) => e.gathers === 0),
   );
 
 /** How wide what runs is: its tiles, and the cards that stand over it. */
 export function runWidth(model: Model): number {
   const names = stageNamesOf(model);
   const tiles = names.length * (SIZE.tile + SIZE.gap);
-  // past the name of a sample, where arrows come down beside several evaluators
-  const isDeep = model.passes.some((pass) => pass.strips.some((s) => s.evaluators.length > 1));
-  // without an evaluator beside its tiles, still as wide as the heading of a pipeline
+  // past the name of a sample, where arrows come down beside several measurements
+  const isDeep = model.passes.some((pass) => pass.strips.some((s) => s.measurements.length > 1));
+  // without a measurement beside its tiles, still as wide as the heading of a pipeline
   const own =
     2 * SIZE.pad +
-    (evaluates(model)
-      ? Math.max(tiles, isDeep ? 212 : 0) + SIZE.evaluator
+    (measures(model)
+      ? Math.max(tiles, isDeep ? 212 : 0) + SIZE.measurement
       : Math.max(tiles - SIZE.gap, 344));
   // the controls that stand over a pass, side by side after the pass's heading
   const over = model.passes.length > 1 ? [] : model.outer.filter((p) => skipsGeometry(model, p));
@@ -202,9 +202,9 @@ export function runWidth(model: Model): number {
 /** Where controls may start at the earliest, from the left of what runs: after a pass's heading. */
 const CONTROLS = 184;
 
-/** The inside of a pipeline: where its tiles, its evaluators and the rows of an open group stand. */
+/** The inside of a pipeline: where its tiles, its measurements and the rows of an open group stand. */
 export function pipeOf(model: Model, strip: Strip, names: string[], folds: Folds, w: number) {
-  const { tile, gap, evaluator, pad } = SIZE;
+  const { tile, gap, measurement, pad } = SIZE;
   const isFolded = folds.pipes.has(strip.key);
   const isMany = strip.members.length > 1;
   const isOpen = isMany && folds.stacks.has(strip.key) && !isFolded;
@@ -212,10 +212,10 @@ export function pipeOf(model: Model, strip: Strip, names: string[], folds: Folds
   const chips = isMany && !isFolded ? 36 : 0;
   const pass = model.passes.find((p) => p.strips.includes(strip));
   // higher where one names what sets it
-  const isNamed = strip.evaluators.some((e) => pass && setBeside(model, pass, e).length > 0);
-  const evaluatorH = isNamed ? 64 : 48;
-  const evaluators = strip.evaluators.length * (evaluatorH + 8) - 8;
-  const body = Math.max(76, evaluators);
+  const isNamed = strip.measurements.some((e) => pass && setBeside(model, pass, e).length > 0);
+  const measurementH = isNamed ? 64 : 48;
+  const measurements = strip.measurements.length * (measurementH + 8) - 8;
+  const body = Math.max(76, measurements);
   const top = head + chips;
   const rows = isOpen ? strip.members.length * 30 + 12 : 0;
   return {
@@ -227,9 +227,9 @@ export function pipeOf(model: Model, strip: Strip, names: string[], folds: Folds
     top,
     body,
     tileX: (name: string) => pad + names.indexOf(name) * (tile + gap),
-    evaluatorX: w - pad - evaluator,
-    evaluatorH,
-    evaluatorY: (i: number) => top + (body - evaluators) / 2 + i * (evaluatorH + 8),
+    measurementX: w - pad - measurement,
+    measurementH,
+    measurementY: (i: number) => top + (body - measurements) / 2 + i * (measurementH + 8),
     rowY: (i: number) => top + body + 12 + i * 30,
   };
 }
@@ -281,7 +281,7 @@ export const canFold = (model: Model, item: End | EndGroup) =>
 export const rowHeight = (model: Model, end: End) => (hasPlot(model, end) ? 78 : 31);
 
 /** A part of a step that parameters may set. */
-type Part = Stage | Evaluator;
+type Part = Stage | Measurement;
 
 /** Whether `param` sets `part`, or what runs within it: a particle gun has no tile of its own. */
 const isSetBy = (model: Model, part: Part, param: Param) =>
@@ -298,10 +298,10 @@ const isSetBy = (model: Model, part: Part, param: Param) =>
  * edge, at none of its parts. */
 function aimOf(model: Model, pass: Pass, param: Param) {
   for (const [i, strip] of pass.strips.entries()) {
-    const part = [...strip.stages, ...strip.evaluators].find((p) => isSetBy(model, p, param));
+    const part = [...strip.stages, ...strip.measurements].find((p) => isSetBy(model, p, param));
     if (part) return { part, isAtEdge: i > 0 };
   }
-  const loose = [...pass.evaluators].sort((a, b) => Math.sign(a.gathers) - Math.sign(b.gathers));
+  const loose = [...pass.measurements].sort((a, b) => Math.sign(a.gathers) - Math.sign(b.gathers));
   const part = loose.find((e) => isSetBy(model, e, param));
   return part && { part, isAtEdge: false };
 }
@@ -315,7 +315,7 @@ export function arrowEnds(model: Model, pass: Pass, param: Param): string[] {
     // past the geometry, to the left of a card: into a sample, to its edge
     if (isNested) {
       const key = aimOf(model, pass, param)?.part.key;
-      return pass.evaluators.some((e) => e.key === key) && key !== undefined ? [key] : [];
+      return pass.measurements.some((e) => e.key === key) && key !== undefined ? [key] : [];
     }
   }
   const isOver =
@@ -334,8 +334,8 @@ export function setBeside(model: Model, pass: Pass, part: Part, hasArrows = true
   );
 }
 
-const looseH = (model: Model, pass: Pass, evaluator: Evaluator) =>
-  setBeside(model, pass, evaluator).length > 0 ? 66 : 50;
+const looseH = (model: Model, pass: Pass, measurement: Measurement) =>
+  setBeside(model, pass, measurement).length > 0 ? 66 : 50;
 
 /** How high a title of what decides is in `width` px, as many lines as are shown of it (map.css),
  * with the line below it. */
@@ -411,30 +411,30 @@ function settle(items: { h: number; want: number }[], gap: number): number[] {
   return tops;
 }
 
-/** The evaluators of `pass` that combine others, in the columns they stand in: each right of those
+/** The measurements of `pass` that combine others, in the columns they stand in: each right of those
  * it reads. */
-function combinedOf(model: Model, pass: Pass): Evaluator[][] {
-  const combined = pass.evaluators.filter((e) => e.gathers > 0);
-  const columns: Evaluator[][] = [];
-  const known = new Map<Evaluator, number>();
-  const columnOf = (evaluator: Evaluator): number => {
-    const found = known.get(evaluator);
+function combinedOf(model: Model, pass: Pass): Measurement[][] {
+  const combined = pass.measurements.filter((e) => e.gathers > 0);
+  const columns: Measurement[][] = [];
+  const known = new Map<Measurement, number>();
+  const columnOf = (measurement: Measurement): number => {
+    const found = known.get(measurement);
     if (found !== undefined) return found;
-    known.set(evaluator, 0); // should they read each other, which k4opt refuses
+    known.set(measurement, 0); // should they read each other, which k4opt refuses
     const before = combined.filter((other) =>
       model.map.edges.some(
         (e) =>
-          e.kind === "reads" && evaluator.ids.includes(e.target) && other.ids.includes(e.source),
+          e.kind === "reads" && measurement.ids.includes(e.target) && other.ids.includes(e.source),
       ),
     );
     const column = Math.max(-1, ...before.map(columnOf)) + 1;
-    known.set(evaluator, column);
+    known.set(measurement, column);
     return column;
   };
-  for (const evaluator of combined) {
-    const column = columnOf(evaluator);
+  for (const measurement of combined) {
+    const column = columnOf(measurement);
     while (columns.length <= column) columns.push([]);
-    columns[column]?.push(evaluator);
+    columns[column]?.push(measurement);
   }
   return columns;
 }
@@ -466,7 +466,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
   const xRun = xBuild + SIZE.geometry + 54 + inset + rim;
   const combined = new Map(model.passes.map((pass) => [pass, combinedOf(model, pass)]));
   const columns = Math.max(0, ...[...combined.values()].map((each) => each.length));
-  // where each column of evaluators that combine others stands, and what comes after the last
+  // where each column of measurements that combine others stands, and what comes after the last
   const xCombine = (column: number) => xRun + pipeW + 52 + column * (SIZE.gather + 52);
   const xDecide = xCombine(columns);
   const passX = xRun - inset;
@@ -561,10 +561,10 @@ export function layDeck(model: Model, folds: Folds): Deck {
         const column =
           stage >= 0
             ? xRun + pad + stage * (SIZE.tile + SIZE.gap)
-            : xRun + pipeW - pad - SIZE.evaluator;
-        // how far down its sample the evaluator is that its arrow goes to
+            : xRun + pipeW - pad - SIZE.measurement;
+        // how far down its sample the measurement is that its arrow goes to
         const part = aimOf(model, pass, control.param)?.part;
-        const depth = pass.strips[0]?.evaluators.findIndex((e) => e.key === part?.key) ?? 0;
+        const depth = pass.strips[0]?.measurements.findIndex((e) => e.key === part?.key) ?? 0;
         return { ...control, column, depth };
       })
       // over one column the deepest first, so that no arrow crosses another
@@ -624,7 +624,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
       strip,
       g: pipeOf(model, strip, names, folds, pipeW),
     }));
-    const loose = pass.evaluators.filter((e) => e.gathers === 0);
+    const loose = pass.measurements.filter((e) => e.gathers === 0);
     const combines = combined.get(pass) ?? [];
     const runH =
       pipes.reduce((h, { g }) => h + g.h + 14, -14) +
@@ -670,13 +670,13 @@ export function layDeck(model: Model, folds: Folds): Deck {
                   most: xRun + g.tileX(stage.title) + SIZE.tile - 12,
                 },
           );
-      strip.evaluators.forEach((evaluator, i) => {
-        evaluator.ids.forEach((id, k) => {
+      strip.measurements.forEach((measurement, i) => {
+        measurement.ids.forEach((id, k) => {
           const ey = g.isFolded
             ? mid
             : g.isOpen
               ? ry + g.rowY(k) + 13
-              : ry + g.evaluatorY(i) + g.evaluatorH / 2;
+              : ry + g.measurementY(i) + g.measurementH / 2;
           spots.set(
             id,
             g.isFolded
@@ -686,32 +686,32 @@ export function layDeck(model: Model, folds: Folds): Deck {
                   left: [xRun, mid],
                   right: [xRun + g.w, ey],
                   // between the events and the button of the heading above it
-                  top: [xRun + g.evaluatorX + 81, ry + g.evaluatorY(i)],
-                  bottom: [xRun + g.evaluatorX + 26, ry + g.evaluatorY(i) + g.evaluatorH],
+                  top: [xRun + g.measurementX + 81, ry + g.measurementY(i)],
+                  bottom: [xRun + g.measurementX + 26, ry + g.measurementY(i) + g.measurementH],
                   // left of the button that folds the sample
-                  most: xRun + g.evaluatorX + SIZE.evaluator - 34,
-                  under: i > 0 ? [xRun + g.evaluatorX, ry + g.evaluatorY(i)] : undefined,
+                  most: xRun + g.measurementX + SIZE.measurement - 34,
+                  under: i > 0 ? [xRun + g.measurementX, ry + g.measurementY(i)] : undefined,
                 },
           );
         });
       });
       ry += g.h + 14;
     }
-    for (const evaluator of loose) {
-      const x = xRun + pipeW - pad - SIZE.evaluator;
-      const w = SIZE.evaluator + pad;
+    for (const measurement of loose) {
+      const x = xRun + pipeW - pad - SIZE.measurement;
+      const w = SIZE.measurement + pad;
       const b = put({
-        key: evaluator.key,
-        kind: "evaluator",
+        key: measurement.key,
+        kind: "measurement",
         x,
         y: ry + 2,
         w,
-        h: looseH(model, pass, evaluator),
+        h: looseH(model, pass, measurement),
         level,
-        evaluator,
+        measurement,
       });
-      for (const id of evaluator.ids) spots.set(id, side(b));
-      ry += looseH(model, pass, evaluator) + 16;
+      for (const id of measurement.ids) spots.set(id, side(b));
+      ry += looseH(model, pass, measurement) + 16;
     }
 
     /** Where the middle of `id` wants to be: beside what leads to it. */
@@ -731,9 +731,9 @@ export function layDeck(model: Model, folds: Folds): Deck {
     };
 
     // column by column: each beside what it reads, which stands by then
-    combines.forEach((evaluators, column) => {
-      const gathering = evaluators
-        .map((evaluator) => ({ evaluator, want: want(evaluator.key, ["reads"]) }))
+    combines.forEach((measurements, column) => {
+      const gathering = measurements
+        .map((measurement) => ({ measurement, want: want(measurement.key, ["reads"]) }))
         .sort((a, b) => a.want - b.want);
       const gatherTops = keep(
         settle(
@@ -742,16 +742,16 @@ export function layDeck(model: Model, folds: Folds): Deck {
         ),
         gathering.map(() => 88),
       );
-      gathering.forEach(({ evaluator }, i) => {
+      gathering.forEach(({ measurement }, i) => {
         const box = {
-          key: evaluator.key,
+          key: measurement.key,
           x: xCombine(column),
           y: gatherTops[i] ?? top,
           w: SIZE.gather,
           h: 88,
         };
-        const b = put({ ...box, kind: "evaluator", level, evaluator });
-        for (const id of evaluator.ids) spots.set(id, side(b));
+        const b = put({ ...box, kind: "measurement", level, measurement });
+        for (const id of measurement.ids) spots.set(id, side(b));
       });
     });
 
@@ -781,7 +781,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
 
     // a control sends one wire, to the first card it sets; the others show it on their tile
     let rounds = -1;
-    // those that come down beside other evaluators, to the lowest one first, each in its own lane
+    // those that come down beside other measurements, to the lowest one first, each in its own lane
     const lanes = placed
       .flatMap(({ control }) => {
         const aim = aimOf(model, pass, control.param);
@@ -822,7 +822,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
       }
       const isAround = boxes.some(
         (o) =>
-          (o.kind === "pipeline" || o.kind === "evaluator") &&
+          (o.kind === "pipeline" || o.kind === "measurement") &&
           o.level === level &&
           o.x < t[0] + 8 &&
           o.x + o.w > t[0] - 8 &&
@@ -837,7 +837,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
         t[1] = ty;
       }
       const drop = s[1] + 10 + rounds * 6;
-      // between the last stage and the evaluators: the leftmost lane goes down furthest
+      // between the last stage and the measurements: the leftmost lane goes down furthest
       const lx = t[0] - 14 - (lanes.length - 1 - lane) * step(8);
       const ly = s[1] + 17 + lane * step(6);
       const d = isAround
@@ -973,13 +973,13 @@ export function layDeck(model: Model, folds: Folds): Deck {
       wire("reads", a, b, pair, "plain", path);
       continue;
     }
-    // past the columns of evaluators that combine others, between them
+    // past the columns of measurements that combine others, between them
     const past = places.filter((x) => x > a.right[0] && x + SIZE.gather < b.left[0]);
     const [first, last] = [past[0], past.at(-1)];
     if (first !== undefined && last !== undefined) {
       const near = boxes.filter(
         (o) =>
-          o.kind === "evaluator" &&
+          o.kind === "measurement" &&
           past.includes(o.x) &&
           o.y < Math.max(a.right[1], b.left[1]) + 200 &&
           o.y + o.h > Math.min(a.right[1], b.left[1]) - 200,
@@ -1071,7 +1071,7 @@ export function layDeck(model: Model, folds: Folds): Deck {
       ...(beside.length > 0 ? [{ text: "Vary", x: xVary }] : []),
       { text: "Build", x: xBuild },
       ...(names.length > 0 ? [{ text: "Run", x: xRun + pad }] : []),
-      ...(evaluates(model) ? [{ text: "Evaluate", x: xRun + pipeW - pad - SIZE.evaluator }] : []),
+      ...(measures(model) ? [{ text: "Measure", x: xRun + pipeW - pad - SIZE.measurement }] : []),
       ...(columns > 0 ? [{ text: "Combine", x: xCombine(0) }] : []),
       ...(decides ? [{ text: "Decide", x: xDecide }] : []),
     ],
@@ -1085,7 +1085,7 @@ export function idsOfBox(box: Box): string[] {
       return [
         ...box.strip.ids,
         ...box.strip.stages.flatMap((s) => s.ids),
-        ...box.strip.evaluators.flatMap((e) => e.ids),
+        ...box.strip.measurements.flatMap((e) => e.ids),
       ];
     case "param":
       return box.param.ids;
@@ -1093,8 +1093,8 @@ export function idsOfBox(box: Box): string[] {
       return box.value.ids;
     case "geometry":
       return box.geometry.ids;
-    case "evaluator":
-      return box.evaluator.ids;
+    case "measurement":
+      return box.measurement.ids;
     case "end":
       return box.end.ids;
     case "ends":

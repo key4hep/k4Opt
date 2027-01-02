@@ -4,11 +4,14 @@ import { expect, type Page, test } from "@playwright/test";
 const json = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url)).toString());
 const catalog = json("../tests/catalog.json");
 const hub = json("../tests/hub.json");
-const PROBLEM = "problems/cld-ecal-granularity.yaml";
-const PHOTON = "evaluators/calo_photon.py:CaloPhoton";
-const PI0 = "evaluators/pfo_pi0.py:PfoPi0";
+const PROBLEM = "problems/tracker/radius.yaml";
+const HITS = "measurements/tracker/hits.py:Hits";
+/** Used by one problem and one study. */
+const CHANNELS = "measurements/detector/channels.py:Channels";
 /** The key of the neutral pions. */
-const SAMPLES = hub.samples.find(({ title }: { title: string }) => title.includes("pions")).key;
+const SAMPLES = hub.samples.find(({ particles }: { particles: string[] }) =>
+  particles.includes("pi0"),
+).key;
 
 const problems: string[] = [];
 const asked: string[] = [];
@@ -40,13 +43,13 @@ async function publish(page: Page, files: Record<string, object | "quickstart">)
   });
 }
 
-/** The Hub with `n` more evaluators, made up from its first. */
+/** The Hub with `n` more measurements, made up from its first. */
 const many = (n: number) => ({
   ...hub,
-  evaluators: [
-    ...hub.evaluators,
+  measurements: [
+    ...hub.measurements,
     ...Array.from({ length: n }, (_, i) => ({
-      ...hub.evaluators[0],
+      ...hub.measurements[0],
       key: `made.up_${i}`,
       title: `Made up ${i}`,
     })),
@@ -82,14 +85,14 @@ test("each part of Studio loads only what it shows", async ({ page }) => {
 
 test("a tab for each kind, and one search for all", async ({ page }) => {
   await page.goto("./?hub&kind=study");
-  await tab(page, "Evaluators").click();
-  await expect(rows(page)).toHaveCount(hub.evaluators.length);
-  expect(query(page)).toBe("?hub&kind=evaluator");
+  await tab(page, "Measurements").click();
+  await expect(rows(page)).toHaveCount(hub.measurements.length);
+  expect(query(page)).toBe("?hub&kind=measurement");
 
   await page.keyboard.press("/");
   await expect(search(page)).toBeFocused();
-  await search(page).fill("calo_photon");
-  await expect(row(page, PHOTON)).toBeVisible();
+  await search(page).fill("hits");
+  await expect(row(page, HITS)).toBeVisible();
   await expect(tab(page, "All")).toHaveAttribute("aria-current", "page");
   await search(page).fill("π⁰");
   await expect(row(page, SAMPLES)).toBeVisible();
@@ -98,13 +101,13 @@ test("a tab for each kind, and one search for all", async ({ page }) => {
   await page.getByRole("button", { name: "Clear search" }).click();
   await expect(search(page)).toBeFocused();
   // back at the tab the search began at
-  await expect(rows(page)).toHaveCount(hub.evaluators.length);
-  await expect(tab(page, "Evaluators")).toHaveAttribute("aria-current", "page");
+  await expect(rows(page)).toHaveCount(hub.measurements.length);
+  await expect(tab(page, "Measurements")).toHaveAttribute("aria-current", "page");
 });
 
 test("Back returns to the list as it was", async ({ page }) => {
   await publish(page, { "hub.json": many(100) });
-  await page.goto("./?hub&kind=evaluator");
+  await page.goto("./?hub&kind=measurement");
   const opened = row(page, "made.up_60");
   await opened.evaluate((element) => element.scrollIntoView({ block: "center" }));
   const y = await scrolled(page);
@@ -128,19 +131,19 @@ test("Back returns to the list as it was", async ({ page }) => {
 });
 
 test("the tab a search began at is known after a look at an entry", async ({ page }) => {
-  await page.goto("./?hub&kind=evaluator");
-  await search(page).fill("photon");
-  await row(page, PHOTON).click();
+  await page.goto("./?hub&kind=measurement");
+  await search(page).fill("hits");
+  await row(page, HITS).click();
   await page.goBack();
-  await expect(row(page, PHOTON)).toBeFocused();
+  await expect(row(page, HITS)).toBeFocused();
   await search(page).fill("");
-  await expect(tab(page, "Evaluators")).toHaveAttribute("aria-current", "page");
+  await expect(tab(page, "Measurements")).toHaveAttribute("aria-current", "page");
 });
 
 test("an entry is where the reader left it, after a reload and a look at Results", async ({
   page,
 }) => {
-  await page.goto(`./?hub=${PHOTON}`);
+  await page.goto(`./?hub=${HITS}`);
   await page.getByRole("heading", { name: "Metrics" }).scrollIntoViewIfNeeded();
   await page.mouse.wheel(0, 200);
   await page.waitForTimeout(300);
@@ -155,7 +158,7 @@ test("an entry is where the reader left it, after a reload and a look at Results
 });
 
 test("an entry keeps its open folds, and a scroll just before leaving it", async ({ page }) => {
-  await page.goto(`./?hub=${PHOTON}`);
+  await page.goto(`./?hub=${HITS}`);
   const fold = page.locator("details.hub-fold", { hasText: "Source code" }).first();
   await fold.locator("summary").first().click();
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -172,7 +175,7 @@ test("an entry keeps its open folds, and a scroll just before leaving it", async
 
 test("after Back, another search or tab starts at the top", async ({ page }) => {
   await publish(page, { "hub.json": many(100) });
-  await page.goto("./?hub&kind=evaluator");
+  await page.goto("./?hub&kind=measurement");
   const opened = row(page, "made.up_60");
   await opened.evaluate((element) => element.scrollIntoView({ block: "center" }));
   await opened.click();
@@ -180,7 +183,7 @@ test("after Back, another search or tab starts at the top", async ({ page }) => 
   await expect.poll(() => scrolled(page)).toBeGreaterThan(500);
   await search(page).fill("made");
   await expect.poll(() => scrolled(page)).toBe(0);
-  await tab(page, "Evaluators").click();
+  await tab(page, "Measurements").click();
   await search(page).fill("");
   await page.waitForTimeout(200);
   expect(await scrolled(page)).toBe(0);
@@ -203,11 +206,11 @@ test("a study keeps the run that was chosen", async ({ page }) => {
 });
 
 test("a cleared search leads to the tab chosen last", async ({ page }) => {
-  await page.goto("./?hub&kind=evaluator");
-  await row(page, PHOTON).click();
+  await page.goto("./?hub&kind=measurement");
+  await row(page, HITS).click();
   await page.goBack();
   await tab(page, "Problems").click();
-  await search(page).fill("calo");
+  await search(page).fill("tracker");
   await page.mouse.wheel(0, 300);
   await page.waitForTimeout(200);
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -220,7 +223,8 @@ test("a cleared search leads to the tab chosen last", async ({ page }) => {
 test("the header stays above a map, and a small window shows the map as a list", async ({
   page,
 }) => {
-  await page.goto(`./?hub=${PHOTON}`);
+  await page.setViewportSize({ width: 1440, height: 500 }); // a page that scrolls past its map
+  await page.goto(`./?hub=${PROBLEM}`);
   const tools = page.locator(".map .tools");
   await tools.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 20));
   const link = section(page, "Results");
@@ -232,7 +236,7 @@ test("the header stays above a map, and a small window shows the map as a list",
     return at?.closest(".map") !== null;
   });
   expect(isCovered).toBe(false);
-  await page.setViewportSize({ width: 820, height: 900 });
+  await page.setViewportSize({ width: 820, height: 500 });
   await expect(page.locator(".map .stack")).toBeVisible();
   await page.locator(".map .stack button").first().click();
   const details = page.locator(".map .details");
@@ -242,15 +246,6 @@ test("the header stays above a map, and a small window shows the map as a list",
   await expect(details).not.toBeInViewport();
 });
 
-test("the map of an evaluator names no executor for the stage it leaves open", async ({ page }) => {
-  await page.setViewportSize({ width: 820, height: 900 });
-  await page.goto(`./?hub=${PHOTON}`);
-  await page.locator(".map .stack [aria-pressed]", { hasText: "generation" }).first().click();
-  const details = page.locator(".map .details");
-  await expect(details).toContainText("Stage");
-  await expect(details).not.toContainText("yours");
-});
-
 for (const [width, height] of [
   [390, 844],
   [820, 800],
@@ -258,7 +253,7 @@ for (const [width, height] of [
   test(`the details of a map do not cover the card at ${width} px`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height });
-    for (const at of [PROBLEM, PHOTON, hub.studies[0].key])
+    for (const at of [PROBLEM, hub.studies[0].key])
       for (const which of ["first", "last"] as const) {
         await page.goto(`./?hub=${at}`);
         const card = page.locator(".map .stack [aria-pressed]")[which]();
@@ -305,7 +300,7 @@ for (const width of [820, 1440])
 
 test("the list is where it was also after the browser's Back", async ({ page }) => {
   await publish(page, { "catalog.json": catalog, "hub.json": many(100) });
-  await page.goto("./?hub&kind=evaluator");
+  await page.goto("./?hub&kind=measurement");
   await section(page, "Results").click();
   await section(page, "Hub").click();
   await expect(rows(page).first()).toBeVisible();
@@ -390,15 +385,15 @@ test("a study and an entry are there again after a look at the other part", asyn
   const shown = query(page);
   await section(page, "Hub").click();
   await page.getByRole("link", { name: "List", exact: true }).click();
-  await tab(page, "Evaluators").click();
-  await row(page, PHOTON).click();
+  await tab(page, "Measurements").click();
+  await row(page, HITS).click();
   await section(page, "Results").click();
   expect(query(page)).toBe(shown);
   await section(page, "Hub").click();
-  expect(query(page)).toBe(`?hub=${encodeURIComponent(PHOTON)}`);
+  expect(query(page)).toBe(`?hub=${encodeURIComponent(HITS)}`);
   // and from there the same link leads to the list
   await section(page, "Hub").click();
-  expect(query(page)).toBe("?hub&kind=evaluator");
+  expect(query(page)).toBe("?hub&kind=measurement");
   await section(page, "Results").click();
   await section(page, "Results").click();
   await expect(page.locator("[data-study]").first()).toHaveText(title);
@@ -412,13 +407,13 @@ test("where the browser does not copy, the text is marked to be copied by hand",
     navigator.clipboard.writeText = () => Promise.reject(new Error("no"));
   });
   const marked = () => page.evaluate(() => getSelection()?.toString().trim());
-  await page.goto(`./?hub=${PHOTON}`);
+  await page.goto(`./?hub=${HITS}`);
   await page.getByRole("button", { name: "Copy the implementation" }).click();
-  expect(await marked()).toBe(PHOTON);
+  expect(await marked()).toBe(HITS);
   await expect(page.getByRole("button", { name: /^Press .+ to copy$/ })).toBeVisible();
   await page.getByText("Source code").click();
   await page.locator(".hub-folds .hub-code").first().getByRole("button", { name: "Copy" }).click();
-  expect(await marked()).toBe(hub.files["evaluators/calo_photon.py"].text.trim());
+  expect(await marked()).toBe(hub.files["measurements/tracker/hits.py"].text.trim());
   await page.goto(`./?hub=${SAMPLES}`);
   await page.getByRole("button", { name: "Copy", exact: true }).first().click();
   expect(await marked()).toBe(
@@ -439,25 +434,25 @@ test("an address names an entry, and one that is gone says so", async ({ page })
   await expect(search(page)).toHaveValue("calo separation old");
 });
 
-test("an evaluator is copied into a problem, and leads to its results", async ({
+test("a measurement is copied into a study, and leads to its results", async ({
   page,
   context,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto(`./?hub=${PHOTON}`);
+  await page.goto(`./?hub=${HITS}`);
   await page.getByRole("button", { name: "Copy", exact: true }).first().click();
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toContain("evaluators/calo_photon.py:CaloPhoton");
+  expect(copied).toContain(HITS);
   await page.getByRole("link", { name: "Published studies with this class" }).click();
-  expect(query(page)).toBe("?evaluator=CaloPhoton");
+  expect(query(page)).toBe("?measurement=Hits");
   await expect(page.getByRole("combobox", { name: "Search the studies" })).toBeVisible();
 });
 
 for (const width of [390, 1440])
   test(`an entry leads to what uses it, and Back to the link at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    await page.goto(`./?hub=${PI0}`);
+    await page.goto(`./?hub=${CHANNELS}`);
     await expect(heading(page)).toBeFocused();
     const jump = page.getByRole("button", { name: "Used in 1 problem, 1 study" });
     await expect(jump).toBeInViewport();
@@ -467,15 +462,15 @@ for (const width of [390, 1440])
     const used = page.getByRole("heading", { name: "Used in" });
     await expect(used).toBeFocused();
     await expect(used).toBeInViewport();
-    expect(query(page)).toBe(`?hub=${PI0}`);
+    expect(query(page)).toBe(`?hub=${CHANNELS}`);
 
     const study = page.locator(".hub-links .hub-links a");
-    await expect(study).toContainText("Study · cld-pi0-nested");
+    await expect(study).toContainText("Study · scan");
     await study.focus();
     await page.waitForTimeout(150); // the page keeps where it is
     const y = await scrolled(page);
     await page.keyboard.press("Enter");
-    await expect(heading(page)).toHaveText(hub.studies[0].title);
+    await expect(heading(page)).toHaveText("Radius of a tracker layer");
     await expect(heading(page)).toBeFocused();
     await page.goBack();
     await expect(study).toBeFocused();
@@ -484,36 +479,38 @@ for (const width of [390, 1440])
 
 test("an entry says what is not used, and what is not in the Hub", async ({ page }) => {
   const other = structuredClone(hub);
-  const [pi0] = other.problems.filter(({ key }: { key: string }) => key.endsWith("cld-pi0.yaml"));
-  pi0.samples = [...pi0.samples, { ...pi0.samples[0], key: "samples/gone" }];
-  const run = other.studies[0].configurations.find(
-    ({ name }: { name: string }) => name === "quickstart",
-  );
+  const radius = other.problems.find(({ key }: { key: string }) => key === PROBLEM);
+  const [photons] = radius.samples;
+  radius.samples = [...radius.samples, { ...photons, key: "samples/gone" }];
+  const study = other.studies.find(({ key }: { key: string }) => key === "studies/tracker/radius");
+  const [run] = study.configurations;
   run.problem = "problems/gone.yaml";
-  pi0.bindings = pi0.bindings.filter(({ binding }: { binding: string }) => binding !== "pi0");
+  radius.measurements = radius.measurements.filter(
+    ({ measurement }: { measurement: string }) => measurement !== CHANNELS,
+  );
   await publish(page, { "catalog.json": catalog, "hub.json": other });
 
-  await page.goto(`./?hub=${PI0}`);
+  await page.goto(`./?hub=${CHANNELS}`);
   await expect(page.getByRole("button", { name: "Not used in a problem yet" })).toBeVisible();
   await expect(page.getByText("No problem in the Hub uses it yet.")).toBeVisible();
   await expect(page.getByText("none in the Hub uses it now")).toBeVisible();
 
-  await page.goto(`./?hub=${other.studies[0].key}`);
+  await page.goto(`./?hub=${study.key}`);
   await expect(page.locator(".hub-unlinked", { hasText: "problems/gone.yaml" })).toContainText(
-    "Not in the Hub · quickstart",
+    `Not in the Hub · ${run.name}`,
   );
 
-  await page.goto(`./?hub=${pi0.key}`);
+  await page.goto(`./?hub=${PROBLEM}`);
   await expect(page.locator(".hub-unlinked")).toHaveText("samples/goneNot in the Hub · FTFP_BERT");
-  await page.locator(`.hub-links a[data-key="${SAMPLES}"]`).click();
-  await expect(page.locator(`.hub-links a[data-key="${pi0.key}"]`)).toContainText("FTFP_BERT");
+  await page.locator(`.hub-links a[data-key="${photons.key}"]`).click();
+  await expect(page.locator(`.hub-links a[data-key="${PROBLEM}"]`)).toContainText("FTFP_BERT");
 });
 
-test("the code of an evaluator says which others import a part of it", async ({ page }) => {
+test("the code of a measurement says which others import a part of it", async ({ page }) => {
   const shared = structuredClone(hub);
-  const helper = "evaluators/shared.py";
+  const helper = "measurements/shared.py";
   shared.files[helper] = { sha256: "0".repeat(64), text: "import math\n" };
-  const [one, other] = shared.evaluators;
+  const [one, other] = shared.measurements;
   for (const each of [one, other]) each.helpers = [helper];
   await publish(page, { "catalog.json": catalog, "hub.json": shared });
   await page.goto(`./?hub=${one.key}`);
@@ -526,41 +523,27 @@ test("the code of an evaluator says which others import a part of it", async ({ 
   await expect(said.getByRole("link")).toBeFocused();
 });
 
-test("how an evaluator measures is told in full on its page", async ({ page }) => {
+test("how a measurement measures is told in full on its page", async ({ page }) => {
   const long = structuredClone(hub);
   const summary = "Leaves out what converts in the tracker. ".repeat(12).trim();
-  long.evaluators.find(({ key }: { key: string }) => key === PI0).summary = summary;
+  long.measurements.find(({ key }: { key: string }) => key === CHANNELS).summary = summary;
   await publish(page, { "catalog.json": catalog, "hub.json": long });
-  await page.goto(`./?hub=${PI0}`);
+  await page.goto(`./?hub=${CHANNELS}`);
   const told = page.getByText(summary, { exact: true });
   await expect(told).toBeVisible();
   const hidden = await told.evaluate((p) => p.scrollHeight - p.clientHeight);
   expect(hidden).toBeLessThanOrEqual(1);
 });
 
-test("an evaluator says what its settings name, and its diagnostics", async ({ page }) => {
-  const [first, ...others] = hub.evaluators;
-  const more = {
-    ...first,
-    namesMetrics: true,
-    metricPatterns: [{ name: "resolution_at_*", about: "From the fit, at this energy" }],
-    diagnostics: [{ name: "response_*", about: "Mean reconstructed over true energy" }],
-  };
-  await publish(page, { "hub.json": { ...hub, evaluators: [more, ...others] } });
-  await page.goto(`./?hub=${first.key}`);
-  await expect(page.locator(".hub-metrics")).toContainText("From the fit, at this energy");
-  const words = page.getByText("Mean reconstructed over true energy");
-  await expect(words).toBeHidden();
-  await page.locator("summary", { hasText: "Diagnostics" }).click();
-  await expect(words).toBeVisible();
-});
-
-test("an evaluator of a study leads to the same file in the Hub", async ({ page }) => {
+test("a measurement of a study leads to the same file in the Hub", async ({ page }) => {
   const [{ id, snapshot }] = catalog.studies;
   const study = readFileSync(new URL("../tests/fixtures/quickstart.json", import.meta.url), "utf8");
-  const held = JSON.parse(study).study.implementations["calo.photon"];
+  const held = JSON.parse(study).map.measurements["calo.photon"];
   const same = structuredClone(hub);
-  same.files["evaluators/calo_photon.py"].sha256 = held.source.sha256;
+  // the class of the run, with no helpers, in the file of the Hub's Hits
+  const hits = same.measurements.find(({ key }: { key: string }) => key === HITS);
+  Object.assign(hits, { class: held.class, helpers: [] });
+  same.files[hits.file].sha256 = held.sha256;
   await publish(page, {
     "catalog.json": catalog,
     [`studies/${id}/snapshots/${snapshot.sha256.slice(0, 16)}.json`]: "quickstart" as const,
@@ -573,18 +556,24 @@ test("an evaluator of a study leads to the same file in the Hub", async ({ page 
     .first()
     .click();
   await page.getByRole("link", { name: "View in k4OptHub" }).click();
-  expect(query(page)).toContain(`hub=${encodeURIComponent(PHOTON)}`);
-  await expect(heading(page)).toHaveText("Photon direction from the calorimeter");
+  expect(query(page)).toContain(`hub=${encodeURIComponent(HITS)}`);
+  await expect(heading(page)).toHaveText(hits.title);
 });
 
 test("a study of the Hub and its results lead to each other", async ({ page }) => {
-  const [{ id, snapshot }] = catalog.studies;
+  // the Hub holds the file the study was run from, and its problem
+  const held = structuredClone(hub);
+  const [{ key, title, configurations }] = held.studies;
+  const run = readFileSync(new URL("../tests/fixtures/quickstart.json", import.meta.url), "utf8");
+  configurations[0].file = JSON.parse(run).study.file;
+  const published = structuredClone(catalog);
+  const [{ id, snapshot }] = published.studies;
+  published.studies[0].problem = configurations[0].problem;
   const files = {
-    "catalog.json": catalog,
+    "catalog.json": published,
     [`studies/${id}/snapshots/${snapshot.sha256.slice(0, 16)}.json`]: "quickstart" as const,
   };
-  await publish(page, { ...files, "hub.json": hub });
-  const [{ key, title }] = hub.studies;
+  await publish(page, { ...files, "hub.json": held });
   await page.goto(`./?hub=${key}`);
   await expect(page.getByRole("link", { name: "Method and checks" })).toHaveAttribute(
     "href",
@@ -593,16 +582,16 @@ test("a study of the Hub and its results lead to each other", async ({ page }) =
   await page.getByRole("link", { name: "Published studies", exact: true }).click();
   await expect(page.locator("[data-study]")).toHaveCount(1);
   await page.locator(`[data-study="${id}"]`).click();
-  // the run was made with a file of another name: nothing is claimed of the recipe
-  await page.getByRole("button", { name: "Cannot tell if it changed" }).click();
-  await expect(page.getByRole("dialog", { name: "Cannot tell if it changed" })).toContainText(
-    "studies/quickstart.yaml",
-  );
-  await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "Recipe in k4OptHub" }).click();
   await expect(heading(page)).toHaveText(title);
   await page.goBack();
   await expect(page.getByRole("link", { name: "Recipe in k4OptHub" })).toBeVisible();
+  // and says how the files of the run compare with those in the Hub
+  await page.getByRole("button", { name: "Different from this run" }).click();
+  const changes = page.getByRole("dialog", { name: "Different from this run" });
+  await expect(changes).toContainText("No longer used");
+  await expect(changes).toContainText(configurations[0].problem);
+  await page.keyboard.press("Escape");
 
   // one whose problem is not in the Hub has no such link, nor has any while the Hub is out of reach
   await publish(page, { ...files, "hub.json": { ...hub, problems: [], studies: [] } });
@@ -635,10 +624,14 @@ test("one part works while the other is out of reach", async ({ page }) => {
   problems.length = 0; // the browser's own words on the 404s
 });
 
-/** The Hub with problems without a map: such a page shows the detector itself. */
+/** The Hub with problems of CLD without a map: such a page shows the detector itself. */
 const unmapped = {
   ...hub,
-  problems: hub.problems.map((problem: object) => ({ ...problem, map: null })),
+  problems: hub.problems.map((problem: object) => ({
+    ...problem,
+    geometry: "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml",
+    map: null,
+  })),
 };
 
 test("the detector of a problem turns, and gives its place back", async ({ page }) => {
@@ -702,8 +695,8 @@ for (const width of [390, 820, 1440])
     await publish(page, { "hub.json": { ...hub, studies: [{ ...study, configurations }] } });
     for (const at of [
       "?hub&kind=study",
-      "?hub&kind=evaluator",
-      `?hub=${PHOTON}`,
+      "?hub&kind=measurement",
+      `?hub=${HITS}`,
       `?hub=${PROBLEM}`,
       `?hub=${SAMPLES}`,
       `?hub=${hub.studies[0].key}`,
@@ -734,7 +727,7 @@ test("a problem says what it changes in its detector, and opens to what DD4hep r
 }) => {
   const recipes = structuredClone(hub);
   const problem = recipes.problems.find(({ key }: { key: string }) => key === PROBLEM);
-  const { definition } = problem.map.study.problem;
+  const definition = problem.map.map;
   const { geometry } = definition;
   const target = "EM_barrel.layers.layer[11].thickness";
   definition.geometry = {
@@ -775,7 +768,7 @@ test("a problem says what it changes in its detector, and opens to what DD4hep r
 test("each geometry change is told in words, and opens to what is written", async ({ page }) => {
   const recipes = structuredClone(hub);
   const problem = recipes.problems.find(({ key }: { key: string }) => key === PROBLEM);
-  const { definition } = problem.map.study.problem;
+  const definition = problem.map.map;
   const { geometry } = definition;
   definition.geometry = {
     file: typeof geometry === "string" ? geometry : geometry.file,
@@ -827,7 +820,7 @@ test("each geometry change is told in words, and opens to what is written", asyn
 });
 
 test("a row says how much uses the entry, as its page does", async ({ page }) => {
-  for (const kind of ["problem", "samples", "evaluator"]) {
+  for (const kind of ["problem", "samples", "measurement"]) {
     await page.goto(`./?hub&kind=${kind}`);
     await expect(rows(page).first()).toBeVisible();
     const said = await rows(page).evaluateAll((all) =>
@@ -847,11 +840,11 @@ test("a row says how much uses the entry, as its page does", async ({ page }) =>
 });
 
 test("a long title does not hide how much uses an entry", async ({ page }) => {
-  const [first, ...others] = hub.evaluators;
+  const [first, ...others] = hub.measurements;
   const long = { ...first, title: "A title that goes on and on ".repeat(12) };
-  await publish(page, { "hub.json": { ...hub, evaluators: [long, ...others] } });
+  await publish(page, { "hub.json": { ...hub, measurements: [long, ...others] } });
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto("./?hub&kind=evaluator");
+  await page.goto("./?hub&kind=measurement");
   const used = row(page, first.key).locator(".hub-used");
   await expect(used).toBeInViewport();
   const box = await used.boundingBox();

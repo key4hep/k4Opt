@@ -16,7 +16,7 @@ export interface Quantity {
   called: string;
   /** What it is called where nothing beside it says which of two called alike it is. */
   apart: string;
-  kind: "objective" | "parameter" | "trial";
+  kind: "objective" | "measured" | "parameter" | "trial";
   direction: string | null;
   isCategorical: boolean;
   /** Whether the study looks for or measures it, trial by trial: not one value it holds for all. */
@@ -30,7 +30,7 @@ export interface Quantity {
  * Pareto front on top. */
 export const GROUPS = {
   front: { called: "on the Pareto front", symbol: "circle", size: 11, color: "front" },
-  feasible: { called: "feasible", symbol: "circle", size: 8, color: "feasible" },
+  feasible: { called: "complete", symbol: "circle", size: 8, color: "feasible" },
   infeasible: {
     called: "infeasible (a limit violated)",
     symbol: "x-thin-open",
@@ -44,7 +44,7 @@ export type Group = keyof typeof GROUPS;
 /** What the page calls them. */
 export const NAMES: Record<Group, string> = {
   front: "Pareto front",
-  feasible: "feasible",
+  feasible: "complete",
   infeasible: "infeasible",
   none: "no result",
 };
@@ -162,6 +162,7 @@ export function quantitiesOf(results: Results): Quantity[] {
         uncertainty: () => null,
       }),
     ),
+    ...measuredOf(results),
     {
       key: "trial",
       called: "Trial",
@@ -181,9 +182,34 @@ export function quantitiesOf(results: Results): Quantity[] {
   return quantities.map((q) => ({ ...q, apart: names.get(q.key) ?? q.called }));
 }
 
+/** What the trials measured apart from their objectives, each value by its name. */
+function measuredOf(results: Results): Omit<Quantity, "apart">[] {
+  const labels = new Map<string, string>();
+  for (const trial of results.trials)
+    for (const each of trial.others) labels.set(each.label, each.called);
+  return [...labels].map(([label, called]): Omit<Quantity, "apart"> => {
+    const held = (trial: Trial) => trial.others.find((each) => each.label === label);
+    return {
+      key: `measured:${label}`,
+      called,
+      kind: "measured",
+      direction: null,
+      isCategorical: false,
+      varies: true,
+      value: (trial) => held(trial)?.value ?? null,
+      unit: (trial) => shownUnit(held(trial)?.unit ?? null),
+      uncertainty: (trial) => held(trial)?.uncertainty ?? null,
+    };
+  });
+}
+
 /** The axes a figure starts with: the first two objectives, or the only one against the first
- * parameter searched. */
+ * parameter searched; in a scan, the first value it measured against the first parameter. */
 export function firstAxes(quantities: Quantity[]): { x: string; y: string } {
+  const measured = quantities.filter((q) => q.kind === "measured");
+  const parameters = quantities.filter((q) => q.kind === "parameter");
+  if (!quantities.some((q) => q.kind === "objective") && measured[0] && parameters[0])
+    return { x: parameters[0].key, y: measured[0].key };
   const objectives = quantities.filter((q) => q.kind === "objective");
   const others = quantities.filter((q) => q.kind !== "objective");
   const [x, y] = objectives.length > 1 ? objectives : [others[0], objectives[0] ?? others[1]];
@@ -199,7 +225,8 @@ export function headingOf(quantity: Quantity, trials: Trial[]): string {
 
 export function groupOf(trial: Trial): Group {
   if (trial.pareto) return "front";
-  return trial.outcome === "feasible" || trial.outcome === "infeasible" ? trial.outcome : "none";
+  if (trial.outcome === "complete") return "feasible";
+  return trial.outcome === "infeasible" ? "infeasible" : "none";
 }
 
 export class DrawError extends Error {}

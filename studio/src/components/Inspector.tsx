@@ -120,37 +120,41 @@ function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & {
       {trial.message && <p className="message">{trial.message}</p>}
       <Role level={level} trial={trial} isExact={isExact} onSelect={onSelect} />
 
-      <Section
-        title="Objectives"
-        action={
-          <button
-            type="button"
-            className="button quiet small"
-            aria-pressed={isExact}
-            title="Show every digit that was recorded"
-            onClick={() => setExact(!isExact)}
-          >
-            Exact values
-          </button>
-        }
-      >
-        {results.objectives.map((objective) => {
-          const held = trial.objectives.get(objective.label);
-          return (
-            <Row
-              key={objective.label}
-              name={objective.called}
-              hint={`${objective.label}, to ${objective.direction}`}
-              value={
-                held ? number(held.value, held.unit, held.uncertainty) : missing(objective.label)
-              }
-              missing={!held}
+      {trial.confirmed && <Confirmation trial={trial} level={level} />}
+
+      {results.objectives.length > 0 && (
+        <Section
+          title={trial.confirmed ? "Objectives, in the search" : "Objectives"}
+          action={
+            <button
+              type="button"
+              className="button quiet small"
+              aria-pressed={isExact}
+              title="Show every digit that was recorded"
+              onClick={() => setExact(!isExact)}
             >
-              {held && noteOf(held, isExact)}
-            </Row>
-          );
-        })}
-      </Section>
+              Exact values
+            </button>
+          }
+        >
+          {results.objectives.map((objective) => {
+            const held = trial.objectives.get(objective.label);
+            return (
+              <Row
+                key={objective.label}
+                name={objective.called}
+                hint={`${objective.label}, to ${objective.direction}`}
+                value={
+                  held ? number(held.value, held.unit, held.uncertainty) : missing(objective.label)
+                }
+                missing={!held}
+              >
+                {held && noteOf(held, isExact)}
+              </Row>
+            );
+          })}
+        </Section>
+      )}
 
       <Section title="Parameters">
         {results.parameters.map((parameter) => {
@@ -195,7 +199,22 @@ function Details(props: Pick<Props, "level" | "rerun" | "onSelect" | "onGo"> & {
         </Section>
       )}
 
-      {trial.others.length > 0 && (
+      {trial.others.length > 0 && results.objectives.length === 0 && (
+        <Section title="Measured">
+          {trial.others.map((each) => (
+            <Row
+              key={each.label}
+              name={each.called}
+              hint={each.label}
+              value={number(each.value, each.unit, each.uncertainty)}
+            >
+              {saidOf(each, isExact)}
+            </Row>
+          ))}
+        </Section>
+      )}
+
+      {trial.others.length > 0 && results.objectives.length > 0 && (
         <section className="fold">
           <details>
             <summary>
@@ -317,6 +336,56 @@ function Role(props: Pick<Props, "level" | "onSelect"> & { trial: Trial; isExact
   );
 }
 
+/** The candidate measured again on new events, first: what it is, beside what the search saw. No
+ * verdict on a constraint, only how far the value is from it in units of its uncertainty. */
+function Confirmation({ trial, level }: { trial: Trial; level: Level }) {
+  const again = trial.confirmed;
+  if (again === null) return null;
+  return (
+    <Section title={`On new events, round ${again.round}`}>
+      <p className="note">
+        Measured again after the search, on events that did not select it.
+        {again.outcome !== "complete" &&
+          ` It ended ${again.outcome}${again.message ? `: ${again.message}` : "."}`}
+      </p>
+      {level.results.objectives.map((objective) => {
+        const held = again.objectives.get(objective.label);
+        const then = trial.objectives.get(objective.label);
+        return (
+          <Row
+            key={objective.label}
+            name={objective.called}
+            hint={`${objective.label}, to ${objective.direction}`}
+            value={held ? number(held.value, held.unit, held.uncertainty) : "not measured"}
+            missing={!held}
+          >
+            {then && `in the search ${number(then.value, then.unit, then.uncertainty)}`}
+          </Row>
+        );
+      })}
+      {again.limits.map((limit) => {
+        const sigmas =
+          limit.margin !== null && limit.uncertainty ? limit.margin / limit.uncertainty : null;
+        return (
+          <Row
+            key={`${limit.called} ${limit.bound}`}
+            name={`${limit.called} ${limit.bound === "max" ? "≤" : "≥"} ${number(limit.limit, limit.unit)}`}
+            value={
+              limit.value === null
+                ? "not measured"
+                : number(limit.value, limit.unit, limit.uncertainty)
+            }
+            missing={limit.value === null}
+          >
+            {sigmas !== null &&
+              `${Math.abs(sigmas).toFixed(1)} σ ${sigmas > 0 ? "beyond" : "within"} the limit`}
+          </Row>
+        );
+      })}
+    </Section>
+  );
+}
+
 /** What is said under a measured value: every digit of it if asked, and always that it has no
  * uncertainty. */
 function noteOf({ value, uncertainty }: ObjectiveValue, isExact: boolean): string | null {
@@ -329,7 +398,7 @@ function noteOf({ value, uncertainty }: ObjectiveValue, isExact: boolean): strin
 function saidOf(each: Measurement, isExact: boolean): ReactNode {
   const words = [
     each.about,
-    each.status !== "valid" && `the evaluation is marked ${each.status}`,
+    each.status !== "valid" && `the measurement is marked ${each.status}`,
   ].filter(Boolean);
   if (words.length === 0 && !isExact) return null;
   return (

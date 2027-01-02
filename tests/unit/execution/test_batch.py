@@ -39,10 +39,10 @@ from tests.support.batch import SECRET, FakeJobs, recipe_for_this_process
 from tests.support.common import accepted, scientific
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated, statistics
+from tests.support.specs import open_spec
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
-    classes_of,
     probe,
     verified,
     write_problem,
@@ -96,17 +96,13 @@ def on_batch(
         preflight=batch.pop("preflight", False),  # no job but the tasks', unless a test asks
         **batch,
     )
-    session = EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=given, observe="none"
-    )
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers=given, observe="none")
     sessions.append(session)
     return session
 
 
 def local(problem: Path, sessions: list[EvaluationSession]) -> EvaluationSession:
-    session = EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=2, observe="none"
-    )
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers=2, observe="none")
     sessions.append(session)
     return session
 
@@ -148,14 +144,13 @@ def test_a_candidate_whose_tasks_ran_as_batch_jobs_has_the_record_of_one_a_worke
 
 
 def _task(summary: dict[str, Any], label: str) -> dict[str, Any]:
-    """The part of ``summary`` of the task ``label`` (``geometry``, ``gamma/simulation``,
-    ``gamma/p``)."""
+    """The part of ``summary`` of the task ``label`` (``geometry``, ``gamma/simulation``, ``p``)."""
     if label == "geometry":
         return summary["geometry"]  # type: ignore[no-any-return]
+    if "/" not in label:
+        return summary["measurements"][label]  # type: ignore[no-any-return]
     sample, name = label.split("/")
-    part = summary["samples"][sample]
-    found = part["stages"].get(name) or part["evaluations"][name]
-    return found  # type: ignore[no-any-return]
+    return summary["samples"][sample]["stages"][name]  # type: ignore[no-any-return]
 
 
 def evaluate_with(
@@ -178,9 +173,9 @@ def evaluate_with(
     [
         ("gamma/simulation", {"evict": 0.0, "restart": True}, "was evicted"),
         ("gamma/simulation", {"evict": 0.0}, "was removed (evicted)"),
-        ("gamma/p", {"hold": 0.0, "reason": "memory over request"}, "held (memory over request)"),
+        ("p", {"hold": 0.0, "reason": "memory over request"}, "held (memory over request)"),
         ("gamma/simulation", {"kill": True}, "without an outcome"),
-        ("gamma/p", {"lose": True}, "without an outcome"),
+        ("p", {"lose": True}, "without an outcome"),
         ("gamma/simulation", {"truncate": True}, "cannot be read"),
         ("geometry", {"node": {"HOME": "/nowhere"}}, "HOME"),
     ],
@@ -303,7 +298,7 @@ def test_a_batch_system_unreachable_for_a_while_loses_nothing(
     outcome = evaluate_with(tmp_path, problem, jobs, sessions)
     assert outcome.candidate.status == "valid"
     summary = verified(outcome)
-    assert not any("lost" in _task(summary, t) for t in ("geometry", "gamma/simulation", "gamma/p"))
+    assert not any("lost" in _task(summary, t) for t in ("geometry", "gamma/simulation", "p"))
 
 
 def test_a_batch_system_unreachable_past_patience_loses_the_attempts_under_way(
@@ -333,7 +328,7 @@ def test_a_task_lost_every_time_stops_its_candidate_without_a_record(
 ) -> None:
     stack.install(monkeypatch)
     probe(monkeypatch)
-    jobs.faults = {"gamma/p": [{"node": {"HOME": "/nowhere"}}] * 3}
+    jobs.faults = {"p": [{"node": {"HOME": "/nowhere"}}] * 3}
     session = on_batch(problem, jobs, sessions)
     with session.owned(None, OWNER), pytest.raises(LostError) as raised:
         evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
@@ -382,12 +377,8 @@ def test_a_recipe_that_makes_what_cannot_trace_programs_is_refused_when_it_opens
     given = Batch(
         jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=FAST, preflight=False
     )
-    with pytest.raises(RunError, match=r"Operation not permitted.*--observe libraries"):
-        sessions.append(
-            EvaluationSession.open(
-                problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=given, observe="files"
-            )
-        )
+    with pytest.raises(RunError, match=r"Operation not permitted.*needs strace"):
+        sessions.append(open_spec(problem, judgings=[GAMMA_CELLS], workers=given, observe="files"))
     assert jobs.submitted == []
 
 
@@ -577,9 +568,9 @@ def test_a_completion_of_an_attempt_given_up_is_never_taken(
 
     stack.install(monkeypatch)
     probe(monkeypatch)
-    session = EvaluationSession.open(problem, classes_of(problem), judgings=[GAMMA_CELLS])
+    session = open_spec(problem, judgings=[GAMMA_CELLS])
     sessions.append(session)
-    stale = Stale(InlineBackend(session._context, dict(session._binding.evaluations)))
+    stale = Stale(InlineBackend(session._context, dict(session._binding.measurement_tasks)))
     session._backend = stale  # type: ignore[assignment]
     outcome = evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
     assert outcome.candidate.status == "valid", outcome.candidate.message
@@ -625,7 +616,7 @@ def test_an_outcome_that_is_incomplete_or_cannot_be_read_loses_its_attempt(
 ) -> None:
     # its JSON and its identity hold, but not all an outcome holds; or the filesystem fails as
     # it is read, or as where its files lead is looked at: none says anything of the
-    # candidate, whose task runs again (an unresolved one used to end the candidate's trial)
+    # candidate, whose task runs again (an unresolved one does not end the candidate's trial)
     stack.install(monkeypatch)
     probe(monkeypatch)
     if damage == "incomplete":
@@ -943,8 +934,8 @@ def scripted(
 def _attempt(number: int) -> Any:
     """The description of attempt ``number`` of a simulation, as the coordinator hands it out."""
     from k4opt.execution._tasks import TaskSpec
-    from k4opt.problem.plan import Task as Planned
-    from k4opt.problem.plan import stage_task
+    from k4opt.execution.tasks import Task as Planned
+    from k4opt.execution.tasks import stage_task
 
     task = Planned(stage_task("simulation", "gamma"), (), "samples/gamma/simulation")
     return TaskSpec("w", task, attempt=f"{number:016x}")
@@ -955,8 +946,7 @@ def test_an_outage_costs_each_attempt_its_own_patience_never_every_retry_at_once
 ) -> None:
     # the batch system stays unreachable: the attempt under way is lost once its patience ran
     # out, and the new attempt of its task, handed out during the outage, has a patience of its
-    # own from its first look. It used to be lost at that look, on the first one's clock, so
-    # that every retry of a task went within seconds of the patience running out
+    # own from its first look, never the first one's clock
     backend, system, clock = scripted
     first = backend.submit(_attempt(1), Observations())
     system.down = True
@@ -1003,8 +993,8 @@ def test_a_job_the_batch_system_lost_sight_of_for_a_moment_leaves_its_outcome_it
     scripted: tuple[Any, Scripted, Clock],
 ) -> None:
     # the job is missing from one answer (the batch system rolling its history over), then runs
-    # on for long: once it ended, its outcome still has its grace to be seen. It used to be lost
-    # at once, the grace counted from the moment it went missing
+    # on for long: once it ended, its outcome still has its grace to be seen, not counted from
+    # the moment it went missing
     backend, system, clock = scripted
     backend.submit(_attempt(1), Observations())
     (job,) = system.known
@@ -1137,7 +1127,7 @@ def test_deferred_attempts_wait_their_patience_while_the_owner_s_jobs_cannot_be_
 ) -> None:
     # a submission had no answer, the next are deferred, and the search of the owner's jobs
     # fails from then on: nothing more is submitted, and each deferred attempt is lost once its
-    # own patience ran out. They used to wait for as long as the search failed, never looked at
+    # own patience ran out, however long the search fails
     backend, system, clock = scripted
     asked: list[str] = []
 
@@ -1366,7 +1356,7 @@ def test_a_job_beyond_its_memory_stops_the_study_with_what_it_used_and_what_to_g
     ((_, lost, _),) = backend._poll()
     assert isinstance(lost, ResourceLossError) and lost.final and lost.cause == "resources"
     assert "used 6.0 GB of 3.0 GB" in str(lost)
-    assert "k4opt optimize --resume --memory 9GB" in str(lost)  # half as much again as it used
+    assert "run the same command with --memory 9GB" in str(lost)  # half as much again as it used
     assert ("the batch system's default" in str(lost)) == (profile is None)
     # never the profile's memory: a resume keeps the study's, whatever the profile says now
     assert "profile" not in str(lost)
@@ -1397,7 +1387,7 @@ def test_an_outcome_that_is_no_success_waits_for_the_batch_system_to_say_a_limit
 ) -> None:
     # Slurm's cgroup kills one program of a job at its memory limit: the job writes an outcome
     # that says it was killed, and leaves the queue; the accounting says OUT_OF_MEMORY only a
-    # look later. The outcome used to be taken at once, and the limit never said
+    # look later. The outcome waits for it, and the limit is said
     from k4opt.execution._backends import Exceeded
 
     backend, system, clock = scripted
@@ -1453,7 +1443,7 @@ def test_a_limit_takes_precedence_over_an_outcome_only_where_the_outcome_is_no_s
         ProvenanceError,
         ResourceLossError,
     )
-    from k4opt.problem.plan import stage_task
+    from k4opt.execution.tasks import stage_task
 
     lost = ResourceLossError("its job went beyond its memory")
     task = stage_task("simulation", "gamma")
@@ -1480,8 +1470,8 @@ def test_a_job_started_again_that_went_beyond_its_memory_is_lost_to_its_memory(
     scripted: tuple[Any, Scripted, Clock], tmp_path: Path, outcome: str | None
 ) -> None:
     # the accounting says the job was requeued, then ran out of memory: its limit is why, as for
-    # any job; it used to be taken as an eviction (retried with as little memory) or, with an
-    # outcome, as that outcome whatever it said
+    # any job: never an eviction (retried with as little memory), nor, with an outcome, that
+    # outcome whatever it said
     from k4opt.execution._backends import Exceeded
     from k4opt.execution.errors import ResourceLossError
 
@@ -1522,13 +1512,13 @@ def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rul
 ) -> None:
     # the batch system says a job went beyond its memory while its outcome cannot be seen yet
     # (a shared filesystem shows it late): the loss is handed on, and the outcome is there when
-    # the coordinator gives the attempt up. It used to be taken as it was, a failure the
-    # verdict of a run that went beyond its memory
+    # the coordinator gives the attempt up, never a failure that is the verdict of a run that
+    # went beyond its memory
     from types import SimpleNamespace
 
     from k4opt.execution._tasks import TaskOutcome
     from k4opt.execution.errors import ResourceLossError
-    from k4opt.problem.plan import stage_task
+    from k4opt.execution.tasks import stage_task
 
     task_id = stage_task("simulation", "gamma")
     lost = ResourceLossError("its job went beyond its memory")
@@ -1563,7 +1553,7 @@ def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rul
         ("disk", "resources: disk"),
         (
             "runtime",
-            "allows of 3600 s; give every job longer: k4opt optimize --resume --runtime 2h",
+            "allows of 3600 s; give every job longer: run the same command with --runtime 2h",
         ),
     ],
 )
@@ -1753,8 +1743,8 @@ def test_a_submission_that_takes_long_to_fail_still_defers_the_next(
     scripted: tuple[Any, Scripted, Clock],
 ) -> None:
     # a call may take the batch system's whole timeout, longer than the time between looks:
-    # the next submissions wait for a look from when it failed, not from when it was asked.
-    # They used to be asked at once, each taking as long, before anything was looked at
+    # the next submissions wait for a look from when it failed, not from when it was asked,
+    # and are not asked at once, each taking as long, before anything is looked at
     backend, system, clock = scripted
     asked: list[str] = []
 
@@ -1773,7 +1763,7 @@ def test_several_submissions_without_an_answer_cost_one_failed_search_per_look(
     scripted: tuple[Any, Scripted, Clock],
 ) -> None:
     # each search may take the whole timeout to fail: once one did, the others of the look
-    # are not asked. Each used to be
+    # are not asked
     backend, system, clock = scripted
     submit = system.submit
 
@@ -1797,8 +1787,8 @@ def test_a_failed_search_is_the_only_one_of_its_look_whoever_asks(
     scripted: tuple[Any, Scripted, Clock],
 ) -> None:
     # a job the queue no longer lists (searched among the owner's) and a submission without an
-    # answer (searched by its tag) in one look: one failed search, where each used to make its
-    # own, a whole timeout apart; and a search the sweep failed is not followed by any other
+    # answer (searched by its tag) in one look: one failed search, not one for each, a whole
+    # timeout apart; and a search the sweep failed is not followed by any other
     backend, system, clock = scripted
     backend.submit(_attempt(1), Observations())
     del system.known["1"]  # gone from the answer to query: looked for among the owner's jobs
@@ -1837,7 +1827,7 @@ def test_a_submission_without_an_answer_is_given_up_in_its_run_directory_or_said
 ) -> None:
     # its job may appear after the owner's jobs were removed: what stops it then is its
     # attempt given up in its run directory. The backend writes that itself, and a cleanup
-    # that could not says so; it used to end as if nothing could still run
+    # that could not says so, not as if nothing could still run
     backend, system, clock = scripted
 
     def unanswered(request: JobRequest) -> str:
@@ -1902,8 +1892,8 @@ def test_a_job_given_up_is_never_removed_once_its_id_names_another_attempt_s_job
     scripted: tuple[Any, Scripted, Clock],
 ) -> None:
     # attempt 1 was given up while the batch system could not be reached; it then gave job 1's
-    # id to a job of another attempt. The removal waiting for job 1 used to remove that one: an
-    # id alone named it, and the batch system answered for the job under it now
+    # id to a job of another attempt. The removal waiting for job 1 leaves that one alone: an
+    # id alone does not name it, since the batch system answers for the job under it now
     backend, system, clock = scripted
     first = backend.submit(_attempt(1), Observations())
     system.down = True
@@ -1931,7 +1921,7 @@ def test_a_submission_without_an_answer_that_is_lost_is_given_up_by_the_backend_
 ) -> None:
     # never found for its grace: lost, and its coordinator may never hear of it (its candidate
     # stopped in the same look). The backend gives it up itself, as the loss it is, and says so
-    # at cleanup if it could not; only a cancelled one used to be
+    # at cleanup if it could not, as for a cancelled one
     backend, system, clock = scripted
 
     def unanswered(request: JobRequest) -> str:

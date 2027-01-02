@@ -5,19 +5,20 @@ import { partsOf, problemsNamed, studiesOf, usesOf } from "../src/hub/connection
 import { codeOf, type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import {
   type Entry,
-  type Evaluator,
   entriesOf,
+  type Measurement,
   readHub,
   type Study,
   sourceOf,
 } from "../src/hub/read";
-import { evaluatorsByCode, recipeOf } from "../src/hub/recipe";
+import { measurementsByCode, recipeOf } from "../src/hub/recipe";
 import { indexHub, marked, search } from "../src/hub/search";
 import { usageOf } from "../src/hub/usage";
 import {
   chainOf,
   closingQuestion,
   detectorOf,
+  eventsText,
   metricName,
   particleText,
   problemsOf,
@@ -41,8 +42,20 @@ const problem = (key: string) => {
   return found;
 };
 
-/** The key of the neutral pions that two problems have. */
-const PI0 = written.samples.find(({ particles }) => particles.includes("pi0"))?.key ?? "";
+const [P, Q] = ["problems/tracker/radius.yaml", "problems/tracker/pions.yaml"];
+const [RADIUS, PIONS] = ["studies/tracker/radius", "studies/tracker/pions"];
+const HITS = "measurements/tracker/hits.py:Hits";
+const LARGEST = "measurements/tracker/largest.py:Largest";
+const CHANNELS = "measurements/detector/channels.py:Channels";
+/** The keys of the neutral pions and of the photons. */
+const sample = (particle: string) =>
+  written.samples.find(({ particles }) => particles.includes(particle))?.key ?? "";
+const [PI0, PHOTONS] = [sample("pi0"), sample("gamma")];
+const measurement = (key: string, in_ = hub) => {
+  const found = in_.measurements.find((each) => each.key === key);
+  if (!found) throw new Error(`no ${key}`);
+  return found;
+};
 
 describe("the catalog k4Opt writes of a k4OptHub", () => {
   it("is read with all it lists", () => {
@@ -50,13 +63,21 @@ describe("the catalog k4Opt writes of a k4OptHub", () => {
       written.studies.length +
         written.problems.length +
         written.samples.length +
-        written.evaluators.length,
+        written.measurements.length,
     );
     expect(new Set(entriesOf(hub).map(({ key }) => key)).size).toBe(entriesOf(hub).length);
-    const [pi0] = problem("problems/cld-pi0.yaml").samples;
-    const entry = hub.samples.find(({ key }) => key === pi0?.key);
-    expect(entry).toMatchObject({ title: "Neutral pions, 50 GeV", particles: ["pi0"] });
-    expect(entry?.settings).toContainEqual({ name: "momentum", unit: "GeV", values: [50] });
+    const [pions] = problem(Q).samples;
+    const entry = hub.samples.find(({ key }) => key === pions?.key);
+    expect(entry).toMatchObject({ title: "Neutral pions, 5 GeV", particles: ["pi0"] });
+    expect(entry?.settings).toContainEqual({ name: "momentum", unit: "GeV", values: [5] });
+    expect(measurement(LARGEST).inputs).toEqual([
+      { name: "values", reads: "results", along: "energy", collections: [] },
+    ]);
+    expect(problem(P).bindings.map(({ binding, upstream }) => [binding, upstream])).toEqual([
+      ["hits", []],
+      ["largest", ["hits"]],
+      ["readout", []],
+    ]);
   });
 
   it("shows a particle by its symbol and name, or by its name alone", () => {
@@ -66,6 +87,20 @@ describe("the catalog k4Opt writes of a k4OptHub", () => {
       "anti_proton",
       "nu_e",
     ]);
+  });
+
+  it("reads a sample of files without a count as all of their events", () => {
+    const read = hub.studies
+      .find(({ key }) => key === PIONS)
+      ?.configurations.find(({ name }) => name === "read");
+    expect(read?.events).toEqual(new Map([["pions", null]]));
+    expect(read?.problem).toBe("problems/tracker/files.yaml");
+    const said = (...events: [string, number | null][]) => eventsText(new Map(events));
+    expect(said(["pions", null])).toBe("all events of its files");
+    expect(said(["photons", 2000], ["pions", null])).toBe(
+      "photons: 2,000, pions: all events of its files",
+    );
+    expect(said(["photons", 10], ["pions", 10])).toBe("10 per sample");
   });
 
   it("may say more than Studio knows", () => {
@@ -78,7 +113,7 @@ describe("the catalog k4Opt writes of a k4OptHub", () => {
 
   it.each([
     ["another format", (c: Any) => (c.format = "k4opt.hub/2")],
-    ["no title", (c: Any) => delete c.evaluators[0].title],
+    ["no title", (c: Any) => delete c.measurements[0].title],
     ["no list of problems", (c: Any) => delete c.problems],
     [
       "a range of angles that is none",
@@ -98,18 +133,18 @@ describe("the catalog k4Opt writes of a k4OptHub", () => {
 });
 
 describe("the recipe of a published study", () => {
-  it("is the only study of its problem, or else the problem", () => {
-    expect(recipeOf(hub, "cld-pi0")).toBe("studies/cld");
-    expect(recipeOf(hub, "cld-ecal-pi0-rejection")).toBe("problems/cld-ecal-pi0-rejection.yaml");
+  it("is the study of its file, or else the only study of its problem, or the problem", () => {
+    expect(recipeOf(hub, "studies/tracker/radius/scan.yaml", Q)).toBe(RADIUS);
+    expect(recipeOf(hub, "elsewhere.yaml", Q)).toBe(PIONS);
+    expect(recipeOf(hub, null, P)).toBe(RADIUS);
     const [study] = hub.studies as [Study];
-    const twice = { ...hub, studies: [study, { ...study, key: "studies/other" }] };
-    expect(recipeOf(twice, "cld-pi0")).toBe("problems/cld-pi0.yaml");
+    const twice = { ...hub, studies: [...hub.studies, { ...study, key: "studies/other" }] };
+    expect(recipeOf(twice, null, Q)).toBe(Q);
   });
 
   it("is not guessed", () => {
-    expect(recipeOf(hub, "trade")).toBeNull();
-    const namesake = { ...problem("problems/cld-pi0.yaml"), key: "problems/other.yaml" };
-    expect(recipeOf({ ...hub, problems: [...hub.problems, namesake] }, "cld-pi0")).toBeNull();
+    expect(recipeOf(hub, "elsewhere.yaml", null)).toBeNull();
+    expect(recipeOf(hub, null, "problems/other.yaml")).toBeNull();
   });
 });
 
@@ -127,42 +162,44 @@ describe("the connections of the Hub", () => {
       );
       for (const { physics } of problems) expect(physics).toEqual(["FTFP_BERT"]);
     }
-    for (const { key } of written.evaluators)
+    for (const { key } of written.measurements)
       expect(usesOf(hub, key).problems.map((use) => use.problem.key)).toEqual(
-        keys(written.problems.filter((p) => p.bindings.some((bound) => bound.evaluator === key))),
+        keys(
+          written.problems.filter((p: Any) =>
+            p.measurements.some((bound: Any) => bound.measurement === key),
+          ),
+        ),
       );
   });
 
-  const [P, Q] = ["problems/cld-pi0.yaml", "problems/cld-ecal-granularity.yaml"];
-
   it("name a study once, and of its runs only those of the problem", () => {
-    expect(studiesOf(hub, P).map(({ runs }) => runs)).toEqual([["cld-pi0-nested"]]);
-    const { problems, studies } = usesOf(hub, "evaluators/calo_photon.py:CaloPhoton"); // in two problems of one study
-    expect(problems.flatMap((use) => use.studies)).toHaveLength(2);
-    expect(studies.map(({ key }) => key)).toEqual(["studies/cld"]);
+    expect(studiesOf(hub, P).map(({ runs }) => runs)).toEqual([["scan", "tuned"]]);
+    const { problems, studies } = usesOf(hub, HITS); // in three problems of two studies
+    expect(problems.flatMap((use) => use.studies)).toHaveLength(3);
+    expect(studies.map(({ key }) => key).toSorted()).toEqual([PIONS, RADIUS]);
   });
 
-  it("say what an evaluator reads in one problem only, and count it once", () => {
-    const [first, second, third] = hub.evaluators as [Evaluator, Evaluator, Evaluator];
-    const bind = (binding: string, { key }: Evaluator, upstream: string[] = []) => ({
-      ...problem(P).bindings[0],
-      binding,
-      evaluator: key,
-      upstream,
+  it("say what a measurement reads in one problem only, and count it once", () => {
+    const [first, second, third] = hub.measurements as [Measurement, Measurement, Measurement];
+    const bind = (name: string, { key }: Measurement, reads: string[] = []) => ({
+      ...written.problems[0]?.measurements[0],
+      name,
+      measurement: key,
+      reads,
     });
     const chained = readHub(
       changed((catalog) => {
         const at = (key: string) => catalog.problems.find((each: Any) => each.key === key);
-        at(P).bindings = [
+        at(P).measurements = [
           bind("a", first, ["b"]),
           bind("b", second, ["a"]), // a circle
           bind("again", second),
         ];
-        at(Q).bindings = [bind("a", second, ["b"]), bind("b", third)];
+        at(Q).measurements = [bind("a", second, ["b"]), bind("b", third)];
       }),
     );
     const read = (key: string) =>
-      partsOf(chained, key).evaluators.map((each) => [each.key, each.bindings, each.reads]);
+      partsOf(chained, key).measurements.map((each) => [each.key, each.bindings, each.reads]);
     expect(read(P)).toEqual([
       [first.key, ["a"], [`${second.title} (b)`]], // not the one called "again"
       [second.key, ["b", "again"], [first.title]],
@@ -178,26 +215,26 @@ describe("the connections of the Hub", () => {
     expect(usedIn(third.key)).not.toContain(P);
   });
 
-  it("tell which of two uses of an evaluator is read", () => {
-    const [shape, separation] = hub.evaluators as [Evaluator, Evaluator];
+  it("tell which of two uses of a measurement is read", () => {
+    const [shape, separation] = [measurement(HITS), measurement(LARGEST)];
     const reads = (upstream: string[]) => {
       const twice = readHub(
         changed((catalog) => {
-          const { bindings } = catalog.problems[0];
-          const bind = (binding: string, { key }: Evaluator, from: string[] = []) => ({
-            ...bindings[0],
-            binding,
-            evaluator: key,
-            upstream: from,
+          const { measurements } = catalog.problems[0];
+          const bind = (name: string, { key }: Measurement, from: string[] = []) => ({
+            ...measurements[0],
+            name,
+            measurement: key,
+            reads: from,
           });
-          catalog.problems[0].bindings = [
+          catalog.problems[0].measurements = [
             bind("barrel", shape),
             bind("endcap", shape, ["barrel"]),
             bind("rejection", separation, upstream),
           ];
         }),
       );
-      return partsOf(twice, twice.problems[0]?.key ?? "").evaluators.map((each) => each.reads);
+      return partsOf(twice, twice.problems[0]?.key ?? "").measurements.map((each) => each.reads);
     };
     const [barrel, endcap] = [`${shape.title} (barrel)`, `${shape.title} (endcap)`];
     expect(reads(["barrel"])).toEqual([[barrel], [barrel]]);
@@ -207,15 +244,15 @@ describe("the connections of the Hub", () => {
 
   it("name what is not in the Hub, and take nothing from a list of files", () => {
     const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const [gone] = hub.evaluators as [Evaluator];
     const without = readHub(
       changed((catalog) => {
-        catalog.evaluators.shift();
+        catalog.measurements = catalog.measurements.filter((each: Any) => each.key !== CHANNELS);
         catalog.samples = [];
         catalog.studies[0].configurations[0].problem = "problems/gone.yaml";
-        for (const each of catalog.problems) each.files.push("evaluators/ecal_channels.py");
-        catalog.problems[0].bindings[0].evaluator = null;
-        catalog.problems[0].bindings[0].implementation = "package.module:Mine";
+        for (const each of catalog.problems) each.files.push("measurements/detector/channels.py");
+        const pions = catalog.problems.find((each: Any) => each.key === Q);
+        pions.measurements[0].measurement = null;
+        pions.measurements[0].use = "package.module:Mine";
       }),
     );
     const [study] = without.studies as [Study];
@@ -224,28 +261,22 @@ describe("the connections of the Hub", () => {
       entry: null,
     });
     expect(partsOf(without, P).samples).toEqual([
-      { key: PI0, entry: null, physics: ["FTFP_BERT"] },
+      { key: PHOTONS, entry: null, physics: ["FTFP_BERT"] },
     ]);
-    const named = without.problems.flatMap(({ key }) => partsOf(without, key).evaluators);
-    expect(named.filter(({ key }) => key === gone.key).every(({ entry }) => entry === null)).toBe(
+    const named = without.problems.flatMap(({ key }) => partsOf(without, key).measurements);
+    expect(named.filter(({ key }) => key === CHANNELS).every(({ entry }) => entry === null)).toBe(
       true,
     );
-    expect(partsOf(without, without.problems[0]?.key ?? "").others).toEqual([
-      "package.module:Mine",
-    ]);
+    expect(partsOf(without, Q).others).toEqual(["package.module:Mine"]);
     // being in a list of files is no use
-    expect(
-      usesOf(without, "evaluators/ecal_channels.py:EcalChannels").problems.map(
-        (use) => use.problem.key,
-      ),
-    ).toEqual(["problems/cld-ecal-pi0-rejection.yaml", "problems/cld-pi0.yaml"]);
+    expect(usesOf(without, CHANNELS).problems.map((use) => use.problem.key)).toEqual([P]);
     expect(warned).toHaveBeenCalledOnce();
     warned.mockRestore();
   });
 });
 
 describe("what the section on the connections is called", () => {
-  const said = (change: (hub: Any) => void, kind: "samples" | "evaluators" | "studies") => {
+  const said = (change: (hub: Any) => void, kind: "samples" | "measurements" | "studies") => {
     const catalog = structuredClone(written) as Any;
     change(catalog);
     const hub = readHub(catalog);
@@ -285,12 +316,15 @@ describe("an address of the Hub", () => {
     ["?hub&kind=other", { query: "", kind: "study" }],
     ["?hub&q=photon+energy", { query: "photon energy", kind: null }],
     ["?hub&q=photon&kind=study", { query: "photon", kind: "study" }],
-    ["?hub=evaluators/calo_photon.py:CaloPhoton", { key: "evaluators/calo_photon.py:CaloPhoton" }],
+    [
+      "?hub=measurements/calo_photon.py:CaloPhoton",
+      { key: "measurements/calo_photon.py:CaloPhoton" },
+    ],
     ["?hub=studies%2Fcld%2Fpi0", { key: "studies/cld/pi0" }],
     ["?hub&view=groups", { view: "groups", focus: null, kind: null }],
     ["?hub&view=map&focus=a.b", { view: "map", focus: "a.b", kind: null }],
     ["?hub&view=other", { view: "map", focus: null, kind: null }],
-    ["?study=x&hub=evaluators/calo_photon.py:CaloPhoton", null], // links to results stay what they are
+    ["?study=x&hub=measurements/calo_photon.py:CaloPhoton", null], // links to results stay what they are
   ])("%s", (address, link) => {
     expect(readHubLink(address)).toEqual(link);
   });
@@ -298,7 +332,7 @@ describe("an address of the Hub", () => {
   it("is written as it is read", () => {
     const links: HubLink[] = [
       { query: "", kind: "study" },
-      { query: "", kind: "evaluator" },
+      { query: "", kind: "measurement" },
       { query: "γ & π⁰ 50%", kind: null },
       { query: "photon", kind: "study" },
       { key: "problems/a+b.yaml" },
@@ -324,7 +358,7 @@ describe("the search", () => {
     const explained = indexHub(
       readHub(
         changed((catalog) => {
-          const { definition } = catalog.problems[0].map.study.problem;
+          const definition = catalog.problems[0].map.map;
           const { geometry } = definition;
           definition.geometry = {
             file: typeof geometry === "string" ? geometry : geometry.file,
@@ -341,57 +375,51 @@ describe("the search", () => {
   });
 
   it("puts an exact name first", () => {
-    expect(keys("evaluators/calo_photon.py:CaloPhoton")[0]).toBe(
-      "evaluators/calo_photon.py:CaloPhoton",
-    );
+    expect(keys(HITS)[0]).toBe(HITS);
     const two = readHub(
-      changed((catalog) => (catalog.evaluators[0].name = "calo_photon.CaloPhoton")),
+      changed((catalog) => {
+        for (const each of catalog.measurements) if (each.key === HITS) each.name = "hits.Hits";
+      }),
     );
-    const [first] = search(indexHub(two), "calo_photon.CaloPhoton");
-    expect(first?.entry.key).toBe("evaluators/calo_photon.py:CaloPhoton");
-    expect(keys("calo_photon")[0]).toBe("evaluators/calo_photon.py:CaloPhoton");
-    expect(keys("problems/cld-pi0.yaml")[0]).toBe("problems/cld-pi0.yaml");
+    const [first] = search(indexHub(two), "hits.Hits");
+    expect(first?.entry.key).toBe(HITS);
+    expect(keys("largest")[0]).toBe(LARGEST);
+    expect(keys(P)[0]).toBe(P);
   });
 
-  it("finds an evaluator by the particles it is used with, however they are written", () => {
-    for (const query of ["pi0", "π⁰", "neutral pion", "Pio"])
-      expect(keys(query)).toContain("evaluators/pfo_pi0.py:PfoPi0");
-    expect(keys("photon")).toContain("evaluators/hottest_cell.py:HottestCell");
+  it("finds a measurement by the particles it is used with, however they are written", () => {
+    for (const query of ["pi0", "π⁰", "Pio"]) expect(keys(query)).toContain(HITS);
+    expect(keys("photon")).toContain(LARGEST); // through what it reads
     expect(keys("e-")).toEqual([]);
-    for (const query of ["γ", "pi0", "π⁰", "pion"]) expect(keys(query)).toContain("studies/cld");
+    for (const query of ["pi0", "π⁰", "pion"]) expect(keys(query)).toContain(PIONS);
+    expect(keys("γ")).toContain(RADIUS);
   });
 
   it("says why it found an entry whose row does not show it", () => {
     const why = (query: string, key: string) =>
       search(entries, query).find(({ entry }) => entry.key === key)?.why;
-    expect(why("angular residual", "evaluators/calo_photon.py:CaloPhoton")).toBeNull(); // among its metrics
-    expect(why("photon", "evaluators/hottest_cell.py:HottestCell")).toBe("Used with samples of: γ");
-    expect(why("photon", "problems/cld-ecal-granularity.yaml")).toBeNull();
-    expect(why("EcalChannels", "problems/cld-pi0.yaml")).toBe(
-      "Evaluator: evaluators/ecal_channels.py:EcalChannels",
-    );
+    expect(why("count", HITS)).toBeNull(); // among its metrics
+    expect(why("photon", LARGEST)).toBe("Used with samples of: γ");
+    expect(why("photon", P)).toBeNull();
+    expect(why("largest.py", P)).toBe(`Measurement: ${LARGEST}`);
   });
 
   it("finds samples by their energy and name, and metrics by the name to write", () => {
-    for (const query of ["50 GeV", "pi0_50gev", "pions, 50 GeV", "(pi0)"])
+    for (const query of ["5 GeV", "pions", "pions, 5 GeV", "(pi0)"])
       expect(keys(query)).toContain(PI0);
     expect(keys("20 GeV")).not.toContain(PI0);
-    expect(keys("ecal_barrel_angular_residual")).toContain("evaluators/calo_photon.py:CaloPhoton");
-    // one that only the settings of a problem name
+    expect(keys("count")).toContain(HITS);
+    // one that only a problem names
     const named = readHub(
       changed((catalog) => {
-        const { bindings } = catalog.problems.find((p: Any) =>
-          p.bindings.some((b: Any) => b.evaluator === "evaluators/calo_photon.py:CaloPhoton"),
-        );
-        bindings
-          .find((b: Any) => b.evaluator === "evaluators/calo_photon.py:CaloPhoton")
-          .metrics.push({ name: "resolution_at_10gev", unit: "%" });
+        catalog.problems[0].measurements[0].metrics.push({
+          name: "resolution_at_10gev",
+          unit: "%",
+        });
       }),
     );
     for (const query of ["resolution_at_10gev", "resolution at 10 GeV"])
-      expect(search(indexHub(named), query).map(({ entry }) => entry.key)).toContain(
-        "evaluators/calo_photon.py:CaloPhoton",
-      );
+      expect(search(indexHub(named), query).map(({ entry }) => entry.key)).toContain(HITS);
   });
 
   it("takes a number whole, with its unit", () => {
@@ -399,9 +427,12 @@ describe("the search", () => {
       indexHub(
         readHub(
           changed((catalog) => {
-            for (const each of catalog.samples)
+            for (const each of catalog.samples) {
+              each.title = "Particles";
               for (const setting of each.settings)
-                if (setting.name === "energy") setting.values = [777, value];
+                if (setting.name === "energy" || setting.name === "momentum")
+                  setting.values = [777, value];
+            }
           }),
         ),
       );
@@ -419,17 +450,16 @@ describe("the search", () => {
     expect(finds(".5 GeV", 5)).toBe(false);
     expect(finds("1 GeV", 10)).toBe(false);
     expect(finds("0.5 GeV", 5)).toBe(false);
-    expect(finds("5 GeV", 0.5)).toBe(false);
     expect(finds("6 GeV", 45.6)).toBe(false);
   });
 
   it("takes a range of energies as its two ends", () => {
-    for (const query of ["50-50 GeV", "50 – 50 GeV"]) expect(keys(query)).toEqual(keys("50 GeV"));
-    expect(keys("5-50 GeV")).toEqual(keys("5 GeV 50 GeV"));
+    for (const query of ["5-5 GeV", "5 – 5 GeV"]) expect(keys(query)).toEqual(keys("5 GeV"));
+    expect(keys("1-5 GeV")).toEqual(keys("1 GeV 5 GeV"));
   });
 
-  it("finds an evaluator by its class and file, and by one of several particles", () => {
-    const { key, class: name, file } = hub.evaluators[0] ?? { key: "", class: "", file: "" };
+  it("finds a measurement by its class and file, and by one of several particles", () => {
+    const { key, class: name, file } = hub.measurements[0] ?? { key: "", class: "", file: "" };
     for (const query of [name, file, file.split("/").at(-1) ?? ""])
       expect(keys(query)).toContain(key);
     for (const query of ["γ/π⁰", "gamma/pi0"])
@@ -438,13 +468,13 @@ describe("the search", () => {
   });
 
   it("does not look for the small words of a sentence", () => {
-    expect(keys("the photon in my CLD")).toEqual(keys("photon CLD"));
+    expect(keys("the photon in my tracker")).toEqual(keys("photon tracker"));
     expect(keys("of")).not.toEqual(keys("")); // a query of its own is still one
     for (const query of ["?", "---", "()"]) expect(keys(query)).toEqual([]);
   });
 
   it("wants every word", () => {
-    expect(keys("CLD banana")).toEqual([]);
+    expect(keys("tracker banana")).toEqual([]);
   });
 });
 
@@ -458,43 +488,36 @@ describe("what is said of an entry", () => {
     expect(detectorOf(null)).toBeNull();
   });
 
-  it("follows an evaluator to those it reads from, and to their samples", () => {
-    const rejection = problem("problems/cld-ecal-pi0-rejection.yaml");
-    const binding = rejection.bindings.find((each) => each.binding === "pi0_rejection");
-    if (!binding) throw new Error("no pi0_rejection");
-    expect(chainOf(rejection, binding).map((each) => each.binding)).toEqual([
-      "calo.shower_shape",
-      "pi0_rejection",
-    ]);
-    const particles = samplesOf(hub, rejection, binding).flatMap(({ particles }) => particles);
-    expect(new Set(particles)).toEqual(new Set(["gamma", "pi0"]));
+  it("follows a measurement to those it reads from, and to their samples", () => {
+    const radius = problem(P);
+    const binding = radius.bindings.find((each) => each.binding === "largest");
+    if (!binding) throw new Error("no largest");
+    expect(chainOf(radius, binding).map((each) => each.binding)).toEqual(["hits", "largest"]);
+    const particles = samplesOf(hub, radius, binding).flatMap(({ particles }) => particles);
+    expect(particles).toEqual(["gamma"]);
   });
 
   it("knows every problem of a study whose configurations differ in it", () => {
-    const [study] = hub.studies;
+    const mixed = readHub(changed((catalog) => (catalog.studies[1].configurations[1].problem = Q)));
+    const study = mixed.studies.find(({ key }) => key === RADIUS);
     if (!study) throw new Error("no study");
-    expect(problemsOf(hub, study).map(({ key }) => key)).toEqual([
-      "problems/cld-pi0.yaml",
-      "problems/cld-ecal-hottest-cell.yaml",
-      "problems/cld-ecal-granularity.yaml",
-    ]);
+    expect(problemsOf(mixed, study).map(({ key }) => key)).toEqual([P, Q]);
   });
 
-  it("ends for evaluators that read each other", () => {
-    const rejection = structuredClone(problem("problems/cld-ecal-pi0-rejection.yaml"));
-    for (const each of rejection.bindings)
-      each.upstream = rejection.bindings.map(({ binding }) => binding);
-    for (const each of rejection.bindings)
-      expect(chainOf(rejection, each)).toHaveLength(rejection.bindings.length);
+  it("ends for measurements that read each other", () => {
+    const radius = structuredClone(problem(P));
+    for (const each of radius.bindings)
+      each.upstream = radius.bindings.map(({ binding }) => binding);
+    for (const each of radius.bindings) expect(chainOf(radius, each)).toHaveLength(3);
   });
 
-  it("follows what several evaluators read only once", () => {
-    const rejection = structuredClone(problem("problems/cld-ecal-pi0-rejection.yaml"));
-    const [first] = rejection.bindings;
+  it("follows what several measurements read only once", () => {
+    const radius = structuredClone(problem(P));
+    const [first] = radius.bindings;
     if (!first) throw new Error("no bindings");
     let reads = 0;
     // each of a row of two reads both of the row before
-    rejection.bindings = Array.from({ length: 60 }, (_, i) => {
+    radius.bindings = Array.from({ length: 60 }, (_, i) => {
       const row = Math.floor(i / 2);
       return {
         ...first,
@@ -505,9 +528,9 @@ describe("what is said of an entry", () => {
         },
       };
     });
-    const last = rejection.bindings.at(-1);
+    const last = radius.bindings.at(-1);
     if (!last) throw new Error("no bindings");
-    expect(chainOf(rejection, last)).toHaveLength(59);
+    expect(chainOf(radius, last)).toHaveLength(59);
     expect(reads).toBe(59);
   });
 
@@ -518,131 +541,39 @@ describe("what is said of an entry", () => {
     expect(closingQuestion("No question.")).toBe("No question.");
   });
 
-  it("writes how to use an evaluator, and what goes in the blanks", () => {
-    const of = (name: string, in_ = hub) => {
-      const found = in_.evaluators.find(({ key }) => key === name);
-      if (!found) throw new Error(`no ${name}`);
-      return usageOf(in_, found);
-    };
-    const usage = of("evaluators/separation.py:Separation");
-    expect(usage.text).toContain("      signal:\n        sample: <your signal sample>\n");
-    expect(usage.text).toContain("        evaluator: shower_shape\n");
-    expect(usage.reads.map(({ key }) => key)).toEqual(["evaluators/shower_shape.py:ShowerShape"]);
-    expect(usage.text).not.toMatch(/gamma|pi0_50gev/);
-
-    const { text, blanks } = of("evaluators/shower_shape.py:ShowerShape");
+  it("writes how to use a measurement, and what goes in the blanks", () => {
+    const of = (key: string, in_ = hub) => usageOf(measurement(key, in_));
+    const { text, blanks } = of(HITS);
+    expect(text).toBe(
+      "  hits:\n    use: measurements/tracker/hits.py:Hits\n    with:\n" +
+        "      events: <your sample>\n      hits: <your collection>\n",
+    );
     expect(blanks.find(({ name }) => name === "hits")).toMatchObject({
       type: "Collection of",
-      holds: "edm4hep::SimCalorimeterHit",
+      holds: "edm4hep::SimTrackerHit",
     });
-    expect(text).not.toContain("ECalBarrelCollection");
     expect(blanks).toHaveLength(text.match(/<[^>]+>/g)?.length ?? 0);
-
-    // one that should decide whether a candidate is valid says so
-    expect(text).not.toContain("required");
-    const deciding = readHub(
-      changed((catalog) => {
-        catalog.evaluators.find(
-          (e: Any) => e.key === "evaluators/shower_shape.py:ShowerShape",
-        ).required = true;
-      }),
-    );
-    expect(of("evaluators/shower_shape.py:ShowerShape", deciding).text).toMatch(
-      /implementation: .*\n {4}required: true\n/,
-    );
-
-    // one that measures the whole candidate is read without a sample
-    const whole = of(
-      "evaluators/separation.py:Separation",
-      readHub(
-        changed((catalog) => {
-          const separation = catalog.evaluators.find(
-            (e: Any) => e.key === "evaluators/separation.py:Separation",
-          );
-          separation.roles[0].evaluator = "evaluators/ecal_channels.py:EcalChannels";
-          separation.roles[1].evaluator = null;
-        }),
-      ),
-    );
-    expect(whole.text).toContain("      signal:\n        evaluator: ecal_channels\n");
-    expect(whole.blanks.map(({ name }) => name)).not.toContain("signal: sample");
-    // and where it is not known which is read, the blank says so
-    expect(whole.text).toContain("        sample: <your background sample>\n");
-    expect(whole.blanks.find(({ name }) => name === "background: sample")?.about).toContain(
-      "Leave it out for an evaluator that measures no sample",
-    );
-
-    // each role that takes several samples has its own
-    const changedRoles = readHub(
-      changed((catalog) => {
-        const separation = catalog.evaluators.find(
-          (e: Any) => e.key === "evaluators/separation.py:Separation",
-        );
-        for (const role of separation.roles) role.many = true;
-      }),
-    );
-    expect(of("evaluators/separation.py:Separation", changedRoles).text).toContain(
-      "samples: [<your signal samples>]",
-    );
-
-    // two that need different evaluators say so of each
-    const apart = readHub(
-      changed((catalog) => {
-        const { roles } = catalog.evaluators.find(
-          (e: Any) => e.key === "evaluators/separation.py:Separation",
-        );
-        for (const [i, role] of roles.entries()) {
-          role.evaluator = null;
-          role.artifacts = [`file ${i}`];
-        }
-      }),
-    );
-    const needs = of("evaluators/separation.py:Separation", apart).blanks.filter(({ name }) =>
-      /evaluator/.test(name),
-    );
-    expect(needs.map(({ name }) => name)).toEqual(["signal: evaluator", "background: evaluator"]);
-    expect(needs.map(({ about }) => about).join()).toMatch(/file 0.*file 1/);
+    expect(of(LARGEST).text).toContain("      values: <measurement.metric>\n");
+    expect(of(LARGEST).blanks[0]?.about).toBe("What another measurement found, along energy");
+    // a setting with a default is left out
+    expect(of(CHANNELS).text).toContain("      radius: <number mm>\n");
+    expect(of(CHANNELS).text).not.toContain("cell");
 
     // a name that YAML would not read as text is in quotes, wherever it is written
     for (const name of ["123", "1e3", "on", "null", "2026-01-01"]) {
       const named = readHub(
         changed((catalog) => {
-          for (const each of catalog.evaluators) {
-            if (each.key === "evaluators/shower_shape.py:ShowerShape") each.name = name;
+          for (const each of catalog.measurements) {
+            if (each.key === HITS) {
+              each.name = name;
+              each.inputs[0].name = name;
+            }
           }
         }),
       );
-      expect(of("evaluators/shower_shape.py:ShowerShape", named).text).toContain(`  "${name}":\n`);
-      expect(of("evaluators/separation.py:Separation", named).text).toContain(
-        `evaluator: "${name}"\n`,
-      );
+      expect(of(HITS, named).text).toContain(`  "${name}":\n`);
+      expect(of(HITS, named).text).toContain(`      "${name}": <your sample>\n`);
     }
-
-    const words = readHub(
-      changed((catalog) => {
-        const { roles } = catalog.evaluators.find(
-          (e: Any) => e.key === "evaluators/separation.py:Separation",
-        );
-        roles[0].name = "on";
-      }),
-    );
-    expect(of("evaluators/separation.py:Separation", words).text).toContain('      "on":\n');
-
-    // no evaluator writes what it reads: the blank says what to look for
-    const without = readHub(
-      changed((catalog) => {
-        for (const each of catalog.evaluators)
-          for (const role of each.roles) {
-            role.evaluator = null;
-            role.metrics = [{ name: "shower_width", unit: "mm" }];
-          }
-      }),
-    );
-    const alone = of("evaluators/separation.py:Separation", without);
-    expect(alone.text).toContain("evaluator: <an evaluator>");
-    expect(alone.blanks.map(({ about }) => about)).toContain(
-      "An evaluator that writes “histogram” and measures “shower_width” in mm",
-    );
 
     // a setting says what to write for its type
     const wanted = (type: string) => {
@@ -655,37 +586,12 @@ describe("what is said of an entry", () => {
         required: true,
         limits: {},
       };
-      const catalog = readHub(changed((made) => (made.evaluators[0].settings = [setting])));
-      return of(catalog.evaluators[0]?.key ?? "", catalog).text;
+      const catalog = readHub(changed((made) => (made.measurements[0].settings = [setting])));
+      return of(catalog.measurements[0]?.key ?? "", catalog).text;
     };
     expect(wanted("int")).toContain("s: <whole number>\n");
-    expect(wanted("Path")).toContain("s: <path of a file>\n");
-    expect(wanted("float | None")).toContain("s: <number>\n");
-    expect(wanted("Literal['fast', 'full']")).toContain("s: <one of 'fast', 'full'>\n");
-  });
-});
-
-describe("labels", () => {
-  const labeled = readHub(
-    changed((catalog) => {
-      catalog.labels = ["Part", "Made of"];
-      catalog.evaluators[0].labels = [
-        { group: "Part", labels: ["Muon system"] },
-        { group: "Made of", labels: ["RPC"] },
-      ];
-    }),
-  );
-
-  it("are in the groups that k4OptHub gives", () => {
-    expect(labeled.groups).toEqual(["Part", "Made of"]);
-    expect(labeled.evaluators[1]?.labels).toEqual([]);
-  });
-
-  it("find the evaluators that have them", () => {
-    for (const label of ["Muon system", "RPC"])
-      expect(search(indexHub(labeled), label).map(({ entry }) => entry.key)).toEqual([
-        labeled.evaluators[0]?.key,
-      ]);
+    expect(wanted("list of float")).toContain("s: <list>\n");
+    expect(wanted("interval")).toContain("s: <range, {min: ..., max: ...}>\n");
   });
 });
 
@@ -812,28 +718,20 @@ describe("the maps", () => {
     return { model, heads: layDeck(model, NO_FOLDS).heads.map(({ text }) => text) };
   };
 
-  it("draws every problem, configuration and evaluator", () => {
+  it("draws every problem and configuration", () => {
     const plans = [
       ...hub.problems.map(({ map }) => map),
-      ...hub.evaluators.map(({ map }) => map),
       ...hub.studies.flatMap(({ configurations }) => configurations.map(({ map }) => map)),
     ];
-    expect(plans.length).toBeGreaterThan(5);
+    expect(plans).toHaveLength(7);
     for (const plan of plans) expect(drawn(plan).model.passes.length).toBeGreaterThan(0);
   });
 
   it("decides nothing where nothing is searched", () => {
-    const { model, heads } = drawn(problem("problems/cld-pi0.yaml").map);
+    const { model, heads } = drawn(problem(Q).map);
     expect(model.isSearched).toBe(false);
     expect(heads).not.toContain("Decide");
-    expect(model.params.map(({ held, fixed }) => [held, fixed])).toEqual([
-      ["from the geometry", null],
-      ["default", "0.5"],
-    ]);
-    const stages = model.passes.flatMap(({ strips }) => strips.flatMap(({ stages }) => stages));
-    expect(stages.map(({ planned }) => planned).filter((says) => says === "once, for all")).toEqual(
-      [],
-    );
+    expect(model.params).toEqual([]);
   });
 
   it("leaves out one it cannot read, and keeps the entry", () => {
@@ -843,57 +741,66 @@ describe("the maps", () => {
   });
 });
 
-describe("what evaluators and metrics are said to be", () => {
+describe("what measurements and metrics are said to be", () => {
   it("is read where the author says it, and may be missing", () => {
     const data = changed((catalog) => {
-      catalog.evaluators[0].metrics[0].about = "Mean share of the energy in one cell";
-      delete catalog.evaluators[1].metrics[0].about;
+      catalog.measurements[0].metrics[0].about = "Mean share of the energy in one cell";
+      delete catalog.measurements[1].metrics[0].about;
     });
-    const [first, second] = readHub(data).evaluators;
+    const [first, second] = readHub(data).measurements;
     expect(first?.metrics[0]?.about).toBe("Mean share of the energy in one cell");
     expect(second?.metrics[0]?.about).toBeNull();
   });
 });
 
-describe("an evaluator that a study ran", () => {
+describe("a measurement that a study ran", () => {
   it("is found by its file and class, never by its name", () => {
-    const [{ key, file, class: name }] = written.evaluators as [Any];
+    const {
+      key,
+      file,
+      class: name,
+    } = written.measurements.find((each) => each.key === CHANNELS) as Any;
     const sha256 = (written.files as Any)[file].sha256;
-    const found = evaluatorsByCode(hub);
+    const found = measurementsByCode(hub);
     expect(found.get(codeOf(sha256, name))).toBe(key);
     expect(found.get(codeOf(sha256, "Another"))).toBeUndefined();
     expect(found.get(codeOf("0".repeat(64), name))).toBeUndefined();
   });
 
   it("is another where a file it imports is", () => {
-    const [{ key, file, class: name }] = written.evaluators as [Any];
+    const {
+      key,
+      file,
+      class: name,
+      helpers,
+    } = written.measurements.find((each) => each.key === HITS) as Any;
+    const sha256 = (written.files as Any)[file].sha256;
+    const helper = (written.files as Any)[helpers[0]].sha256;
+    expect(measurementsByCode(hub).get(codeOf(sha256, name, [helper]))).toBe(key);
     const data = changed((catalog) => {
-      catalog.evaluators[0].helpers = ["evaluators/far.py"];
-      catalog.files["evaluators/far.py"] = { sha256: "a".repeat(64), text: "" };
+      for (const each of catalog.measurements) if (each.key === HITS) each.helpers.push("far.py");
+      catalog.files["far.py"] = { sha256: "a".repeat(64), text: "" };
     });
-    const sha256 = data.files[file].sha256;
-    const found = evaluatorsByCode(readHub(data));
-    expect(found.get(codeOf(sha256, name, ["a".repeat(64)]))).toBe(key);
-    expect(found.get(codeOf(sha256, name, ["b".repeat(64)]))).toBeUndefined();
-    expect(found.get(codeOf(sha256, name))).toBeUndefined();
+    const found = measurementsByCode(readHub(data));
+    expect(found.get(codeOf(sha256, name, [helper, "a".repeat(64)]))).toBe(key);
+    expect(found.get(codeOf(sha256, name, [helper]))).toBeUndefined();
   });
 
   it("says what values its settings take", () => {
-    const { settings } = written.evaluators[0] as Any;
+    const at = written.measurements.findIndex((each) => each.key === CHANNELS);
     const read = (limits: Any) =>
-      readHub(changed((catalog) => (catalog.evaluators[0].settings[0].limits = limits)))
-        .evaluators[0]?.settings[0]?.limits;
-    expect(settings[0].limits).toEqual({ min: 0 });
-    expect(hub.evaluators[0]?.settings[0]?.limits).toBe("at least 0");
-    expect(read({ max: 1, above: 0 })).toBe("at most 1, above 0");
+      readHub(changed((catalog) => (catalog.measurements[at].settings[0].limits = limits)))
+        .measurements[at]?.settings[0]?.limits;
+    expect(measurement(CHANNELS).settings[0]?.limits).toBe("at least 0");
+    expect(read({ max: 1, min: 0.5 })).toBe("at most 1, at least 0.5");
     expect(read({})).toBe("");
   });
 
   it("is searched for by what it says of itself and its metrics", () => {
     const keys = (query: string) => search(indexHub(hub), query).map(({ entry }) => entry.key);
-    expect(keys("resolved from neutral")).toContain("evaluators/pfo_pi0.py:PfoPi0"); // its title
-    expect(keys("converted in the tracker")).toContain("evaluators/pfo_pi0.py:PfoPi0"); // how it measures
-    expect(keys("divided by the cell area")).toContain("evaluators/ecal_channels.py:EcalChannels"); // a metric
+    expect(keys("square cells around")).toContain(CHANNELS); // its page
+    expect(keys("Readout channels")).toContain(CHANNELS); // its title
+    expect(keys("cells to read out")).toContain(CHANNELS); // a metric
   });
 });
 

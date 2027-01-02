@@ -18,11 +18,10 @@ const TOP: string = study.study.id;
 /** What k4opt says `trial` of the study the trials `path` lead to measured. */
 const cellsHit = (path: number[], trial: number): string =>
   path.reduce((at, number) => at.trials[number].inner, expected).trials[trial].objectives[
-    "Cells hit"
+    "ecal_barrel.mean_hit_cells"
   ].text;
 /** The id of the study the trials `path` lead to. */
-const idOf = (...path: number[]): string =>
-  path.reduce((at, number) => at.trials[number].inner, study).study.id;
+const idOf = (...path: number[]): string => [TOP, ...path].join("-");
 const address = (path: number[], trial?: number, snapshot = SNAPSHOT) =>
   `./?study=${TOP}&snapshot=${snapshot.slice(0, 16)}${path.length > 0 ? `&inner=${idOf(...path)}` : ""}${
     trial === undefined ? "" : `&trial=${trial}`
@@ -32,7 +31,7 @@ const address = (path: number[], trial?: number, snapshot = SNAPSHOT) =>
  * asked for. */
 async function publish(page: Page, bytes = file("../tests/fixtures/nested.json")) {
   const sha256 = snapshotOf(bytes);
-  const { title } = study.study.about;
+  const { title } = study.study;
   const entry = { ...quickstart, id: TOP, name: study.study.name, title, snapshot: { sha256 } };
   const published = { ...quickstart, published: "2026-12-01T12:00:00+00:00" };
   const catalog = {
@@ -141,7 +140,7 @@ test("the trials 0 of two inner studies are two trials, each with its own values
   await expect(crumbs(page)).toContainText("Barrel radius 200 mm");
   await row(page, 0).click();
   await isAt(page, [0], 0);
-  await expect(measured(page, "Cells hit")).toHaveText(cellsHit([0], 0));
+  await expect(measured(page, "ecal_barrel.mean_hit_cells")).toHaveText(cellsHit([0], 0));
   await row(page, 1).click();
   const mark = points(page).first(); // the marks: trial 0, then the front, on top
   // Plotly's click is on what it last found under the pointer, which it looks for as that moves
@@ -159,10 +158,10 @@ test("the trials 0 of two inner studies are two trials, each with its own values
   await shows(page, [1], 0);
   await isAt(page, [1], 0);
   await expect(crumbs(page)).toContainText("Barrel radius 300 mm");
-  await expect(measured(page, "Cells hit")).toHaveText(cellsHit([1], 0));
+  await expect(measured(page, "ecal_barrel.mean_hit_cells")).toHaveText(cellsHit([1], 0));
   await page.reload();
   await shows(page, [1], 0);
-  await expect(measured(page, "Cells hit")).toHaveText(cellsHit([1], 0));
+  await expect(measured(page, "ecal_barrel.mean_hit_cells")).toHaveText(cellsHit([1], 0));
 });
 
 test("a plot left while the pointer is on the selected trial looks for no mark any more", async ({
@@ -207,13 +206,17 @@ test("what the optimization selected stays so, and its two measurements apart", 
 }) => {
   await publish(page);
   await page.goto(address([], 0));
-  await expect(measured(page, "Cells hit")).toHaveText(cellsHit([], 0));
-  await expect(measured(page, "Cells hit, when chosen")).toHaveText(cellsHit([0], 1));
+  await expect(measured(page, "ecal_barrel.mean_hit_cells")).toHaveText(cellsHit([], 0));
+  await expect(measured(page, "ecal_barrel.mean_hit_cells, when chosen")).toHaveText(
+    cellsHit([0], 1),
+  );
   await explore(page).click();
   const role = inspector(page).locator(".role");
   await expect(role).toContainText("Chosen as the best settings for trial 0");
-  await expect(measured(page, "Cells hit")).toHaveText(cellsHit([0], 1));
-  await expect(measured(page, "Cells hit, on independent events")).toHaveText(cellsHit([], 0));
+  await expect(measured(page, "ecal_barrel.mean_hit_cells")).toHaveText(cellsHit([0], 1));
+  await expect(measured(page, "ecal_barrel.mean_hit_cells, on independent events")).toHaveText(
+    cellsHit([], 0),
+  );
   await expect(row(page, 1)).toContainText("used for trial 0");
 
   await row(page, 0).click(); // looked at, not selected by the optimization
@@ -223,7 +226,7 @@ test("what the optimization selected stays so, and its two measurements apart", 
   await up(page).click();
   await shows(page, [], 0);
   await expect(inspector(page)).toContainText("The best (trial 1 of them) is used here");
-  await expect(measured(page, "Cells hit")).toHaveText(cellsHit([], 0));
+  await expect(measured(page, "ecal_barrel.mean_hit_cells")).toHaveText(cellsHit([], 0));
 
   await explore(page).click(); // back to the one looked at last
   await shows(page, [0], 0);
@@ -236,7 +239,7 @@ test("each level is found as it was left, also with its trial filtered out", asy
   await publish(page);
   await page.goto(address([], 1));
   await page.getByLabel("Horizontal axis").selectOption({ label: "Barrel radius [mm]" });
-  await page.getByLabel("Color").selectOption({ label: "by Cells hit" });
+  await page.getByLabel("Color").selectOption({ label: "by ecal_barrel.mean_hit_cells" });
   await page.getByRole("button", { name: /^no result/ }).click();
   await keep(page, "Barrel radius", "", "250");
   await page.getByLabel("Show excluded trials").uncheck();
@@ -267,7 +270,7 @@ test("each level is found as it was left, also with its trial filtered out", asy
   await expect(matches(page)).toHaveText("All 2 trials"); // no cut of the level above
   await expect(page.getByLabel("Color")).toHaveValue("");
   await page.getByRole("tab", { name: "Parallel coordinates" }).click();
-  await keep(page, "Cells hit", "25", "");
+  await keep(page, "ecal_barrel.mean_hit_cells", "25", "");
   await expect(matches(page)).toHaveText("1 of 2 trials match");
   await expect(inspector(page)).toContainText("Does not match the filter.");
   await up(page).click();
@@ -404,23 +407,11 @@ test("a link to what is not there shows nothing in its place", async ({ page }) 
     await expect(page.locator(".start")).toBeVisible();
   }
   await page.getByRole("link", { name: "All studies" }).click();
-  await page.getByRole("link", { name: study.study.about.title }).click();
+  await page.getByRole("link", { name: study.study.title }).click();
   await toResults(page);
   await shows(page, [], 1);
   await expect(alert).toHaveCount(0);
   problems.length = 0; // the browser's own words on the 404
-});
-
-test("a file of two studies with one id is refused, not guessed at", async ({ page }) => {
-  const twice = structuredClone(study);
-  const [first, second] = twice.trials[0].inner.trials;
-  second.inner.study.id = first.inner.study.id;
-  second.selected.study = first.inner.study.id;
-  const bytes = Buffer.from(JSON.stringify(twice));
-  await publish(page, bytes);
-  await page.goto(address([0, 0], 0, snapshotOf(bytes)));
-  await expect(page.getByRole("alert")).toContainText("two of its studies have the id");
-  await expect(page.locator("main.study")).toHaveCount(0);
 });
 
 test("Back and Forward while another study is on its way show what the address names", async ({
@@ -457,7 +448,7 @@ test("Back and Forward while another study is on its way show what the address n
     history.back(); // twice at once
     history.back();
   });
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(study.study.about.title);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(study.study.title);
   await expect.poll(() => new URL(page.url()).searchParams.get("inner")).toBeNull();
   await shows(page, [], 1);
 });
@@ -482,7 +473,7 @@ test("a private file is gone through without a trace, and the next one starts wh
   await keep(page, "Barrel radius", "", "250");
   await explore(page).click();
   await shows(page, [1], 0);
-  await keep(page, "Cells hit", "25", "");
+  await keep(page, "ecal_barrel.mean_hit_cells", "25", "");
   await row(page, 1).click();
   await explore(page).click();
   await shows(page, [1, 1], 0);
@@ -495,7 +486,7 @@ test("a private file is gone through without a trace, and the next one starts wh
   expect(asked).toEqual([]);
 
   const again = structuredClone(study); // the same ids, another measurement
-  again.trials[1].inner.trials[0].assessment.objectives[0].value = 12;
+  again.candidates[1].inner.candidates[0].objectives[0].value = 12;
   await explore(page).click();
   await page.getByRole("tab", { name: "Parallel coordinates" }).click();
   await openFile(page, again);
@@ -505,7 +496,7 @@ test("a private file is gone through without a trace, and the next one starts wh
   await explore(page).click();
   await shows(page, [1], 0); // not trial 1, looked at last in the file before
   await expect(matches(page)).toHaveText("All 2 trials");
-  await expect(measured(page, "Cells hit")).toHaveText(/^12 ± /);
+  await expect(measured(page, "ecal_barrel.mean_hit_cells")).toHaveText(/^12 ± /);
   expect(asked).toEqual([]);
 });
 
@@ -548,13 +539,20 @@ test("settings chosen by what the trial has no objective of are compared with no
   page,
 }) => {
   const apart = structuredClone(study);
-  apart.study.optimization.objectives.shift(); // Cells hit, by which the settings are chosen
-  for (const { assessment } of apart.trials) assessment?.objectives.shift();
+  apart.objectives.shift(); // ecal_barrel.mean_hit_cells, by which the settings are chosen
+  for (const trial of apart.candidates) {
+    trial.objectives.shift();
+    trial.measured = trial.measured.filter((m: { name: string }) => !m.name.endsWith("hit_cells"));
+  }
   await openFile(page, apart);
   await row(page, 0).click();
-  await expect(measured(page, "Cells hit")).toHaveCount(0);
-  await expect(measured(page, "Cells hit, when chosen")).toHaveText(cellsHit([0], 1));
-  await expect(inspector(page)).toContainText("Cells hit, which is not an objective of this trial");
+  await expect(measured(page, "ecal_barrel.mean_hit_cells")).toHaveCount(0);
+  await expect(measured(page, "ecal_barrel.mean_hit_cells, when chosen")).toHaveText(
+    cellsHit([0], 1),
+  );
+  await expect(inspector(page)).toContainText(
+    "ecal_barrel.mean_hit_cells, which is not an objective of this trial",
+  );
   await expect(inspector(page)).not.toContainText("can differ");
   await explore(page).click();
   await shows(page, [0], 1);
@@ -567,20 +565,20 @@ test("settings chosen by what the trial has no objective of are compared with no
 test("a search that was interrupted or found nothing says so", async ({ page }) => {
   const stopped = structuredClone(study);
   const running = {
-    ...{ status: "running", outcome: "running", pareto: false, assessment: null, record: null },
-    ...{ elapsed_seconds: null, message: null, tasks: {}, selected: null },
+    ...{ outcome: "failed", best: false, objectives: [], limits: [], measured: [], tasks: [] },
+    ...{ seconds: null, why: null, selected: null },
   };
-  const [first, second] = stopped.trials;
+  const [first, second] = stopped.candidates;
   Object.assign(first, running, { inner: null });
   Object.assign(second, running);
-  second.inner.trials = [];
+  second.inner.candidates = [];
   second.inner.outcomes = {};
   await openFile(page, stopped);
   await expect(inspector(page)).toContainText("No settings are recorded as tried for this trial.");
   await expect(explore(page)).toHaveCount(0);
 
   await row(page, 1).click();
-  await expect(inspector(page)).toContainText("0 settings tried so far.");
+  await expect(inspector(page)).toContainText("0 settings tried. None of them could be used.");
   await explore(page).click();
   await expect(inspector(page)).toContainText("No trial of this study is recorded yet.");
   await expect(matches(page)).toHaveText("All 0 trials");
@@ -588,9 +586,11 @@ test("a search that was interrupted or found nothing says so", async ({ page }) 
   await up(page).click();
 
   await row(page, 2).click(); // unscored
-  await expect(inspector(page)).toContainText("none of them feasible");
+  await expect(inspector(page)).toContainText("None of them could be used");
   await explore(page).click();
-  await expect(inspector(page).locator(".role")).toContainText("None of its settings is feasible");
+  await expect(inspector(page).locator(".role")).toContainText(
+    "None of its settings could be used",
+  );
   await explore(page).click();
   await shows(page, [2, 0], 0);
   await expect(inspector(page)).toContainText("violated");
@@ -638,14 +638,11 @@ test("a long table that scrolls leaves the keyboard on the settings of a trial s
   page,
 }) => {
   const long = structuredClone(study);
-  const [plain, nested] = long.trials;
-  long.trials = Array.from({ length: 300 }, (_, number) =>
+  const [plain, nested] = long.candidates;
+  long.candidates = Array.from({ length: 300 }, (_, number) =>
     number === 40 ? nested : { ...plain, number, inner: null, selected: null },
   );
   nested.number = 40;
-  const { inner } = nested;
-  Object.assign(inner.study.scope, { parent: { study: TOP, trial: 40 }, path: [40] });
-  for (const each of inner.trials) each.inner.study.scope.path = [40, each.number];
   await openFile(page, long);
   const table = page.getByRole("region", { name: "Trials" });
   await table.evaluate((view) => view.scrollTo(0, 30 * 32));
@@ -659,26 +656,6 @@ test("a long table that scrolls leaves the keyboard on the settings of a trial s
   await expect(table).toBeFocused();
 });
 
-test("an image of an inner study says which one it is", async ({ page }) => {
-  await openFile(page, study);
-  /** How much higher the image is than the plot. */
-  const beyond = async () => {
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download as PNG" }).click(),
-    ]);
-    const height = readFileSync(await download.path()).readUInt32BE(20) / 2;
-    return Math.round(height - ((await page.locator(".plot").boundingBox())?.height ?? 0));
-  };
-  await explore(page).click();
-  await expect(points(page)).toHaveCount(2);
-  const within = await beyond();
-  await openFile(page, study.trials[1].inner); // the same one, as a file of its own
-  await expect(crumbs(page)).toHaveCount(0);
-  await expect(points(page)).toHaveCount(2);
-  expect(within - (await beyond())).toBe(16); // a line more below the plot
-});
-
 test("the map and its heading are of the whole study, also from within the settings of a trial", async ({
   page,
 }) => {
@@ -687,7 +664,7 @@ test("the map and its heading are of the whole study, also from within the setti
   await expect(crumbs(page)).toContainText("Trial 1");
   const views = page.getByRole("group", { name: "What is shown of the study" });
   await views.getByRole("button", { name: "Study" }).click();
-  await expect(page.locator(".overview .summary")).toHaveText("3 trials: 2 feasible, 1 unscored");
+  await expect(page.locator(".overview .summary")).toHaveText("3 trials: 2 complete, 1 failed");
   await expect(page.locator(".map [data-key='geometry']")).toBeVisible();
   await views.getByRole("button", { name: "Results" }).click();
   await expect(crumbs(page)).toContainText("Trial 1"); // where the reader was

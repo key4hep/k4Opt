@@ -1,0 +1,236 @@
+"""The tasks of a candidate, planned from the problem alone: what each reads, where it writes and
+whether the candidate's status depends on it (no Key4hep)."""
+
+from __future__ import annotations
+
+import pytest
+
+from k4opt.errors import ContractError
+from k4opt.execution.spec import (
+    MeasurementSpec,
+    Reference,
+    Sample,
+    Stage,
+)
+from k4opt.execution.tasks import (
+    GEOMETRY,
+    Kind,
+    Plan,
+    Task,
+    TaskId,
+    measurement_task,
+    plan_tasks,
+    stage_task,
+)
+
+GUN = Stage("generation", executor="gun", options={"particle": "gamma"})
+DDSIM = Stage("simulation", executor="ddsim")
+FILES = Stage("simulation", executor="files", options={"files": "events.root"})
+GENERATION, SIMULATION = stage_task("generation", "gamma"), stage_task("simulation", "gamma")
+GAMMA = {"gamma": Sample("gamma", {"generation": GUN, "simulation": DDSIM})}
+
+
+def ev(binding: str, stage: str | None = None, *samples: str) -> MeasurementSpec:
+    """A measurement ``binding`` that reads ``stage`` of ``samples`` (``gamma`` by default), or
+    no stage."""
+    if stage is None:
+        return MeasurementSpec(binding)
+    reads = tuple(Reference(sample, stage=stage) for sample in samples or ("gamma",))
+    return MeasurementSpec(binding, roles={"events": reads})
+
+
+def labels(plan: Plan) -> dict[str, list[str]]:
+    """Each task of ``plan`` by label, in plan order, with the labels of what it reads."""
+    return {task.id.label: [need.label for need in task.needs] for task in plan.tasks}
+
+
+def test_a_simulation_reader_reads_the_geometry_and_the_simulation_after_its_chain() -> None:
+    plan = plan_tasks(GAMMA, [ev("calo", "simulation")])
+    assert labels(plan) == {
+        "geometry": [],
+        "gamma/generation": [],  # a gun is fired by ddsim: it reads no geometry
+        "gamma/simulation": ["geometry", "gamma/generation"],
+        "calo": ["geometry", "gamma/simulation"],
+    }
+    directories = {task.id.label: task.directory for task in plan.tasks}
+    assert directories == {
+        "geometry": "geometry",
+        "gamma/generation": None,  # writes nothing
+        "gamma/simulation": "samples/gamma/simulation",
+        "calo": "measurements/calo",
+    }
+
+
+def test_every_measurement_reads_the_geometry_even_one_that_reads_no_stage() -> None:
+    plan = plan_tasks({}, [ev("cost"), ev("echo")])
+    assert labels(plan) == {"geometry": [], "cost": ["geometry"], "echo": ["geometry"]}
+    assert all(GEOMETRY in task.needs for task in plan.of(Kind.MEASUREMENT))
+    assert plan[measurement_task("cost")].directory == "measurements/cost"
+
+
+def test_each_stage_is_planned_once_however_many_measurements_read_it() -> None:
+    measurements = [ev("a", "simulation"), ev("b", "generation"), ev("c", "simulation")]
+    plan = plan_tasks(GAMMA, measurements)
+    assert list(labels(plan)) == ["geometry", "gamma/generation", "gamma/simulation", "a", "b", "c"]
+    assert labels(plan)["b"] == ["geometry", "gamma/generation"]
+
+
+def test_each_sample_is_planned_on_its_own_and_reads_only_its_own_stages() -> None:
+    samples = GAMMA | {"pion": Sample("pion", {"generation": GUN, "simulation": DDSIM})}
+    measurements = [
+        ev("calo", "simulation", "gamma", "pion"),
+        ev("cost"),
+        ev("edge", "generation", "pion"),
+    ]
+    plan = plan_tasks(samples, measurements)
+    assert labels(plan) == {
+        "geometry": [],
+        "cost": ["geometry"],  # what reads no events first
+        "gamma/generation": [],
+        "gamma/simulation": ["geometry", "gamma/generation"],
+        "pion/generation": [],
+        "pion/simulation": ["geometry", "pion/generation"],
+        "calo": ["geometry", "gamma/simulation", "pion/simulation"],
+        "edge": ["geometry", "pion/generation"],
+    }
+    # a sample that only a generation reader reads does not simulate
+    only = plan_tasks(
+        samples, [ev("calo", "simulation", "gamma"), ev("edge", "generation", "pion")]
+    )
+    assert stage_task("simulation", "pion") not in [task.id for task in only.tasks]
+
+
+def test_a_measurement_reads_the_geometry_and_each_item_of_its_roles() -> None:
+    samples = GAMMA | {"pion": Sample("pion", {"generation": GUN, "simulation": DDSIM})}
+    calo = ev("calo", "simulation", "gamma")
+    roles = {
+        "signal": (Reference(measurement="calo"),),
+        "events": (Reference("pion", stage="simulation"), Reference(measurement="calo")),
+    }
+    sep = MeasurementSpec("sep", roles=roles)
+    plan = plan_tasks(samples, [sep, calo])
+    assert labels(plan) == {
+        "geometry": [],
+        "gamma/generation": [],
+        "gamma/simulation": ["geometry", "gamma/generation"],
+        "pion/generation": [],
+        "pion/simulation": ["geometry", "pion/generation"],
+        "calo": ["geometry", "gamma/simulation"],
+        # each item once, in the order the roles name them, after what it reads
+        "sep": ["geometry", "calo", "pion/simulation"],
+    }
+    assert plan[measurement_task("sep")].directory == "measurements/sep"
+
+
+def test_a_stage_given_as_a_file_reads_nothing() -> None:
+    hepmc = Stage("generation", file="zh.hepmc")
+    sample = {"gamma": Sample("gamma", {"generation": hepmc, "simulation": DDSIM})}
+    plan = plan_tasks(sample, [ev("calo", "simulation")])
+    assert plan[GENERATION] == Task(GENERATION, given="file")
+    assert labels(plan)["gamma/simulation"] == ["geometry", "gamma/generation"]
+
+
+def test_a_stage_read_from_files_runs_without_the_geometry_or_a_stage_before_it() -> None:
+    reco = Stage("reconstruction", executor="k4run", options={"options": "reco.py"})
+    sample = {"gamma": Sample("gamma", {"simulation": FILES, "reconstruction": reco})}
+    plan = plan_tasks(sample, [ev("calo", "reconstruction")])
+    assert labels(plan) == {
+        "geometry": [],
+        "gamma/simulation": [],
+        "gamma/reconstruction": ["geometry", "gamma/simulation"],
+        "calo": ["geometry", "gamma/reconstruction"],
+    }
+    assert plan[SIMULATION].given is None
+    assert plan[SIMULATION].directory == "samples/gamma/simulation"
+
+
+def test_the_task_kind_and_sample_tell_tasks_of_the_same_name_apart() -> None:
+    assert stage_task("x", "gamma") != measurement_task("x") != TaskId(Kind.GEOMETRY, "x")
+    assert stage_task("x", "gamma") != stage_task("x", "pion")
+    assert (stage_task("x", "gamma").label, measurement_task("x").label) == ("gamma/x", "x")
+    with pytest.raises(KeyError):
+        plan_tasks({}, [ev("calo")])[stage_task("calo", "gamma")]
+
+
+@pytest.mark.parametrize(
+    ("tasks", "message"),
+    [
+        ((Task(GEOMETRY), Task(GEOMETRY)), "task 'geometry' is planned twice"),
+        (
+            (Task(measurement_task("calo"), (SIMULATION,)), Task(SIMULATION)),
+            "task 'calo' reads gamma/simulation, which is not planned before it",
+        ),
+        ((Task(SIMULATION, (SIMULATION,)),), "task 'gamma/simulation' reads gamma/simulation"),
+    ],
+)
+def test_a_plan_runs_each_task_once_and_after_what_it_reads(
+    tasks: tuple[Task, ...], message: str
+) -> None:
+    with pytest.raises(ContractError, match=message):
+        Plan(tasks)
+
+
+# --- which tasks are required ---
+
+
+def needed(plan: Plan) -> list[str]:
+    return [task.id.label for task in plan.tasks if task.required]
+
+
+def test_the_tasks_required_are_the_required_measurements_and_what_they_read() -> None:
+    measurements = [ev("calo", "simulation"), ev("occupancy", "simulation"), ev("cost")]
+    plan = plan_tasks(GAMMA, measurements, required=["calo"])
+    assert needed(plan) == ["geometry", "gamma/generation", "gamma/simulation", "calo"]
+    assert [task.id.label for task in plan.diagnostics] == ["cost", "occupancy"]
+    plan = plan_tasks(GAMMA, measurements, required=["calo", "cost"])
+    assert [task.id.label for task in plan.diagnostics] == ["occupancy"]
+
+
+def test_without_diagnostics_a_plan_holds_what_is_required_alone() -> None:
+    # a level below the top: the cost of the candidate alone, so no stage of the sample runs
+    measurements = [ev("calo", "simulation"), ev("cost")]
+    assert [t.id.label for t in plan_tasks(GAMMA, measurements, required=["cost"]).tasks] == [
+        "geometry",
+        "cost",
+        "gamma/generation",
+        "gamma/simulation",
+        "calo",
+    ]
+    plan = plan_tasks(GAMMA, measurements, required=["cost"], diagnostics=False)
+    assert [task.id.label for task in plan.tasks] == ["geometry", "cost"]
+    assert plan.diagnostics == ()
+    # a required binding runs all the same, with what it reads
+    plan = plan_tasks(GAMMA, measurements, required=["cost", "calo"], diagnostics=False)
+    assert needed(plan) == [task.id.label for task in plan.tasks]
+    assert "calo" in needed(plan)
+
+
+def test_a_required_measurement_is_required_with_what_it_reads_of_every_sample() -> None:
+    samples = GAMMA | {"pion": Sample("pion", {"generation": GUN, "simulation": DDSIM})}
+    measurements = [ev("cost"), ev("check", "simulation", "gamma", "pion")]
+    plan = plan_tasks(samples, measurements, required=["cost", "check"])
+    assert needed(plan) == [
+        "geometry",
+        "cost",
+        "gamma/generation",
+        "gamma/simulation",
+        "pion/generation",
+        "pion/simulation",
+        "check",
+    ]
+    assert plan.diagnostics == ()
+
+
+def test_what_a_required_measurement_reads_of_another_is_required_and_only_that() -> None:
+    samples = {name: Sample(name, {"generation": GUN, "simulation": DDSIM}) for name in "ab"}
+    shape = ev("shape", "simulation", "a")
+    occupancy = ev("occupancy", "simulation", "b")
+    separation = MeasurementSpec("separation", roles={"signal": (Reference(measurement="shape"),)})
+    plan = plan_tasks(samples, [shape, occupancy, separation], required=["separation"])
+    # b is simulated for its diagnostics alone: no objective needs its events
+    assert [task.id.label for task in plan.diagnostics] == [
+        "b/generation",
+        "b/simulation",
+        "occupancy",
+    ]
+    assert needed(plan) == ["geometry", "a/generation", "a/simulation", "shape", "separation"]

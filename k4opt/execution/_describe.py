@@ -3,9 +3,9 @@
 :func:`describe` turns a planned task of a prepared candidate into the
 :class:`~k4opt.execution._tasks.TaskSpec` a backend executes: the files the task is given, named in
 the candidate's workspace, what it checks of the files its reads made, the stages of its sample as
-the candidate configures them, the request of an evaluation (with what each role of a combined
-evaluator reads), how many processors it keeps busy and how long it may run. :func:`seen` is the
-stats taken of those files where they were made, handed along with the description.
+the candidate configures them, the request of a measurement (with what each of its roles reads),
+how many processors it keeps busy and how long it may run. :func:`seen` is the stats taken of
+those files where they were made, handed along with the description.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from k4opt.evaluation import Artifact, RoleInput
 from k4opt.execution._binding import task_cpus
 from k4opt.execution._files import NOTHING, Observed, portable, portable_artifact
 from k4opt.execution._preflight import _Prepared
@@ -25,10 +24,11 @@ from k4opt.execution._tasks import (
     TaskSpec,
     Workspace,
 )
+from k4opt.execution.results import Artifact, RoleInput
+from k4opt.execution.spec import MeasurementSpec, Reference
+from k4opt.execution.stages import stage_output
+from k4opt.execution.tasks import GEOMETRY, Kind, Task, TaskId, reference_task
 from k4opt.frozen import FrozenMap
-from k4opt.problem.models import EvaluatorSpec, Reference
-from k4opt.problem.plan import GEOMETRY, Kind, Task, TaskId, reference_task
-from k4opt.problem.stages import stage_output
 from k4opt.record.results import TaskResult
 
 
@@ -43,50 +43,27 @@ def _inputs(reads: Mapping[TaskId, TaskResult], root: Path | None) -> dict[str, 
 
 
 def _role_inputs(
-    prepared: _Prepared,
-    entry: EvaluatorSpec,
-    reads: Mapping[TaskId, TaskResult],
-    root: Path | None,
+    entry: MeasurementSpec, reads: Mapping[TaskId, TaskResult], root: Path | None
 ) -> dict[str, tuple[RoleInput, ...]]:
-    """What each role of a combined evaluator reads, from the results of the tasks it reads, its
-    files named in the candidate's workspace."""
+    """What each role of a measurement reads, from the results of the tasks it reads, its files
+    named in the candidate's workspace."""
     return {
-        role: tuple(
-            _role_input(prepared, item, reads[reference_task(item)], root) for item in items
-        )
+        role: tuple(_role_input(item, reads[reference_task(item)], root) for item in items)
         for role, items in entry.roles.items()
     }
 
 
-def _role_input(
-    prepared: _Prepared, item: Reference, result: TaskResult, root: Path | None
-) -> RoleInput:
-    """One item of a role, from the result of its task, which succeeded: an evaluation with what
-    it measured and made, or a stage with its file."""
-    properties = {} if item.sample is None else prepared.binding.properties[item.sample]
-    if item.evaluator is not None:
-        record = result.record
-        assert record is not None  # every evaluation has one
-        (declared,) = (
-            bound.declaration
-            for bound in prepared.binding.evaluators
-            if bound.entry.binding == item.evaluator
-        )
-        metrics = declared.metrics or {}  # what else it measured is a diagnostic, for people
+def _role_input(item: Reference, result: TaskResult, root: Path | None) -> RoleInput:
+    """One item of a role, from the result of its task, which succeeded: a measurement with what
+    it made, or a stage with its file."""
+    if item.measurement is not None:
         return RoleInput(
-            item.sample,
-            binding=item.evaluator,
-            measurements=tuple(m for m in record.result.measurements if m.metric in metrics),
+            binding=item.measurement,
             artifacts={
                 name: portable_artifact(artifact, root) for name, artifact in result.made.items()
             },
-            events=record.request.events,
-            seed=record.request.seed,
-            properties=properties,
-            settings=record.request.settings,
         )
     assert item.stage is not None
-    assert item.sample is not None
     assert result.output is not None  # a stage that makes a file
     name = stage_output(item.stage)
     made = result.made.get(name)
@@ -102,15 +79,8 @@ def _role_input(
             size if isinstance(size, int) else result.output.stat().st_size,
             sha256 if isinstance(sha256, str) else None,
         )
-    events, seed = prepared.contexts[item.sample].conditions(item.stage)
     return RoleInput(
-        item.sample,
-        stage=item.stage,
-        artifacts={item.stage: portable_artifact(artifact, root)},
-        events=events,
-        seed=seed,
-        properties=properties,
-        provenance=result.provenance,
+        item.sample, stage=item.stage, artifacts={item.stage: portable_artifact(artifact, root)}
     )
 
 
@@ -121,14 +91,13 @@ def describe(
     results: Mapping[TaskId, TaskResult],
     observed: Mapping[TaskId, Observed],
     *,
-    supplied: Path | None = None,
     geometry: GeometryWork | None = None,
     attempt: str | None = None,
 ) -> TaskSpec:
     """The description of ``task`` of a candidate ``prepared`` to run in ``workspace``, from the
-    ``results`` of the tasks it reads and what is ``observed`` of the files they made; a stage
-    the caller ``supplied`` a file for, and how the ``geometry`` is made. It may run as long as
-    the problem says: the ``timeout`` of its stage or evaluator, or the problem's
+    ``results`` of the tasks it reads and what is ``observed`` of the files they made, and how the
+    ``geometry`` is made. It may run as long as
+    the problem says: the ``timeout`` of its stage or measurement
     (:data:`~k4opt.execution._tasks.GEOMETRY_TIMEOUT` for the geometry). A task that writes
     files runs as ``attempt`` (:mod:`k4opt.execution._attempts`)."""
     root = workspace.root
@@ -139,7 +108,6 @@ def describe(
     )
     trees = [each.tree for each in watching if each.tree is not None]
     tree = None if not trees else portable(trees[0].root, root)
-    default = prepared.binding.timeout
     if task.id.kind is Kind.GEOMETRY:
         return TaskSpec(
             workspace.id,
@@ -161,22 +129,17 @@ def describe(
             watched,
             tree,
             stages,
-            supplied=supplied,
             cpus=task_cpus(prepared.contexts, task),
             # a given file runs nothing, and copying events is no candidate's doing
-            timeout=None
-            if task.given is not None or stage.is_source
-            else _limit(stage.timeout, default),
+            timeout=None if task.given is not None or stage.is_source else _limit(stage.timeout),
             attempt=attempt,
         )
     entry = prepared.entries[task.id]
-    if task.id.sample is None:  # the geometry, and what its roles read: no stage of its own
-        given = _inputs({need: result for need, result in reads.items() if need == GEOMETRY}, root)
-        roles = _role_inputs(prepared, entry, reads, root)
-    else:
-        given, roles = _inputs(reads, root), {}
+    # the geometry, and what its roles read
+    given = _inputs({need: result for need, result in reads.items() if need == GEOMETRY}, root)
+    roles = _role_inputs(entry, reads, root)
     request = prepared.requests[task.id]
-    timeout = _limit(entry.timeout, default)
+    timeout = _limit(entry.timeout)
     return TaskSpec(
         workspace.id,
         task,
@@ -191,10 +154,9 @@ def describe(
     )
 
 
-def _limit(own: float | None, default: float | None) -> float | None:
-    """The time limit of a stage or an evaluation: its own ``timeout``, or the problem's."""
-    limit = default if own is None else own
-    return None if limit is None else float(limit)
+def _limit(own: float | None) -> float | None:
+    """The time limit of a stage or a measurement: its own ``timeout``, if any."""
+    return None if own is None else float(own)
 
 
 def _watching(task: Task, observed: Mapping[TaskId, Observed]) -> list[Observed]:

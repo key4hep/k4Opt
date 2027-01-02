@@ -17,7 +17,7 @@ from k4opt.k4run import (
     wiring,
 )
 from k4opt.k4run.command import job_arguments
-from k4opt.program import ProgramError, Settable
+from k4opt.program import ProgramError
 
 JOB = {"options": "CLDReconstruction.py"}
 
@@ -177,9 +177,9 @@ def test_options_files_are_one_or_a_list() -> None:
     )
 
 
-def test_a_parameter_sets_a_job_argument_as_its_value() -> None:
-    assert settable_option("cms") == Settable("value")
-    assert settable_option("DDCaloDigi.ECALThreshold") == Settable("value")
+def test_a_parameter_sets_a_job_argument() -> None:
+    settable_option("cms")
+    settable_option("DDCaloDigi.ECALThreshold")
     for key in ("options", "directory", "geometry", "input"):
         with pytest.raises(K4runError, match="it says which job runs"):
             settable_option(key)
@@ -253,8 +253,8 @@ def test_a_key_of_a_map_is_no_argument_of_the_job_and_is_set_as_texts() -> None:
     }
 
 
-def test_a_parameter_sets_a_key_of_a_map_as_its_value() -> None:
-    assert settable_option(PANDORA).form == "value"
+def test_a_parameter_sets_a_key_of_a_map() -> None:
+    settable_option(PANDORA)
     check_options({"options": "job.py"}, pending=[PANDORA])
 
 

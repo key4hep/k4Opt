@@ -1,5 +1,6 @@
 // What k4OptHub holds (`hub.json`, which k4OptHub publishes): studies, problems, samples and
-// evaluators to reuse, and how they are connected. Written by `k4opt hub export`.
+// measurements to reuse, and how they are connected. Written by `k4opt hub export`. A measurement is
+// a class that measures, and its use in a problem a binding.
 //
 // What Studio needs is checked here, and what it does not know is ignored. `null` means that the
 // source does not say.
@@ -18,20 +19,17 @@ import {
 } from "../results/read";
 
 const HUB_FORMAT = "k4opt.hub/1";
-/** What limits a setting, as k4opt says it (`k4opt evaluator show`). */
+/** What limits a setting, as k4opt says it (`k4opt describe`). */
 const LIMITS = new Map([
   ["min", "at least"],
   ["max", "at most"],
-  ["above", "above"],
 ]);
 
-export type Kind = "study" | "problem" | "samples" | "evaluator";
+export type Kind = "study" | "problem" | "samples" | "measurement";
 
 export interface Hub {
   repository: string;
   revision: string;
-  /** The groups of labels k4OptHub has; the first says which part of a detector. */
-  groups: string[];
   /** The text of the files, by their path. */
   texts: Map<string, string>;
   /** The SHA-256 of the files, by their path. */
@@ -39,11 +37,11 @@ export interface Hub {
   studies: Study[];
   problems: Problem[];
   samples: Samples[];
-  evaluators: Evaluator[];
+  measurements: Measurement[];
 }
 
 interface Item {
-  /** What it is found by: the file and class of an evaluator, the path of anything else. */
+  /** What it is found by: the file and class of a measurement, the path of anything else. */
   key: string;
   title: string;
   /** The day it was added, `YYYY-MM-DD`; `null` if the history does not say. */
@@ -64,8 +62,6 @@ export type Reach = { parameter: string } & ({ values: Scalar[] } | { range: [nu
 export interface Level {
   searches: Reach[];
   strategy: string | null;
-  /** The file each setting of a strategy of its own names; `null` for one not in k4OptHub. */
-  strategyFiles: Map<string, string | null>;
   trials: number | null;
 }
 
@@ -78,7 +74,8 @@ export interface Configuration {
   problem: string | null;
   note: string | null;
   optimizes: boolean | null;
-  events: Map<string, number>;
+  /** The events of each sample per trial; `null` for all of the events of its files. */
+  events: Map<string, number | null>;
   fixed: Map<string, Scalar>;
   /** The study itself, and each level tuned within its trials. */
   levels: Level[];
@@ -91,7 +88,6 @@ export interface Configuration {
 
 export interface Problem extends Item {
   kind: "problem";
-  name: string | null;
   note: string | null;
   geometry: string | null;
   parameters: Parameter[];
@@ -99,7 +95,7 @@ export interface Problem extends Item {
   includes: string[];
   bindings: Binding[];
   map: Plan | null;
-  /** Every file it is made of, those of its evaluators, too. */
+  /** Every file it is made of, those of its measurements, too. */
   files: string[];
 }
 
@@ -117,14 +113,16 @@ export interface Metric {
   about: string | null;
 }
 
+/** A measurement of a problem: its name there, and its class. */
 export interface Binding {
   binding: string;
-  /** The key of its evaluator; `null` for one that is not in k4OptHub. */
-  evaluator: string | null;
+  /** The key of its class; `null` for one that is not in k4OptHub. */
+  measurement: string | null;
+  /** The class as the problem names it, `FILE.py:Class`. */
   implementation: string;
   samples: string[];
-  /** With those its settings add. */
   metrics: Metric[];
+  /** The measurements of the problem whose results it reads. */
   upstream: string[];
 }
 
@@ -157,9 +155,10 @@ export interface GunSetting {
   values: (Scalar | number[])[];
 }
 
-export interface Evaluator extends Item {
-  kind: "evaluator";
-  /** What a problem may call it. */
+/** A class of measurements. */
+export interface Measurement extends Item {
+  kind: "measurement";
+  /** What a study may call it. */
   name: string;
   file: string;
   class: string;
@@ -169,38 +168,25 @@ export interface Evaluator extends Item {
   page: string | null;
   /** Which detectors its author says it applies to. */
   applies: string | null;
-  /** In the smallest problem that can use it. */
-  map: Plan | null;
-  /** Its labels, by group, in the order of the groups. */
-  labels: { group: string; labels: string[] }[];
-  /** Whether a problem should mark it `required: true`. */
-  required: boolean;
+  /** The stage whose events it reads first; `null` for one that reads results or the detector. */
   stage: string | null;
-  /** `about`, here and below: what to put there, in the words of its page. */
-  collections: { name: string; type: string; default: string | null; about: string | null }[];
-  roles: {
+  /** Whether it reads the description of the detector. */
+  geometry: boolean;
+  /** What it reads: the events of a sample after a stage, or the results of a measurement. */
+  inputs: {
     name: string;
-    many: boolean;
-    stage: string | null;
-    /** The metrics and files it needs of an evaluator. */
-    metrics: { name: string; unit: string }[];
-    artifacts: string[];
-    /** The evaluator of k4OptHub that has them, as k4opt found it. */
-    evaluator: string | null;
-    about: string | null;
+    reads: string;
+    /** The axis whose points it reads all together, such as `energy`. */
+    along: string | null;
+    collections: string[];
   }[];
+  collections: { name: string; type: string; default: string | null }[];
   settings: Setting[];
   metrics: Metric[];
   artifacts: Described[];
-  /** What it may measure beside its metrics; a name may end with `*`. */
-  diagnostics: Described[];
-  /** The metrics that its settings name, such as `resolution_at_*`. */
-  metricPatterns: Described[];
-  /** Whether its settings add further metrics: those of a problem are in its bindings. */
-  namesMetrics: boolean;
 }
 
-/** Something an evaluator names, in words. */
+/** Something a measurement names, in words. */
 export interface Described {
   name: string;
   about: string | null;
@@ -218,7 +204,7 @@ export interface Setting {
   default: string | null;
 }
 
-export type Entry = Study | Problem | Samples | Evaluator;
+export type Entry = Study | Problem | Samples | Measurement;
 
 /** The list `name` of `held`, each item read by `read`. */
 function each<T>(
@@ -258,7 +244,7 @@ const others = (held: Fields, name: string, where: string) =>
 
 function plan(value: unknown, where: string): Plan {
   const held = fields(value, where);
-  return { map: held.map, study: fields(held.study, where) };
+  return { map: held.map, parameters: held.parameters };
 }
 
 const flag = (value: unknown) => value === true;
@@ -290,7 +276,7 @@ function configuration(value: unknown, where: string): Configuration {
     problem: maybe("problem"),
     note: maybe("note"),
     optimizes: typeof held.optimizes === "boolean" ? held.optimizes : null,
-    events: map(held.events, `${where}'s events`, finite),
+    events: map(held.events, `${where}'s events`, (n, at) => optional(n, at, finite)),
     fixed: map(held.fixed, `${where}'s fixed`, scalar),
     map: optional(held.map, `${where}'s map`, plan),
     levels: each(held, "levels", where, (level, at) => {
@@ -298,7 +284,6 @@ function configuration(value: unknown, where: string): Configuration {
       return {
         searches: each(found, "searches", at, reach),
         strategy: optional(found.strategy, at, text),
-        strategyFiles: map(found.strategyFiles ?? {}, at, (file, of) => optional(file, of, text)),
         trials: optional(found.trials, at, finite),
       };
     }),
@@ -356,12 +341,12 @@ function parameter(value: unknown, where: string): Parameter {
 function binding(value: unknown, where: string): Binding {
   const held = fields(value, where);
   return {
-    binding: text(held.binding, `${where}'s name`),
-    evaluator: optional(held.evaluator, `${where}'s evaluator`, text),
-    implementation: text(held.implementation, `${where}'s implementation`),
+    binding: text(held.name, `${where}'s name`),
+    measurement: optional(held.measurement, `${where}'s measurement`, text),
+    implementation: text(held.use, `${where}'s class`),
     samples: each(held, "samples", where, text),
     metrics: each(held, "metrics", where, metric),
-    upstream: each(held, "upstream", where, text),
+    upstream: each(held, "reads", where, text),
   };
 }
 
@@ -370,13 +355,12 @@ function problem(value: unknown, where: string): Problem {
   return {
     kind: "problem",
     ...item(held, where),
-    name: optional(held.name, `${where}'s name`, text),
     note: optional(held.note, `${where}'s note`, text),
     geometry: optional(held.geometry, `${where}'s geometry`, text),
     parameters: each(held, "parameters", where, parameter),
     samples: each(held, "samples", where, samplesUse),
     includes: others(held, "includes", where),
-    bindings: each(held, "bindings", where, binding),
+    bindings: each(held, "measurements", where, binding),
     files: each(held, "files", where, text),
     map: optional(held.map, `${where}'s map`, plan),
   };
@@ -414,11 +398,11 @@ function metric(value: unknown, where: string): Metric {
   };
 }
 
-function evaluator(value: unknown, where: string): Evaluator {
+function measurement(value: unknown, where: string): Measurement {
   const held = fields(value, where);
   const maybe = (name: string) => optional(held[name], `${where}'s ${name}`, text);
   return {
-    kind: "evaluator",
+    kind: "measurement",
     ...item(held, where),
     name: text(held.name, `${where}'s name`),
     file: text(held.file, `${where}'s file`),
@@ -427,35 +411,23 @@ function evaluator(value: unknown, where: string): Evaluator {
     summary: maybe("summary"),
     page: maybe("page"),
     applies: maybe("applies"),
-    map: optional(held.map, `${where}'s map`, plan),
-    labels: each(held, "labels", where, (given, at) => {
-      const found = fields(given, at);
-      return { group: text(found.group, at), labels: each(found, "labels", at, text) };
-    }),
-    required: flag(held.required),
     stage: maybe("stage"),
+    geometry: flag(held.geometry),
+    inputs: each(held, "inputs", where, (input, at) => {
+      const found = fields(input, at);
+      return {
+        name: text(found.name, at),
+        reads: text(found.reads, at),
+        along: optional(found.along, at, text),
+        collections: each(found, "collections", at, text),
+      };
+    }),
     collections: each(held, "collections", where, (collection, at) => {
       const found = fields(collection, at);
       return {
         name: text(found.name, at),
         type: text(found.type, at),
         default: optional(found.default, at, text),
-        about: optional(found.about, at, text),
-      };
-    }),
-    roles: each(held, "roles", where, (role, at) => {
-      const found = fields(role, at);
-      return {
-        name: text(found.name, at),
-        many: flag(found.many),
-        stage: optional(found.stage, at, text),
-        metrics: each(found, "metrics", at, (needed, where) => {
-          const { name, unit } = fields(needed, where);
-          return { name: text(name, where), unit: text(unit, where) };
-        }),
-        artifacts: each(found, "artifacts", at, text),
-        evaluator: optional(found.evaluator, at, text),
-        about: optional(found.about, at, text),
       };
     }),
     settings: each(held, "settings", where, (setting, at) => {
@@ -472,14 +444,15 @@ function evaluator(value: unknown, where: string): Evaluator {
         required: flag(found.required),
         about: optional(found.about, at, text),
         default:
-          given === undefined ? null : typeof given === "string" ? given : JSON.stringify(given),
+          given === undefined || given === null
+            ? null
+            : typeof given === "string"
+              ? given
+              : JSON.stringify(given),
       };
     }),
     metrics: each(held, "metrics", where, metric),
     artifacts: each(held, "artifacts", where, described),
-    diagnostics: each(held, "diagnostics", where, described),
-    metricPatterns: each(held, "metricPatterns", where, described),
-    namesMetrics: flag(held.namesMetrics),
   };
 }
 
@@ -500,13 +473,12 @@ export function readHub(data: unknown): Hub {
   const found: Hub = {
     repository: text(hub.repository, "hub's repository"),
     revision: text(hub.revision, "hub's revision"),
-    groups: each(held, "labels", "hub.json", text),
     texts: new Map(texts),
     checksums: new Map(checksums),
     studies: each(held, "studies", "k4OptHub", study),
     problems: each(held, "problems", "k4OptHub", problem),
     samples: each(held, "samples", "k4OptHub", samples),
-    evaluators: each(held, "evaluators", "k4OptHub", evaluator),
+    measurements: each(held, "measurements", "k4OptHub", measurement),
   };
   if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(found.repository))
     throw new ReadError("the catalog of k4OptHub names a repository Studio does not know");
@@ -519,7 +491,7 @@ export const entriesOf = (hub: Hub): Entry[] => [
   ...hub.studies,
   ...hub.problems,
   ...hub.samples,
-  ...hub.evaluators,
+  ...hub.measurements,
 ];
 
 /** The page of `file` on GitHub, as the catalog describes it. */

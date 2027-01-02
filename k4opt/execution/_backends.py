@@ -33,7 +33,7 @@ from k4opt.execution._instances import _Bound
 from k4opt.execution._tasks import Observations, SessionContext, TaskOutcome, TaskSpec, Workspace
 from k4opt.execution._work import execute_task
 from k4opt.execution.errors import ResourceLossError
-from k4opt.problem.plan import Kind, TaskId
+from k4opt.execution.tasks import Kind, TaskId
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,7 +133,7 @@ def claimed(spec: TaskSpec, root: Path | None) -> None:
 
 class InlineBackend:
     """Runs each task as it is submitted, in the caller's thread, one at a time, as k4opt has
-    always evaluated a candidate: an evaluation creates its instance of the implementation
+    always evaluated a candidate: a measurement creates its instance of the implementation
     ``bound`` to it, as in a worker process. A task that raises ends with the exception, as a
     worker's does: it is the task's completion, written as its attempt's outcome, and the
     coordinator raises it again. Nothing it runs is lost unless the coordinator is."""
@@ -155,7 +155,7 @@ class InlineBackend:
 
     def submit(self, spec: TaskSpec, seen: Observations) -> Handle:
         task = spec.task.id
-        bound = self._bound[task] if task.kind is Kind.EVALUATOR else None
+        bound = self._bound[task] if task.kind is Kind.MEASUREMENT else None
         root = self._roots[spec.workspace]
         claimed(spec, root)
         ended: TaskOutcome | Exception

@@ -25,7 +25,7 @@ const FILTERS: [name: string, facets: Facet[]][] = [
   ["Sample", ["sample"]],
   ["Parameter", ["parameter"]],
   ["Objective", ["objective"]],
-  ["Building blocks", ["problem", "evaluator", "strategy", "file"]],
+  ["Building blocks", ["problem", "measurement", "strategy", "file"]],
   ["Key4hep", ["key4hep"]],
   ["More", ["topic", "author", "nested"]],
 ];
