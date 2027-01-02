@@ -53,7 +53,7 @@ Without `study`, the address is that of the list, and says what is searched, fil
 
 ## The Hub
 
-`?hub` opens the map of what k4OptHub offers. Its list has a tab for each kind (`?hub&kind=evaluator`) and one search
+`?hub` opens the map of what k4OptHub offers. Its list has a tab for each kind (`?hub&kind=measurement`) and one search
 for all (`?hub&q=photon`). `?hub=KEY` opens an entry, by the file and class of a measurement, the file of a problem,
 the key of samples, or the directory of a study.
 

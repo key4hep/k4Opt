@@ -14,7 +14,7 @@ import {
 } from "./connections";
 import { linkToHub } from "./link";
 import { Sign } from "./parts";
-import type { Entry, Evaluator, Hub, Problem, Samples, Study } from "./read";
+import type { Entry, Hub, Measurement, Problem, Samples, Study } from "./read";
 import { KINDS } from "./words";
 
 /** A link to an entry, with what it has to do with the page, and below it those it leads on to. An
@@ -61,8 +61,8 @@ const StudyRows = ({ uses }: { uses: StudyUse[] }) =>
     <Row key={study.key} of={{ key: study.key, entry: study }} says={[runs.join(", ")]} />
   ));
 
-/** The problems that use samples or an evaluator, with their studies. */
-export function UsedIn({ hub, entry }: { hub: Hub; entry: Samples | Evaluator }) {
+/** The problems that use samples or a measurement, with their studies. */
+export function UsedIn({ hub, entry }: { hub: Hub; entry: Samples | Measurement }) {
   const { problems } = usesOf(hub, entry.key);
   return (
     <>
@@ -109,7 +109,7 @@ function PartRows({ parts }: { parts: Parts }) {
           says={[...(each.entry ? [each.entry.about] : []), ...each.physics]}
         />
       ))}
-      {parts.evaluators.map((each) => (
+      {parts.measurements.map((each) => (
         <Row
           key={each.key}
           of={each}
@@ -128,10 +128,10 @@ function PartRows({ parts }: { parts: Parts }) {
   );
 }
 
-const isEmpty = ({ samples, evaluators, others }: Parts) =>
-  samples.length + evaluators.length + others.length === 0;
+const isEmpty = ({ samples, measurements, others }: Parts) =>
+  samples.length + measurements.length + others.length === 0;
 
-/** The samples and evaluators of a problem. */
+/** The samples and measurements of a problem. */
 export function MadeOfProblem({ hub, problem }: { hub: Hub; problem: Problem }) {
   return (
     <List>
@@ -140,7 +140,7 @@ export function MadeOfProblem({ hub, problem }: { hub: Hub; problem: Problem }) 
   );
 }
 
-/** The problems of a study, each with its samples and evaluators. */
+/** The problems of a study, each with its samples and measurements. */
 export function MadeOfProblems({ hub, study }: { hub: Hub; study: Study }) {
   const problems = problemsNamed(hub, study);
   if (problems.length === 0)

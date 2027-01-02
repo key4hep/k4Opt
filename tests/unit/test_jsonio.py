@@ -173,7 +173,7 @@ def test_equal_bytes_of_another_writer_are_no_link_that_made_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # two writers of the same bytes: the one whose link answered EIO did not publish, whatever
-    # the file holds. It used to be told it had
+    # the file holds, and is told so
     import errno
     import os
 

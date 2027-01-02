@@ -302,7 +302,7 @@ function About({ found }: { found: Found }) {
           <span>{entry.about}</span>
         </span>
       );
-    case "evaluator":
+    case "measurement":
       return entry.metrics.length > 0 ? (
         <span className="hub-about">
           {few(

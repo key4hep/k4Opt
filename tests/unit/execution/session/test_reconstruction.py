@@ -1,4 +1,4 @@
-"""A candidate whose evaluator reads a reconstruction: the fake ddsim, then the fake k4run of
+"""A candidate whose measurement reads a reconstruction: the fake ddsim, then the fake k4run of
 ``tests/support/fake_stack`` (a real process) from a copy of the job's directory."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from k4opt import edm4hep
-from k4opt.errors import EvaluationContractError
+from k4opt.errors import ContractError
 from k4opt.execution import ProvenanceError, Rejected, RunError
 from k4opt.execution.statistics import Statistics
 from k4opt.k4run import properties
@@ -42,7 +42,7 @@ def job(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def reco_file(problem_file: Path, job: Path) -> Path:
-    """The problem, whose evaluator reads a reconstruction of the simulation."""
+    """The problem, whose measurement reads a reconstruction of the simulation."""
     doc = yaml.safe_load(problem_file.read_text())
     doc["samples"]["gamma"]["reconstruction"] = {
         "executor": "k4run",
@@ -51,7 +51,7 @@ def reco_file(problem_file: Path, job: Path) -> Path:
         "geometry": "compactFile",
         "cms": 91,
     }
-    doc["evaluators"] = {"test.reco_cells": entry("RecoCells", {"events": "gamma"})}
+    doc["measurements"] = {"test.reco_cells": entry("RecoCells", {"events": "gamma"})}
     problem_file.write_text(yaml.safe_dump(doc))
     return problem_file
 
@@ -109,7 +109,7 @@ def test_the_reconstruction_runs_on_the_candidate_s_geometry_and_simulation(
     )
     assert argv[0] == programs["k4run"]["path"]  # the executable identified is the one run
     assert programs["ddsim"]["path"] == simulation.DDSIM
-    assert summary["evaluations"]["test.reco_cells"]["status"] == "valid"
+    assert summary["measurements"]["test.reco_cells"]["status"] == "valid"
 
 
 @pytest.mark.parametrize(("events", "simulations"), [((3, 3), 1), ((3, 2), 2)])
@@ -124,7 +124,7 @@ def test_two_reconstructions_of_the_same_events_share_the_simulation(
     tuned = copy.deepcopy(doc["samples"]["gamma"])
     tuned["reconstruction"]["cms"] = 240
     doc["samples"]["tuned"] = tuned
-    doc["evaluators"]["tuned.cells"] = entry("RecoCells", {"events": "tuned"})
+    doc["measurements"]["tuned.cells"] = entry("RecoCells", {"events": "tuned"})
     reco_file.write_text(yaml.safe_dump(doc))
     given = Statistics(SEED, dict(zip(("gamma", "tuned"), events, strict=True)))
     with open_spec(reco_file) as session:
@@ -156,7 +156,7 @@ def test_a_job_that_does_not_take_its_arguments_is_refused_before_anything_runs(
 ) -> None:
     install_k4run(monkeypatch, refuse="argument --cms: invalid choice: '91'")
     # no parameter reaches the job: it is tried as the problem writes it, for any candidate
-    with pytest.raises(EvaluationContractError) as raised:
+    with pytest.raises(ContractError) as raised:
         evaluate(reco_file, tmp_path / "run")
     assert str(raised.value) == (
         "samples.gamma.reconstruction: the job does not take its arguments: k4run: error: "
@@ -173,7 +173,7 @@ def test_a_missing_directory_names_the_variable_that_is_not_set(
     doc = yaml.safe_load(reco_file.read_text())
     doc["samples"]["gamma"]["reconstruction"]["directory"] = "$K4OPT_NO_SUCH_CONFIG/CLDConfig"
     reco_file.write_text(yaml.safe_dump(doc))
-    with pytest.raises(EvaluationContractError, match=r"\$K4OPT_NO_SUCH_CONFIG not set"):
+    with pytest.raises(ContractError, match=r"\$K4OPT_NO_SUCH_CONFIG not set"):
         evaluate(reco_file, tmp_path / "run")
 
 
@@ -193,7 +193,7 @@ def test_a_file_of_the_job_not_seen_after_it_ran_is_lost_never_a_failed_reconstr
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     # read before k4run ran, not seen where it ran afterwards: a filesystem's lapse, which
-    # used to fail the stage ("the job's files changed") and so judge the candidate
+    # neither fails the stage nor judges the candidate
     from k4opt.execution import _reconstruction
     from k4opt.execution.errors import InfrastructureLossError
 
@@ -219,7 +219,7 @@ def test_a_file_of_the_job_not_listed_after_it_ran_is_lost_too(
     job: Path,
     fake: simulation.FakeDdsim,
 ) -> None:
-    # the directory listed again after k4run ran lacks a file read before: "gone" used to
+    # the directory listed again after k4run ran lacks a file read before: "gone" does not
     # fail the stage as a file that changed does
     from k4opt.execution import _reconstruction
     from k4opt.execution.errors import InfrastructureLossError
@@ -486,14 +486,12 @@ def test_missing_data_and_a_job_s_link_loop_are_refused_when_the_session_opens(
     doc = yaml.safe_load(reco_file.read_text())
     doc["samples"]["gamma"]["reconstruction"]["data"] = {"dataFolder": str(tmp_path / "none")}
     reco_file.write_text(yaml.safe_dump(doc))
-    with pytest.raises(
-        EvaluationContractError, match=r"reconstruction\.data\.dataFolder: .* is no"
-    ):
+    with pytest.raises(ContractError, match=r"reconstruction\.data\.dataFolder: .* is no"):
         open_spec(reco_file)
     del doc["samples"]["gamma"]["reconstruction"]["data"]
     reco_file.write_text(yaml.safe_dump(doc))
     (job / "loop").symlink_to(".")
-    with pytest.raises(EvaluationContractError, match="is a link to a directory it lies in"):
+    with pytest.raises(ContractError, match="is a link to a directory it lies in"):
         open_spec(reco_file)
 
 
@@ -532,7 +530,7 @@ def test_a_link_in_the_job_s_directory_that_leads_nowhere_is_refused_when_the_se
     tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim, job: Path
 ) -> None:
     (job / "PandoraSettingsCLD" / "old.xml").symlink_to(tmp_path / "removed.xml")
-    with pytest.raises(EvaluationContractError, match=r"old\.xml is a link to .*which does not"):
+    with pytest.raises(ContractError, match=r"old\.xml is a link to .*which does not"):
         open_spec(reco_file)
 
 

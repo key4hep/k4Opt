@@ -30,7 +30,7 @@ from tests.support.specs import spec_of
 REPOSITORY = Path(__file__).resolve().parents[3]
 
 
-SETTING = {"evaluators": {"calo.single_particle_shower": "size"}}
+SETTING = {"measurements": {"calo.single_particle_shower": "size"}}
 
 
 def spec(doc: dict[str, Any] | None = None) -> Any:
@@ -38,7 +38,7 @@ def spec(doc: dict[str, Any] | None = None) -> Any:
 
 
 def measured(doc: dict[str, Any]) -> dict[str, Any]:
-    """``doc`` whose parameter sets a setting of its evaluator alone: a stage may be a file."""
+    """``doc`` whose parameter sets a setting of its measurement alone: a stage may be a file."""
     doc["parameters"]["ecal_cell_size"]["targets"] = SETTING
     return doc
 
@@ -82,7 +82,7 @@ def test_a_sample_read_from_files_takes_events_and_no_seed() -> None:
 def test_a_generation_file_alone_takes_no_events() -> None:
     doc = measured(description())
     doc["samples"]["gamma"] = {"generation": {"file": "zh.hepmc"}}
-    doc["evaluators"]["calo.single_particle_shower"]["inputs"]["events"]["stage"] = "generation"  # type: ignore[index]
+    doc["measurements"]["calo.single_particle_shower"]["inputs"]["events"]["stage"] = "generation"  # type: ignore[index]
     given = spec(doc)
     check_statistics(given, Statistics())
     with pytest.raises(ProblemConfigError, match=r"events\.gamma: the sample simulates no events"):
@@ -93,7 +93,9 @@ def test_each_stage_is_given_the_events_and_its_own_seed_of_the_study_s() -> Non
     doc = two_samples(description())
     doc["samples"]["gamma"]["reconstruction"] = {"executor": "k4run", "options": "reco.py"}
     doc["samples"]["pion"]["reconstruction"] = {"executor": "k4run", "options": "reco.py"}
-    doc["evaluators"]["calo.single_particle_shower"]["inputs"]["events"]["stage"] = "reconstruction"
+    doc["measurements"]["calo.single_particle_shower"]["inputs"]["events"]["stage"] = (
+        "reconstruction"
+    )
     given = spec(doc)
     values, _ = validate_candidate(given, {"ecal_cell_size": 6.0})
     statistics = Statistics(42, {"gamma": 10, "pion": 20})

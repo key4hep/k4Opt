@@ -177,7 +177,7 @@ class Baseline:
         )
         check_code()
         assert isinstance(process, Mapping)
-        classes = {b.entry.binding: b.implementation for b in binding.evaluators}
+        classes = {b.entry.binding: b.implementation for b in binding.measurements}
         for found in binding.edits:  # the values were found in the files identified here
             held = files.get(found.label, (None, None))[1]
             if held is None or plain(held) != plain(found.source):
@@ -448,9 +448,9 @@ class Baseline:
         changed = changed_inputs(inputs)
         if other or changed:
             raise ProvenanceError(
-                f"{', '.join(other or changed)}, read by a stage or an evaluator, is not the file "
+                f"{', '.join(other or changed)}, read by a stage or a measurement, is not the file "
                 f"{'earlier candidates read' if other else 'it read'}; the candidates of a session "
-                "read the same files (an evaluator that has a program make it should let it write "
+                "read the same files (a measurement that has a program make it should let it write "
                 "to self.workdir)"
             )
 
@@ -472,14 +472,14 @@ class Baseline:
             now = source_of(implementation)
             if any(now.get(key) != source.get(key) for key in ("path", "sha256", "helpers")):
                 raise ChangedError(
-                    f"evaluator {name!r}: its class was loaded again in this process, through "
+                    f"measurement {name!r}: its class was loaded again in this process, through "
                     f"{now.get('reference')}, which may have changed it; open the session in a new "
                     "process"
                 )
             changed = changed_code(implementation)
             if changed:
                 raise ChangedError(
-                    f"evaluator {name!r}: {', '.join(changed)} changed after the session loaded "
+                    f"measurement {name!r}: {', '.join(changed)} changed after the session loaded "
                     "it; evaluate with the code it was loaded with, or open a new session in a new "
                     "process"
                 )

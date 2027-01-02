@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Literal
 
-from k4opt.errors import EvaluationFailed
+from k4opt.errors import MeasurementFailed
 from k4opt.geometry import GeometrySource
 from k4opt.measurement import (
     Artifact,
@@ -53,7 +53,7 @@ class Cautious(Measurement):
     def measure(self):
         try:
             count = sum(1 for _ in self.events)
-        except EvaluationFailed as exc:
+        except MeasurementFailed as exc:
             if self.verdict == "invalid":
                 self.invalid(f"no events: {exc}")
             self.inconclusive(f"no events: {exc}")
@@ -307,9 +307,9 @@ class Probe(Measurement):
     checked = Metric("1")
 
     def measure(self):
-        workdir = self.workdir  # <run>/evaluators/<binding>/attempts/<id>
+        workdir = self.workdir  # <run>/measurements/<binding>/attempts/<id>
         if workdir.parent.name == "attempts":
-            workdir = workdir.parents[1]  # <run>/evaluators/<binding>
+            workdir = workdir.parents[1]  # <run>/measurements/<binding>
         binding, run = workdir.name, workdir.parents[1].name
         given = json.loads(os.environ.get("PYTEST_WORKER_PROBE", "{}"))
         told = {**given.get(binding, {}), **given.get(f"{run}.{binding}", {})}

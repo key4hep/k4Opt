@@ -81,7 +81,7 @@ def written(outcome: RunOutcome) -> dict[str, Any]:
         for sample, entry in summary["samples"].items()
         for name, stage in entry["stages"].items()
     }
-    for task in (summary["geometry"], *stages.values(), *summary["evaluations"].values()):
+    for task in (summary["geometry"], *stages.values(), *summary["measurements"].values()):
         if task["status"] == "blocked":
             assert task["elapsed_seconds"] is None and task["peak_memory_bytes"] is None, task
     for stage in stages.values():

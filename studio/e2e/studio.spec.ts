@@ -438,7 +438,7 @@ test("a published study is chosen by name, and the address names what is shown",
   expect(page.url()).toContain(address(synthetic, 7).slice(1));
   await expect(page.locator("main")).not.toContainText("ecal_barrel.angular_residual");
 
-  await row(page, 3).click(); // failed: says which evaluation, and why
+  await row(page, 3).click(); // failed: says which measurement, and why
   await expect(inspector(page).getByText("not measured").first()).toBeVisible();
   await expect(inspector(page)).toContainText("x = 120 is below failed_below");
   await page.goBack();
@@ -733,7 +733,7 @@ test("a trial lists what was measured beside its objectives", async ({ page }) =
   await expect(value).toBeVisible();
   await row(page, 4).click(); // it keeps its values, but nothing was judged
   await expect(page.getByText("measured, not judged")).toHaveCount(3); // and the limit
-  await expect(more).toContainText("the evaluation is marked invalid");
+  await expect(more).toContainText("the measurement is marked invalid");
 });
 
 test("the controls of a figure that cannot be drawn are off", async ({ page }) => {

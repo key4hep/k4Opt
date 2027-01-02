@@ -81,7 +81,7 @@ def test_a_job_is_described_for_a_shared_filesystem_with_its_tags_and_resources(
 
 
 def test_the_jobs_of_a_study_are_one_line_in_condor_q(tmp_path: Path, jobs: HTCondorJobs) -> None:
-    # each job used to be a batch of its own in condor_q: a line each, none saying whose
+    # all jobs of a study are one batch in condor_q, named after the study
     named = HTCondorJobs(HTCondorSettings(tmp_path / "ops"), "ecal smoke/2026")
     assert named.description(request(tmp_path))["batch_name"] == "k4opt-ecal_smoke_2026"
 
@@ -89,8 +89,8 @@ def test_the_jobs_of_a_study_are_one_line_in_condor_q(tmp_path: Path, jobs: HTCo
 def test_the_command_the_batch_backend_submits_can_be_described(
     tmp_path: Path, jobs: HTCondorJobs
 ) -> None:
-    # the launcher's own command, as BatchBackend hands it over: it used to carry a program of
-    # several lines, which no HTCondor job's arguments can hold, so nothing could be submitted
+    # the launcher's own command, as BatchBackend hands it over: it carries no program of
+    # several lines, which no HTCondor job's arguments can hold
     from k4opt.execution.batch._job import job_command
     from k4opt.software.recipe import Recipe, launcher
 
@@ -263,7 +263,7 @@ def test_closing_never_leaves_a_helper_that_does_not_end(tmp_path: Path) -> None
 def test_closing_interrupted_never_leaves_the_helper(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Ctrl-C while the helper is waited for: it used to stay, and its pipes open
+    # Ctrl-C while the helper is waited for: it does not stay, nor do its pipes
     body = 'echo \'{"ok": {"schedd": "s1"}}\'; read line; echo \'{"ok": 1}\'; sleep 60'
     jobs = HTCondorJobs(HTCondorSettings(tmp_path / "ops", python=stub(tmp_path, body), timeout=5))
     assert jobs._call("query", {}) == 1
@@ -637,8 +637,8 @@ def test_an_interrupted_call_never_leaves_its_answer_to_the_next(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Ctrl-C while a history search is under way; the cleanup that follows asks for the
-    # owner's live jobs. It used to read the interrupted call's answer (none) as its own, and
-    # take every job for removed
+    # owner's live jobs. It never reads the interrupted call's answer (none) as its own, nor
+    # takes every job for removed
     body = (
         'echo \'{"ok": {"schedd": "s1"}}\'; while read line; do case "$line" in '
         "*history*) sleep 1; echo '{\"ok\": []}';; "
@@ -699,7 +699,7 @@ def test_a_helper_that_ended_is_not_signaled_once_it_was_reaped(
 def test_a_directory_for_htcondor_s_logs_that_cannot_be_made_is_a_scheduler_s_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # nothing was asked of the schedd; it used to end the study as an error of its own
+    # nothing was asked of the schedd; it does not end the study as an error of its own
     monkeypatch.setattr(htcondor, "_user", lambda: USER)
     blocked = tmp_path / "file"
     blocked.write_text("")
@@ -951,7 +951,7 @@ def test_the_helper_answers_each_request_on_a_line_of_its_own() -> None:
     )
     assert fake.credentials[-1] == "this machine's"
     # found again each time it is used: a service that could not be asked for once is no
-    # failure of every later submission (it used to be kept for the helper's life)
+    # failure of every later submission
     answers: list[Any] = [LookupError("the collector timed out"), {"MyAddress": "back"}]
 
     def found() -> Any:
@@ -994,8 +994,8 @@ def test_the_helper_reaches_the_schedd_it_was_asked_for_or_none(
     settings: dict[str, Any],
     says: str,
 ) -> None:
-    # a name the collector does not know used to reach this machine's default schedd, under
-    # the name asked for; a pool asked for used to be tried after the local default
+    # a name the collector does not know never reaches this machine's default schedd, under
+    # the name asked for; a pool asked for gives its own schedd, never the local default
     class Collector:
         def __init__(self, pool: str | None = None) -> None:
             self.pool = pool
@@ -1131,8 +1131,8 @@ def test_paths_on_a_disk_of_this_machine_are_named(tmp_path: Path) -> None:
 
 
 def test_a_link_on_a_local_disk_in_the_middle_of_a_shared_path_is_named(tmp_path: Path) -> None:
-    # shared -> a link on this machine's disk -> shared again: a job cannot follow it. Only the
-    # first place and the last used to be looked at
+    # shared -> a link on this machine's disk -> shared again: a job cannot follow it. Every
+    # place between the first and the last is looked at
     info = MOUNTINFO + f"40 22 0:50 / {tmp_path}/shared rw - afs AFS rw\n"
     shared, local = tmp_path / "shared", tmp_path / "local"
     (shared / "real").mkdir(parents=True)
@@ -1146,8 +1146,8 @@ def test_a_link_on_a_local_disk_in_the_middle_of_a_shared_path_is_named(tmp_path
 
 
 def test_a_path_is_looked_at_as_it_is_written(tmp_path: Path) -> None:
-    # link/.. is where the link leads, then up; "." stays where it is. The path used to be
-    # normalized first, which looked at another place
+    # link/.. is where the link leads, then up; "." stays where it is. The path is not
+    # normalized first, which would look at another place
     info = MOUNTINFO + f"40 22 0:50 / {tmp_path}/shared rw - afs AFS rw\n"
     shared, local = tmp_path / "shared", tmp_path / "local"
     (shared / "a").mkdir(parents=True)

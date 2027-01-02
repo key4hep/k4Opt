@@ -49,7 +49,7 @@ def test_a_scan(root: Path, run: Run) -> None:
     assert first["values"] == {"r": 390.0, "t": 70.0}
     names = [each["name"] for each in first["measured"]]
     assert names == ["hits.count at energy: 1 GeV", "hits.count at energy: 2 GeV"]
-    assert {each["kind"] for each in first["tasks"]} == {"stage", "evaluation"}
+    assert {each["kind"] for each in first["tasks"]} == {"stage", "measurement"}
     assert found["outcomes"] == {"complete": 2, "inconclusive": 2, "invalid": 2, "failed": 2}
 
 

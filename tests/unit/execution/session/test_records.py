@@ -114,22 +114,16 @@ def test_the_record_is_assembled_from_the_task_results_alone(
         configure(session.spec, {RADIUS: 450.0}, statistics(session.spec)),
         session._execution,
         statistics(session.spec),
-        identified={},  # its evaluator reads no data
+        identified={},  # its measurement reads no data
     )
     assert json.loads(json.dumps(again)) == written
     tasks = [
         written["geometry"],
         *written["samples"]["gamma"]["stages"].values(),
-        *written["evaluations"].values(),
+        *written["measurements"].values(),
     ]
     assert len(tasks) == 4
     assert all(task["status"] in ("done", "valid") for task in tasks)
-
-
-CELLED = "evaluations/test.cell_count"
-
-
-SIMULATED = "samples/gamma/stages/simulation"
 
 
 # --- the files of a candidate: named by reference, relative to the run, hashed where claimed ---
@@ -170,16 +164,16 @@ def test_a_record_stays_true_wherever_its_run_directory_is_moved(
     moved.parent.mkdir()
     shutil.move(made, moved)
     stages = summary["samples"]["gamma"]["stages"]
-    (evaluation,) = summary["evaluations"].values()
+    (part,) = summary["measurements"].values()
     files = [
         summary["geometry"]["compact"],
         summary["geometry"]["manifest"],
         stages["simulation"]["outputs"]["events"]["path"],
         *stages["simulation"]["logs"].values(),
-        evaluation["artifacts"]["result"]["path"],
+        part["artifacts"]["result"]["path"],
     ]
     assert all((moved / path).is_file() for path in files)  # each read from where it is now
-    histogram = evaluation["artifacts"]["result"]
+    histogram = part["artifacts"]["result"]
     assert (
         hashlib.sha256((moved / histogram["path"]).read_bytes()).hexdigest() == histogram["sha256"]
     )
@@ -196,10 +190,10 @@ def test_an_artifact_of_a_run_below_a_symlinked_directory_is_recorded_in_its_att
     outcome = run_candidate(problem_file, {RADIUS: 450}, run_dir)
     assert outcome.candidate.status == "valid", outcome.candidate.message
     summary = json.loads(outcome.summary_path.read_text())
-    (evaluation,) = summary["evaluations"].values()
-    own = accepted(run_dir, "evaluators/test.cell_count")
-    assert evaluation["artifacts"]["result"]["path"] == (
-        f"evaluators/test.cell_count/attempts/{own.name}/result.json"
+    (part,) = summary["measurements"].values()
+    own = accepted(run_dir, "measurements/test.cell_count")
+    assert part["artifacts"]["result"]["path"] == (
+        f"measurements/test.cell_count/attempts/{own.name}/result.json"
     )
 
 
@@ -208,25 +202,25 @@ def test_an_artifact_is_recorded_by_reference_path_size_and_hash(
 ) -> None:
     outcome = run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     summary = json.loads(outcome.summary_path.read_text())
-    (evaluation,) = summary["evaluations"].values()
-    own = accepted(tmp_path / "a", "evaluators/test.cell_count")
+    (part,) = summary["measurements"].values()
+    own = accepted(tmp_path / "a", "measurements/test.cell_count")
     path = own / "result.json"
-    assert evaluation["artifacts"] == {
+    assert part["artifacts"] == {
         "result": {
             "ref": "test.cell_count#result",
-            "path": f"evaluators/test.cell_count/attempts/{own.name}/result.json",
+            "path": f"measurements/test.cell_count/attempts/{own.name}/result.json",
             "bytes": path.stat().st_size,
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         }
     }
     # what the implementation declares, as the record of every binding of it is checked against
     assert summary["implementations"]["test.cell_count"]["artifacts"] == ["result"]
-    (made,) = outcome.candidate.results[TaskId(Kind.EVALUATOR, "test.cell_count")].made.values()
+    (made,) = outcome.candidate.results[TaskId(Kind.MEASUREMENT, "test.cell_count")].made.values()
     assert made == Artifact(
         "test.cell_count#result",
         path,
         path.stat().st_size,
-        evaluation["artifacts"]["result"]["sha256"],
+        part["artifacts"]["result"]["sha256"],
     )
 
 
@@ -235,10 +229,10 @@ def test_an_artifact_and_an_edm4hep_output_are_each_hashed_once(
 ) -> None:
     hashed = counted_hashes(monkeypatch, tmp_path)  # uncached: every hash is counted
     run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
-    artifact = accepted(tmp_path / "a", "evaluators/test.cell_count")
+    artifact = accepted(tmp_path / "a", "measurements/test.cell_count")
     events = accepted(tmp_path / "a", "samples/gamma/simulation") / "events.edm4hep.root"
     # a gun reads no file; the simulation's output is hashed when it ends, the artifact when the
-    # evaluation returns, and the simulation's footprint when the record is written, which says
+    # measurement returns, and the simulation's footprint when the record is written, which says
     # what the stage looked for in vain (if strace could observe it)
     footprint = events.with_name(FOOTPRINT)
     observed = [str(footprint)] if footprint.exists() else []
@@ -273,7 +267,7 @@ def test_a_file_that_changes_after_it_was_made_leaves_no_summary(
         """As the sample is measured again, after the other measurement, one of its files
         changes."""
         files = {
-            "result": accepted(run_dir, "evaluators/test.cell_count") / "result.json",
+            "result": accepted(run_dir, "measurements/test.cell_count") / "result.json",
             "events": accepted(run_dir, "samples/gamma/simulation") / "events.edm4hep.root",
         }
         with files[changed].open("ab") as handle:
@@ -293,7 +287,7 @@ def test_a_hashed_file_whose_stat_changed_but_not_its_bytes_is_unchanged(
     declare(problem_file, ["test.cell_count", "test.hit_energy"], [CELLS])
 
     def touching() -> None:
-        result = accepted(run_dir, "evaluators/test.cell_count") / "result.json"
+        result = accepted(run_dir, "measurements/test.cell_count") / "result.json"
         result.write_bytes(result.read_bytes())  # rewritten as it was: hashed again
 
     measuring(monkeypatch, "HitEnergy", touching)
@@ -303,13 +297,10 @@ def test_a_hashed_file_whose_stat_changed_but_not_its_bytes_is_unchanged(
     assert outcome.candidate.status == "valid" and outcome.summary_path.is_file()
 
 
-VALID = "evaluations/test.cell_count"
-
-
 OUTPUT = "samples/gamma/stages/simulation/outputs/events"
 
 
-def test_a_blocked_evaluation_has_no_directory_and_no_artifacts(
+def test_a_blocked_measurement_has_no_directory_and_no_artifacts(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     simulation.install(monkeypatch, returncode=2)
@@ -319,7 +310,7 @@ def test_a_blocked_evaluation_has_no_directory_and_no_artifacts(
             session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)
         ).summary_path.read_text()
     )
-    blocked = data["evaluations"]["test.cell_count"]
+    blocked = data["measurements"]["test.cell_count"]
     assert blocked["status"] == "blocked"
     assert (blocked["workdir"], blocked["artifacts"]) == (None, {})
 
@@ -343,15 +334,15 @@ def test_a_geometry_changed_while_a_sample_is_measured_leaves_no_summary(
     assert not (run_dir / SUMMARY_NAME).exists()  # no record says one geometry was
 
 
-# --- diagnostics: evaluations no required evaluator reads --------------------------------
+# --- diagnostics: measurements no required measurement reads --------------------------------
 
 
 def diagnosed(problem_file: Path) -> None:
     """:func:`two_samples`, with ``test.cell_count`` on ``gamma`` and the same class bound as
-    ``pions`` on ``pion``: judged by :data:`BY_CELLS`, the evaluation of ``pion`` (with the
+    ``pions`` on ``pion``: judged by :data:`BY_CELLS`, the measurement of ``pion`` (with the
     stages only it reads) is a diagnostic."""
     doc = two_samples(problem_file)
-    doc["evaluators"]["pions"] = doc["evaluators"].pop(PION_CELLS)
+    doc["measurements"]["pions"] = doc["measurements"].pop(PION_CELLS)
     problem_file.write_text(yaml.safe_dump(doc))
 
 
@@ -396,7 +387,7 @@ def test_a_diagnostic_that_does_not_succeed_is_recorded_and_leaves_the_candidate
 def test_a_standalone_evaluation_has_no_diagnostics(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # judged by nothing but its workflow, every evaluation counts: pion's crash fails it
+    # judged by nothing but its workflow, every measurement counts: pion's crash fails it
     crash_pions(monkeypatch)
     diagnosed(problem_file)
     session = open_spec(problem_file)
@@ -406,7 +397,7 @@ def test_a_standalone_evaluation_has_no_diagnostics(
     assert (outcome.candidate.message or "").startswith("pion/simulation failed")
 
 
-def test_a_required_evaluator_decides_the_status(
+def test_a_required_measurement_decides_the_status(
     tmp_path: Path, problem_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     crash_pions(monkeypatch)

@@ -64,7 +64,7 @@ def test_a_candidate_whose_simulation_was_made_already_reuses_it(
     assert reused["events_read"] == made["events_read"]
     assert "argv" not in reused  # it ran nothing: the record of a says how the file was made
     assert not (tmp_path / "b" / "samples" / "gamma" / "simulation").exists()
-    # the evaluator read a's file, and measured what it measured for a
+    # the measurement read a's file, and measured what it measured for a
     assert measured(first, "test.cell_count") == measured(second, "test.cell_count")
 
 
@@ -417,7 +417,7 @@ def mixed(tmp_path: Path, problem_file: Path) -> Path:
     document["parameters"]["energy"] = {
         "targets": {"simulation": {"option": "physics.rangecut", "samples": ["pion"]}},
     }
-    document["evaluators"]["pion.cells"] = entry("CellCount", {"events": "pion"})
+    document["measurements"]["pion.cells"] = entry("CellCount", {"events": "pion"})
     problem_file.write_text(yaml.safe_dump(document))
     return problem_file
 
@@ -426,7 +426,7 @@ def evaluated(
     problem: Path, requests: list[RunRequest], workers: int = 2, **open_: Any
 ) -> dict[str, Any]:
     """The outcome of each request, by the name of its run directory, evaluated by ``workers``
-    for :data:`BY_CELLS` (another sample's evaluation is a diagnostic); no worker is left once
+    for :data:`BY_CELLS` (another sample's measurement is a diagnostic); no worker is left once
     the session closed."""
     open_.setdefault("judgings", [BY_CELLS])
     with (
@@ -607,7 +607,7 @@ def test_two_samples_alike_in_one_candidate_are_simulated_once(
 ) -> None:
     document = yaml.safe_load(problem_file.read_text())
     document["samples"]["twin"] = copy.deepcopy(document["samples"]["gamma"])
-    document["evaluators"]["twin.cells"] = entry("CellCount", {"events": "twin"})
+    document["measurements"]["twin.cells"] = entry("CellCount", {"events": "twin"})
     problem_file.write_text(yaml.safe_dump(document))
     stack.install(monkeypatch, marks, **{"*": {"sleep": 1}})
     outcomes = evaluated(

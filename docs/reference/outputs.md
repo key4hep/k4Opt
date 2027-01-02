@@ -16,7 +16,7 @@ runs/cell_size/
 │       ├── geometry/                       the changed detector
 │       ├── samples/<sample>/simulation/    events, logs of ddsim
 │       ├── samples/<sample>/reconstruction/
-│       ├── evaluators/<measurement>/       what a class printed (evaluator.log)
+│       ├── measurements/<measurement>/     what a class printed (measurement.log)
 │       └── summary.json                    commands, seeds, times, memory, and files that were read
 ├── inner/            with a search inside each candidate
 │   └── 000001/       what was tried for candidate 1: its own results, proposals and candidates

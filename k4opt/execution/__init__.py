@@ -3,10 +3,10 @@
 An :class:`EvaluationSession` opens the engine's model of a study
 (:class:`~k4opt.execution.spec.ProblemSpec`, which :mod:`k4opt.run` builds of a checked study)
 once and binds the measurement classes it names to it, of which
-every evaluation of a candidate gets a new instance. It evaluates candidates (:meth:
+every measurement of a candidate gets a new instance. It evaluates candidates (:meth:
 `~EvaluationSession.evaluate_each`, each a :class:`RunRequest`), each into a new run directory: the
 candidate's geometry is materialized, each pipeline stage of each sample runs once (ddsim) and each
-evaluation measures what its inputs read, into its artifact :data:`RESULT`. The tasks of candidates
+measurement measures what its inputs read, into its artifact :data:`RESULT`. The tasks of candidates
 run in this process or in worker processes, as the scheduler gives them slots; what each candidate's
 evaluation found is published as its ``summary.json`` (:mod:`k4opt.record`, :class:`RunOutcome`).
 It knows no optimizer: whatever proposes candidates calls it the same way, and gives each

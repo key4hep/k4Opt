@@ -48,9 +48,9 @@ class Reader:
         assert row.candidate is not None
         keys = self.keys.of(row.candidate, use)
         measured = {
-            task.binding: self._run(task, evaluated, directory, keys)
+            task.binding: self._run(task, ran, directory, keys)
             for task in self.problem.tasks
-            if (evaluated := summary["evaluations"].get(task.binding)) is not None
+            if (ran := summary["measurements"].get(task.binding)) is not None
         }
         outcome, reasons = self._outcome(measured, search)
         extra: dict[str, Any] = {}

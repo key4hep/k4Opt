@@ -329,7 +329,7 @@ class BatchBackend:
                 *launcher(self._recipe, self._cwd, preflight_command(asked), log),
             ),
             log,
-            # it opens the session as a job does (the evaluators imported): what a job is given
+            # it opens the session as a job does (the measurements imported): what a job is given
             memory=self._batch.memory,
             disk=self._batch.disk,
             runtime=PREFLIGHT_RUNTIME,

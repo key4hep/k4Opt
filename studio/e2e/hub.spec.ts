@@ -87,7 +87,7 @@ test("a tab for each kind, and one search for all", async ({ page }) => {
   await page.goto("./?hub&kind=study");
   await tab(page, "Measurements").click();
   await expect(rows(page)).toHaveCount(hub.measurements.length);
-  expect(query(page)).toBe("?hub&kind=evaluator");
+  expect(query(page)).toBe("?hub&kind=measurement");
 
   await page.keyboard.press("/");
   await expect(search(page)).toBeFocused();
@@ -107,7 +107,7 @@ test("a tab for each kind, and one search for all", async ({ page }) => {
 
 test("Back returns to the list as it was", async ({ page }) => {
   await publish(page, { "hub.json": many(100) });
-  await page.goto("./?hub&kind=evaluator");
+  await page.goto("./?hub&kind=measurement");
   const opened = row(page, "made.up_60");
   await opened.evaluate((element) => element.scrollIntoView({ block: "center" }));
   const y = await scrolled(page);
@@ -131,7 +131,7 @@ test("Back returns to the list as it was", async ({ page }) => {
 });
 
 test("the tab a search began at is known after a look at an entry", async ({ page }) => {
-  await page.goto("./?hub&kind=evaluator");
+  await page.goto("./?hub&kind=measurement");
   await search(page).fill("hits");
   await row(page, HITS).click();
   await page.goBack();
@@ -175,7 +175,7 @@ test("an entry keeps its open folds, and a scroll just before leaving it", async
 
 test("after Back, another search or tab starts at the top", async ({ page }) => {
   await publish(page, { "hub.json": many(100) });
-  await page.goto("./?hub&kind=evaluator");
+  await page.goto("./?hub&kind=measurement");
   const opened = row(page, "made.up_60");
   await opened.evaluate((element) => element.scrollIntoView({ block: "center" }));
   await opened.click();
@@ -206,7 +206,7 @@ test("a study keeps the run that was chosen", async ({ page }) => {
 });
 
 test("a cleared search leads to the tab chosen last", async ({ page }) => {
-  await page.goto("./?hub&kind=evaluator");
+  await page.goto("./?hub&kind=measurement");
   await row(page, HITS).click();
   await page.goBack();
   await tab(page, "Problems").click();
@@ -300,7 +300,7 @@ for (const width of [820, 1440])
 
 test("the list is where it was also after the browser's Back", async ({ page }) => {
   await publish(page, { "catalog.json": catalog, "hub.json": many(100) });
-  await page.goto("./?hub&kind=evaluator");
+  await page.goto("./?hub&kind=measurement");
   await section(page, "Results").click();
   await section(page, "Hub").click();
   await expect(rows(page).first()).toBeVisible();
@@ -393,7 +393,7 @@ test("a study and an entry are there again after a look at the other part", asyn
   expect(query(page)).toBe(`?hub=${encodeURIComponent(HITS)}`);
   // and from there the same link leads to the list
   await section(page, "Hub").click();
-  expect(query(page)).toBe("?hub&kind=evaluator");
+  expect(query(page)).toBe("?hub&kind=measurement");
   await section(page, "Results").click();
   await section(page, "Results").click();
   await expect(page.locator("[data-study]").first()).toHaveText(title);
@@ -445,7 +445,7 @@ test("a measurement is copied into a study, and leads to its results", async ({
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain(HITS);
   await page.getByRole("link", { name: "Published studies with this class" }).click();
-  expect(query(page)).toBe("?evaluator=Hits");
+  expect(query(page)).toBe("?measurement=Hits");
   await expect(page.getByRole("combobox", { name: "Search the studies" })).toBeVisible();
 });
 
@@ -695,7 +695,7 @@ for (const width of [390, 820, 1440])
     await publish(page, { "hub.json": { ...hub, studies: [{ ...study, configurations }] } });
     for (const at of [
       "?hub&kind=study",
-      "?hub&kind=evaluator",
+      "?hub&kind=measurement",
       `?hub=${HITS}`,
       `?hub=${PROBLEM}`,
       `?hub=${SAMPLES}`,
@@ -820,7 +820,7 @@ test("each geometry change is told in words, and opens to what is written", asyn
 });
 
 test("a row says how much uses the entry, as its page does", async ({ page }) => {
-  for (const kind of ["problem", "samples", "evaluator"]) {
+  for (const kind of ["problem", "samples", "measurement"]) {
     await page.goto(`./?hub&kind=${kind}`);
     await expect(rows(page).first()).toBeVisible();
     const said = await rows(page).evaluateAll((all) =>
@@ -844,7 +844,7 @@ test("a long title does not hide how much uses an entry", async ({ page }) => {
   const long = { ...first, title: "A title that goes on and on ".repeat(12) };
   await publish(page, { "hub.json": { ...hub, measurements: [long, ...others] } });
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto("./?hub&kind=evaluator");
+  await page.goto("./?hub&kind=measurement");
   const used = row(page, first.key).locator(".hub-used");
   await expect(used).toBeInViewport();
   const box = await used.boundingBox();

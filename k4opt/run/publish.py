@@ -491,7 +491,7 @@ def entry_of(
             for of in levels
         ],
         "problem": problem,
-        "evaluators": [
+        "measurements": [
             {"binding": name, "class": str(entry.get("use", "")).rpartition(":")[2]}
             for name, entry in (document.get("measurements") or {}).items()
         ],

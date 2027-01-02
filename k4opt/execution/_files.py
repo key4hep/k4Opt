@@ -5,13 +5,13 @@ per version of it, and told apart from a rewritten one by its ``stat``
 (:data:`k4opt.hashing.Stat`).
 
 The files a task makes in its own directory are :class:`Made`: what the record says of each (an
-:class:`~k4opt.execution.results.Artifact`, hashed once, when the task ends: an evaluator's artifact
-and the output of a stage alike), and the file's ``stat`` when it was made. A file whose stat
-changed is no longer what the record says (:meth:`Made.changed`), so the tasks that read it check it
-before and after they run, and the candidate checks all of them at its end. The files of the
-geometry, which the record identifies together by their fingerprint and every simulation of
-every sample reads, are watched as one :class:`Tree`. :func:`artifacts` checks and hashes what
-an evaluator returned.
+:class:`~k4opt.execution.results.Artifact`, hashed once, when the task ends: a measurement's
+artifact and the output of a stage alike), and the file's ``stat`` when it was made. A file whose
+stat changed is no longer what the record says (:meth:`Made.changed`), so the tasks that read it
+check it before and after they run, and the candidate checks all of them at its end. The files of
+the geometry, which the record identifies together by their fingerprint and every simulation of
+every sample reads, are watched as one :class:`Tree`. :func:`artifacts` checks and hashes what a
+measurement returned.
 
 A file a task made is named relative to its candidate's workspace (:func:`portable`), so that a
 task description stays true wherever the workspace is; :func:`local` names it where the
@@ -29,16 +29,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from k4opt.errors import (
-    EvaluationContractError,
-    EvaluationFailed,
+    ContractError,
     FileUnread,
+    MeasurementFailed,
     ReaderUnavailable,
     is_dir,
     is_io_failure,
     realpath,
 )
 from k4opt.execution.errors import EnvironmentLossError, InfrastructureLossError
-from k4opt.execution.results import Artifact, EvaluationResult
+from k4opt.execution.results import Artifact, MeasurementResult
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat, read_sha256, sha256_of
 
@@ -292,39 +292,39 @@ def local_artifact(artifact: Artifact, root: Path | None) -> Artifact:
     return replace(artifact, path=local(artifact.path, root))
 
 
-def artifacts(task: TaskId, result: EvaluationResult, workdir: Path | None) -> dict[str, Made]:
-    """The artifacts of the result of the evaluation ``task``, each hashed once, now.
+def artifacts(task: TaskId, result: MeasurementResult, workdir: Path | None) -> dict[str, Made]:
+    """The artifacts of the result of the measurement ``task``, each hashed once, now.
 
-    Each must be a file in the evaluation's own directory ``workdir``, its links resolved (which
+    Each must be a file in the measurement's own directory ``workdir``, its links resolved (which
     names it may return is the problem's to say, :func:`~k4opt.execution.contract.check_result`).
-    Raises :class:`EvaluationContractError`.
+    Raises :class:`ContractError`.
     """
-    where = f"evaluator {task.label!r}"
+    where = f"measurement {task.label!r}"
     made: dict[str, Made] = {}
     for name, path in result.artifacts.items():
         if workdir is None:
-            raise EvaluationContractError(
-                f"{where}: artifact {name!r}: the evaluation has no directory of its own to "
+            raise ContractError(
+                f"{where}: artifact {name!r}: the measurement has no directory of its own to "
                 "write it in"
             )
         try:
             # where it leads, strictly: a link that leads nowhere is no file it made, and a
-            # filesystem that fails to say where it leads fails k4opt's work after the evaluator
+            # filesystem that fails to say where it leads fails k4opt's work after the measurement
             # returned, as reading the file would (resolved leniently, the failure said nothing)
             own, resolved = workdir.resolve(strict=True), path.resolve(strict=True)
             if resolved == own or not resolved.is_relative_to(own):
-                raise EvaluationContractError(
+                raise ContractError(
                     f"{where}: artifact {name!r} ({path}) is not in its own directory "
                     f"{workdir}; write it in self.workdir"
                 )
             made[name] = Made.file(task, name, resolved, hashed=True)
         except OSError as exc:
             if exc.errno is not None and is_io_failure(exc):
-                # there, and not read: the filesystem's failure, after the evaluator returned
+                # there, and not read: the filesystem's failure, after the measurement returned
                 raise InfrastructureLossError(
                     f"{where}: artifact {name!r} ({path}) cannot be read: {exc.strerror or exc}"
                 ) from None
-            raise EvaluationContractError(
+            raise ContractError(
                 f"{where}: artifact {name!r} ({path}) is no file it can read: {exc}"
             ) from None
     return made
@@ -334,9 +334,9 @@ def inspected[T](
     path: Path, read: Callable[[Path], T], sha256: str | None = None, given: bool = False
 ) -> T:
     """What k4opt's own look into the EDM4hep file ``path`` gives (``read``: its events counted,
-    its collections listed), before any evaluator is called.
+    its collections listed), before any measurement is called.
 
-    A reader that fails (:class:`~k4opt.errors.EvaluationFailed`) says the file is unusable
+    A reader that fails (:class:`~k4opt.errors.MeasurementFailed`) says the file is unusable
     only if neither the machine nor its software failed: a reader that cannot be loaded here
     (:class:`~k4opt.errors.ReaderUnavailable`) is an
     :class:`~k4opt.execution.errors.EnvironmentLossError`, and one the filesystem failed (what it
@@ -350,7 +350,7 @@ def inspected[T](
     known = sha256 is not None or given  # a task made it, or it was given to read
     try:
         return read(path)
-    except EvaluationFailed as failed:
+    except MeasurementFailed as failed:
         _unless_lost(path, failed, known)
         try:
             held = read_sha256(path)
@@ -369,7 +369,7 @@ def inspected[T](
             ) from None
     try:
         return read(path)
-    except EvaluationFailed as failed:
+    except MeasurementFailed as failed:
         _unless_lost(path, failed, known)
         raise
 
@@ -385,12 +385,12 @@ def unless_read_lost(error: BaseException, where: str, made_as: Mapping[Path, st
     (:class:`~k4opt.errors.FileUnread`) is asked of the filesystem, as k4opt's own look
     (:func:`inspected`) is: where what the reader raised from is the filesystem's
     :class:`OSError`, the file's bytes cannot be read now, or they are other bytes than its task
-    made (``made_as``: every file the evaluation was given to read, by its path, with the
+    made (``made_as``: every file the measurement was given to read, by its path, with the
     SHA-256 of each a task made; a directory it was given stands for the files below it), or a
     file it was given is not there, the filesystem failed
     the reader, an :class:`~k4opt.execution.errors.InfrastructureLossError`. Where the bytes are
     those its task made, the reader's failure is the file's, and the verdict stands: so does one
-    a measurement reached otherwise. ``where`` says whose evaluation it was."""
+    a measurement reached otherwise. ``where`` says whose measurement it was."""
     for link in _chain(error):
         if isinstance(link, ReaderUnavailable):
             raise EnvironmentLossError(f"{where}: {link}") from None
@@ -413,7 +413,7 @@ def unless_read_lost(error: BaseException, where: str, made_as: Mapping[Path, st
             held = read_sha256(path)
         except _NOT_THERE:
             if not given:
-                return  # a file of the evaluator's own choosing: its verdict is its own
+                return  # a file of the measurement's own choosing: its verdict is its own
             # a file it was given went as it was read (where it ran, at least): the reader's
             # failure is no verdict, whether or not the file is seen again afterwards
             raise InfrastructureLossError(
@@ -445,10 +445,10 @@ def _chain(error: BaseException) -> list[BaseException]:
     return found
 
 
-_CHAIN = 32  # links of an exception's chain looked at: far more than any evaluator makes
+_CHAIN = 32  # links of an exception's chain looked at: far more than any measurement makes
 
 
-def _unless_lost(path: Path, failed: EvaluationFailed, known: bool) -> None:
+def _unless_lost(path: Path, failed: MeasurementFailed, known: bool) -> None:
     """Raise the loss that ``failed``, raised by a reader of ``path``, stands for, if it stands
     for one: the reader cannot be loaded here, the filesystem failed it, or it found none of a
     file ``known`` to be there (a task made it, or it was given to read)."""

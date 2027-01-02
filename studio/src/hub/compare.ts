@@ -50,7 +50,7 @@ export function compare(hub: Hub, recipe: Recipe): Comparison {
   const now = new Set([...configuration.files, ...(problem?.files ?? [])]);
   // code of the study's own (a strategy, a class beside it): runs do not record it by its path,
   // so it cannot be told apart from code that was added or removed
-  const claimed = new Set(hub.evaluators.flatMap((each) => [each.file, ...each.helpers]));
+  const claimed = new Set(hub.measurements.flatMap((each) => [each.file, ...each.helpers]));
   const ownCode = new Set([...now].filter((path) => path.endsWith(".py") && !claimed.has(path)));
   const files = new Map<string, Compared>();
   const add = (change: Change, name: string) => {
@@ -73,18 +73,18 @@ export function compare(hub: Hub, recipe: Recipe): Comparison {
     const { class: cls, sha256, helpers } = part(held);
     const binding = problem?.bindings.find((each) => each.binding === name);
     const key =
-      binding?.evaluator ??
-      hub.evaluators.find((each) => each.class === cls && now.has(each.file))?.key;
-    const evaluator = hub.evaluators.find((each) => each.key === key);
-    if (!evaluator) {
+      binding?.measurement ??
+      hub.measurements.find((each) => each.class === cls && now.has(each.file))?.key;
+    const measurement = hub.measurements.find((each) => each.key === key);
+    if (!measurement) {
       add(binding || ownCode.size > 0 ? "unknown" : "removed", `Code of ${name}`);
       continue;
     }
-    add(sameAs(evaluator.file, said(sha256)), evaluator.file);
+    add(sameAs(measurement.file, said(sha256)), measurement.file);
     // the run names what a class imports by its content alone
     const recorded = (Array.isArray(helpers) ? helpers : []).flatMap((each) => said(each) ?? []);
     const left = [...recorded];
-    for (const path of evaluator.helpers) {
+    for (const path of measurement.helpers) {
       const at = left.indexOf(checksums.get(path) ?? "");
       if (at !== -1) left.splice(at, 1);
       add(at === -1 ? "modified" : "same", path);

@@ -7,7 +7,7 @@ A study's ``software/`` directory (:data:`DIRECTORY`) holds, for no one but its 
   commit of each package built from a repository's head), where each
   local build comes from and the state of its source (:mod:`.source`), each reconstruction's job
   directory against the package of the stack it is a copy of (its *steering*), the files of the
-  geometry, unless the stack holds it, and the files of the evaluators. One file per state,
+  geometry, unless the stack holds it, and the files of the measurements. One file per state,
   named by its content: a session that opens on the same state adds nothing.
 - ``inputs.json`` (:data:`INPUTS`): each file the stages read that neither the stack nor the
   software identifies, from the problem or from the stages' footprints, with its identity, a
@@ -22,11 +22,10 @@ Kept: the manifests of the stack's release, the patch of each local checkout aga
 the nightly built (its untracked files included, those over :data:`~.source.LARGE` listed), the
 files of local code in no checkout, what a build installed that can be loaded but is no binary, the
 changed files of a job directory (with whether each is executable and where a link led), the
-evaluators' files and
-each input up to :data:`MAX_INPUT`, all up to :data:`MAX_KEPT` per study. Never kept: a file of the
-stack, a binary (identified by its SHA-256 and build-id only), unless a checkout holds it: then it
-is part of the checkout's state, and of its patch. Keeping never stops a study: what
-cannot be kept is recorded with why (``problems``).
+measurements' files and each input up to :data:`MAX_INPUT`, all up to :data:`MAX_KEPT` per study.
+Never kept: a file of the stack, a binary (identified by its SHA-256 and build-id only), unless a
+checkout holds it: then it is part of the checkout's state, and of its patch. Keeping never stops
+a study: what cannot be kept is recorded with why (``problems``).
 """
 
 from __future__ import annotations
@@ -236,7 +235,7 @@ def take(
         "origins": [],
         "steering": [],
         "geometry": None,
-        "evaluators": {},
+        "measurements": {},
         "strategies": {},
         "k4opt": None,
     }
@@ -264,7 +263,7 @@ def take(
             document["origins"].append(_origin(store, problems, origin))
     document["steering"] = _steering(store, problems, identity, release)
     document["geometry"] = _geometry(store, problems, identity)
-    document["evaluators"] = _evaluators(store, problems, identity)
+    document["measurements"] = _measurements(store, problems, identity)
     for level, strategy in sorted((strategies or {}).items()):
         # each level's own, whole: two levels of one class may read other files; the bytes
         # they share are kept once, by their content
@@ -349,7 +348,7 @@ def steering_file(label: str) -> tuple[str, str] | None:
     """The stage (``samples.<sample>.<stage>``) and the file of the reconstruction's job directory
     that the input ``label`` names, if it names one (``samples.<sample>.<stage>.directory/<file>``,
     read as a whole: sample and stage names hold no dot); ``None`` for any other input, such as a
-    file of an evaluator's data (``evaluators.<binding>.settings.<name>/<file>``), whatever it is
+    file of a measurement's data (``measurements.<binding>.settings.<name>/<file>``), whatever it is
     called."""
     head, separator, relative = label.partition("/")
     parts = head.split(".")
@@ -545,8 +544,8 @@ def _kept_file(store: Store, problems: list[str], path: str, sha256: str) -> str
         return None
 
 
-def _evaluators(store: Store, problems: list[str], identity: Mapping[str, Any]) -> dict[str, Any]:
-    """Each evaluator's file and every local module it imports, as its identity lists them, each
+def _measurements(store: Store, problems: list[str], identity: Mapping[str, Any]) -> dict[str, Any]:
+    """Each measurement's file and every local module it imports, as its identity lists them, each
     with its SHA-256 and what it is kept as (``None`` if it could not be kept): a module missing
     is said, not left out."""
     found: dict[str, Any] = {}
@@ -554,7 +553,7 @@ def _evaluators(store: Store, problems: list[str], identity: Mapping[str, Any]) 
         source = entry.get("source") if isinstance(entry, Mapping) else None
         if not isinstance(source, Mapping) or not isinstance(source.get("path"), str):
             continue
-        found[name] = _code(store, problems, f"evaluator {name!r}", source)
+        found[name] = _code(store, problems, f"measurement {name!r}", source)
     return found
 
 
@@ -585,7 +584,7 @@ def _code(
 def _strategy(store: Store, problems: list[str], strategy: Mapping[str, Any]) -> dict[str, Any]:
     """A strategy of one's own (``name``, ``source``, the ``files`` its settings name, as paths by
     setting, and the modules it imports from ``elsewhere``, by name: path and identity): its code as
-    an evaluator's, and each file, with what it is kept as (``None`` if it could not be kept)."""
+    a measurement's, and each file, with what it is kept as (``None`` if it could not be kept)."""
     what = f"strategy {strategy['name']}"
     found = {"name": strategy["name"], **_code(store, problems, what, strategy["source"])}
     settings: dict[str, Any] = {}
@@ -610,7 +609,7 @@ def _strategy(store: Store, problems: list[str], strategy: Mapping[str, Any]) ->
 
 
 def _helper(path: str, relative: str, sha256: object) -> str | None:
-    """Where the module ``relative`` an evaluator file imports is: beside it, or relative to the
+    """Where the module ``relative`` a measurement file imports is: beside it, or relative to the
     directory its top-level package is in, whichever has the bytes ``sha256``."""
     directory = os.path.dirname(path)
     for _ in range(6):

@@ -1,15 +1,16 @@
 """Internal: the measurement classes bound to a problem, once per session.
 
 :func:`_bind_problem` checks what does not depend on a candidate: it binds the class each entry of
-the problem's ``evaluators`` names to it by what the class declares, without creating it, and
+the problem's ``measurements`` names to it by what the class declares, without creating it, and
 checks their settings and each sample's pipeline stages (:class:`_Binding`). Each candidate is then
 prepared from that by :mod:`k4opt.execution._preflight`. :func:`_context` is what every task of the
 session needs wherever it runs, and :func:`_implementations` what a record says of each class.
 
-An entry of ``evaluators`` is a binding of a class, identified by its binding name: tasks, records,
-run directories and references use it. One class may be bound several times, with other settings.
-An evaluation reads what the problem names for its inputs: other evaluations, or the stage files of
-samples; it runs only once all of them succeeded (``valid``). Each evaluation of each candidate
+An entry of ``measurements`` is a binding of a class, identified by its binding name: tasks,
+records, run directories and references use it. One class may be bound several times, with other
+settings.
+A measurement reads what the problem names for its inputs: other measurements, or the stage files of
+samples; it runs only once all of them succeeded (``valid``). Each measurement of each candidate
 creates a new instance of its class where it runs, so no state of an instance reaches another
 binding or candidate.
 """
@@ -20,7 +21,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from k4opt.errors import ConfigError, EvaluationContractError
+from k4opt.errors import ConfigError, ContractError
 from k4opt.event_files import EventFile
 from k4opt.execution._conditions import StageContext
 from k4opt.execution._instances import _Bound
@@ -35,8 +36,8 @@ from k4opt.execution._tasks import Measuring, SessionContext
 from k4opt.execution.contract import check_bindings, check_entries
 from k4opt.execution.errors import RunError
 from k4opt.execution.spec import (
-    EvaluatorSpec,
     FileDestination,
+    MeasurementSpec,
     ProblemSpec,
     SettingDestination,
     canonical_reference,
@@ -47,8 +48,8 @@ from k4opt.execution.tasks import (
     Plan,
     Task,
     TaskId,
-    evaluations,
     judged_plan,
+    measurement_tasks,
     read_stages,
     rejecting,
     stage_task,
@@ -65,28 +66,26 @@ def implementations_of(spec: ProblemSpec, root: Path) -> dict[str, type[Measurem
     its entry names (the study's ``use:``), loaded by
     :func:`~k4opt.execution._measure.load_measurement` (a ``FILE.py`` of the workspace of
     ``root``, which it must belong to, or an importable module). Raises
-    :class:`EvaluationContractError`."""
+    :class:`ContractError`."""
     loaded: dict[str, type[Measurement]] = {}
-    for entry in spec.evaluators:
+    for entry in spec.measurements:
         reference = entry.implementation
         if reference is None:
-            raise EvaluationContractError(
-                f"evaluator {entry.binding!r}: its entry names no implementation"
-            )
+            raise ContractError(f"measurement {entry.binding!r}: its entry names no implementation")
         where, _, attribute = reference.rpartition(":")
         if where.endswith(".py") or "/" in where:
             path = root / where
             try:
                 check_belongs(
-                    root, path, f"evaluator {entry.binding!r}: implementation {reference}"
+                    root, path, f"measurement {entry.binding!r}: implementation {reference}"
                 )
             except ConfigError as exc:
-                raise EvaluationContractError(str(exc)) from None
+                raise ContractError(str(exc)) from None
             reference = f"{path}:{attribute}"
         try:
             loaded[entry.binding] = load_measurement(reference)
-        except EvaluationContractError as exc:
-            raise EvaluationContractError(f"evaluator {entry.binding!r}: {exc}") from None
+        except ContractError as exc:
+            raise ContractError(f"measurement {entry.binding!r}: {exc}") from None
     return loaded
 
 
@@ -94,36 +93,37 @@ def _bind(
     spec: ProblemSpec, implementations: Mapping[str, type[Measurement]]
 ) -> tuple[_Bound, ...]:
     """Resolve each binding of the problem, in problem order, against what its class declares: what
-    needs no candidate. An entry that does not fit it is an :class:`EvaluationContractError`.
+    needs no candidate. An entry that does not fit it is a :class:`ContractError`.
     Nothing is created."""
     found = {cls: declaration_of(cls) for cls in dict.fromkeys(implementations.values())}
     declared = {binding: found[implementations[binding]] for binding in spec.bindings}
-    check_entries(spec, declared, EvaluationContractError)
+    check_entries(spec, declared, ContractError)
     bound = []
-    for entry in spec.evaluators:
+    for entry in spec.measurements:
         _check_settings(spec, entry)
         cls = implementations[entry.binding]
         bound.append(_Bound(entry, cls, declared[entry.binding]))
     return tuple(bound)
 
 
-def _check_settings(spec: ProblemSpec, entry: EvaluatorSpec) -> None:
-    """Raise :class:`EvaluationContractError` unless ``entry`` and the parameters that set its
+def _check_settings(spec: ProblemSpec, entry: MeasurementSpec) -> None:
+    """Raise :class:`ContractError` unless ``entry`` and the parameters that set its
     settings give each of :data:`~k4opt.execution._measure.SETTINGS` once; its type is checked
     with each candidate's value (:func:`~k4opt.execution._measure.check_settings`)."""
     varied = _set_by(spec, entry.binding)
     for parameter, destination in spec.destinations:
-        if isinstance(destination, SettingDestination) and destination.evaluator == entry.binding:
+        if isinstance(destination, SettingDestination) and destination.measurement == entry.binding:
             try:
                 check_setting(destination.setting)
-            except EvaluationContractError as exc:
-                raise EvaluationContractError(
-                    f"parameters.{parameter.name}.targets.evaluators.{entry.binding}: {exc}"
+            except ContractError as exc:
+                raise ContractError(
+                    f"parameters.{parameter.name}.targets.measurements.{entry.binding}: {exc}"
                 ) from None
     given = {*entry.settings, *varied}
     if given != set(SETTINGS) or entry.settings.keys() & varied.keys():
-        raise EvaluationContractError(
-            f"evaluator {entry.binding!r}: its settings are {', '.join(SETTINGS)}, each given once"
+        raise ContractError(
+            f"measurement {entry.binding!r}: its settings are {', '.join(SETTINGS)}, "
+            "each given once"
         )
 
 
@@ -133,7 +133,7 @@ def _set_by(spec: ProblemSpec, binding: str) -> dict[str, str]:
     return {
         destination.setting: f"parameters.{parameter.name}"
         for parameter, destination in spec.destinations
-        if isinstance(destination, SettingDestination) and destination.evaluator == binding
+        if isinstance(destination, SettingDestination) and destination.measurement == binding
     }
 
 
@@ -163,8 +163,8 @@ class _Binding:
     tasks, but for which of them are required and whether diagnostics run."""
 
     contexts: Mapping[str, StageContext]  # by sample
-    evaluators: tuple[_Bound, ...]  # problem order
-    evaluations: tuple[tuple[TaskId, _Bound], ...]  # plan order
+    measurements: tuple[_Bound, ...]  # problem order
+    measurement_tasks: tuple[tuple[TaskId, _Bound], ...]  # plan order
     targets: Mapping[str, tuple[str, ...]]  # the pipeline stages tasks read, by sample
     plans: Mapping[Judging, Plan]  # the tasks of a candidate, by judging
     # constants that a parameter or the problem sets and nothing uses
@@ -196,7 +196,7 @@ class _Binding:
 def _label(judging: Judging) -> str:
     if judging.criteria is None:
         return "no criteria (a standalone evaluation)"
-    labels = ", ".join(judging.criteria.required) or "no required evaluator"
+    labels = ", ".join(judging.criteria.required) or "no required measurement"
     return f"{labels}{'' if judging.diagnostics else ' (without the others)'}"
 
 
@@ -220,23 +220,23 @@ def _bind_problem(
     checks the stages of each sample they read, each binding's settings, and each binding against
     what the classes declare (:mod:`k4opt.execution.contract`). What the parameters set is pending
     in both: a stage option, as its executor will check it once a candidate gives it, and a
-    setting, of a kind the parameter's values fit. Raises :class:`EvaluationContractError`."""
+    setting, of a kind the parameter's values fit. Raises :class:`ContractError`."""
     found = event_files or {}
     contexts = {
         name: replace(StageContext.of(spec, name, root), event_files=tuple(found.get(name, ())))
         for name in spec.samples
     }
-    targets = {sample: read_stages(sample, spec.evaluators) for sample in spec.samples}
-    evaluators = _bind(spec, implementations)
-    of = {bound.entry.binding: bound for bound in evaluators}
+    targets = {sample: read_stages(sample, spec.measurements) for sample in spec.samples}
+    measurements = _bind(spec, implementations)
+    of = {bound.entry.binding: bound for bound in measurements}
     for sample, context in contexts.items():
         check_stages(context, *targets[sample])
     judged = list(dict.fromkeys(judgings or [Judging()]))
-    check_bindings(
-        spec, {name: bound.declaration for name, bound in of.items()}, EvaluationContractError
-    )
+    check_bindings(spec, {name: bound.declaration for name, bound in of.items()}, ContractError)
     warnings = _unused_constants(spec, catalog)
-    planned = tuple((task, of[entry.binding]) for task, entry in evaluations(spec.evaluators))
+    planned = tuple(
+        (task, of[entry.binding]) for task, entry in measurement_tasks(spec.measurements)
+    )
     plans = {judging: judged_plan(spec, judging) for judging in judged}
     plan = plans[judged[0]]
     runs = {task.id for task in plan.of(Kind.STAGE) if task.given is None}
@@ -258,7 +258,7 @@ def _bind_problem(
     }
     return _Binding(
         contexts,
-        evaluators,
+        measurements,
         planned,
         FrozenMap(targets),
         FrozenMap(plans),
@@ -311,7 +311,10 @@ def _context(
         spec,
         FrozenMap({name: c.configured(FrozenMap({})) for name, c in binding.contexts.items()}),
         FrozenMap(
-            {task: Measuring(bound.entry, bound.declaration) for task, bound in binding.evaluations}
+            {
+                task: Measuring(bound.entry, bound.declaration)
+                for task, bound in binding.measurement_tasks
+            }
         ),
         FrozenMap(externals or {}),
         source,
@@ -334,14 +337,14 @@ def _implementations(binding: _Binding) -> dict[str, Mapping[str, Json]]:
     what its class declares (:meth:`~k4opt.execution.results.Declaration.to_dict`), which class
     (``class``) and the identity of its source. Two bindings of one class say the same."""
     taken: dict[str, Mapping[str, Json]] = {}
-    for bound in binding.evaluators:
+    for bound in binding.measurements:
         declaration = bound.declaration
         data = {
             **declaration.to_dict(),
             "class": class_name(bound.implementation),
             "source": source_of(bound.implementation),
         }
-        frozen = freeze(data, f"evaluator {bound.entry.binding}", RunError)
+        frozen = freeze(data, f"measurement {bound.entry.binding}", RunError)
         assert isinstance(frozen, Mapping)
         taken[bound.entry.binding] = frozen
     return taken

@@ -7,7 +7,7 @@ A candidate maps the name of each parameter to a value: a text, a boolean or a n
 :func:`configure` writes each value wherever its parameter sends it, into a
 :class:`Configuration`: the geometry's attributes (as overrides, :func:`geometry_overrides`),
 the options of stages, the values in their files (as the stages' ``edits``) and the settings of
-evaluators.
+measurements.
 
 What a candidate is evaluated with, how many events of each sample and from which seed, is not
 the problem's but a study's (:class:`~k4opt.execution.statistics.Statistics`): :func:`configure`
@@ -25,9 +25,9 @@ from decimal import Decimal
 from k4opt.execution.errors import CandidateError, ProblemConfigError
 from k4opt.execution.results import CandidateKey, Scalar
 from k4opt.execution.spec import (
-    EvaluatorSpec,
     FileDestination,
     GeometryDestination,
+    MeasurementSpec,
     Parameter,
     ProblemSpec,
     ResolvedProblem,
@@ -140,18 +140,18 @@ class Configuration:
     """What one candidate sets wherever its parameters go: the text of each attribute of the
     geometry they set (``geometry``, in the order of
     :attr:`~k4opt.execution.spec.ProblemSpec.geometry_destinations`), every sample with each of its
-    stages complete (``samples``) and every evaluator entry with its settings complete
-    (``evaluators``, in problem order). Made from the problem and the candidate alone
+    stages complete (``samples``) and every measurement entry with its settings complete
+    (``measurements``, in problem order). Made from the problem and the candidate alone
     (:func:`configure`), so a record is checked against it without anything that ran."""
 
     geometry: tuple[str, ...]
     samples: Mapping[str, Sample]
-    evaluators: tuple[EvaluatorSpec, ...]
+    measurements: tuple[MeasurementSpec, ...]
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "geometry", tuple(self.geometry))
         object.__setattr__(self, "samples", FrozenMap(self.samples))
-        object.__setattr__(self, "evaluators", tuple(self.evaluators))
+        object.__setattr__(self, "measurements", tuple(self.measurements))
 
 
 def configure(
@@ -196,7 +196,7 @@ def configure(
                 edit = Edit(destination.file, destination.xpath, xml_text(value))
                 edits.setdefault((sample, destination.stage), []).append(edit)
         else:
-            settings.setdefault(destination.evaluator, {})[destination.setting] = value
+            settings.setdefault(destination.measurement, {})[destination.setting] = value
     samples = {
         name: replace(
             sample,
@@ -212,13 +212,13 @@ def configure(
         )
         for name, sample in spec.samples.items()
     }
-    evaluators = tuple(
+    measurements = tuple(
         replace(entry, settings={**entry.settings, **settings[entry.binding]})
         if entry.binding in settings
         else entry
-        for entry in spec.evaluators
+        for entry in spec.measurements
     )
-    return Configuration(tuple(geometry), samples, evaluators)
+    return Configuration(tuple(geometry), samples, measurements)
 
 
 def _set(stage: Stage, options: Mapping[str, Json] | None, edits: list[Edit] | None) -> Stage:

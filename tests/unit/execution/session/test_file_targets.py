@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from k4opt import k4run
-from k4opt.errors import EvaluationContractError, XmlError
+from k4opt.errors import ContractError, XmlError
 from k4opt.execution import EvaluationSession, ProvenanceError, Rejected, RunError, _session
 from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
@@ -52,7 +52,7 @@ def job(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def reco_file(problem_file: Path, job: Path) -> Path:
-    """The problem, whose evaluator reads a reconstruction whose cut ``cut`` sets."""
+    """The problem, whose measurement reads a reconstruction whose cut ``cut`` sets."""
     doc = yaml.safe_load(problem_file.read_text())
     doc["samples"]["gamma"]["reconstruction"] = {
         "executor": "k4run",
@@ -63,7 +63,7 @@ def reco_file(problem_file: Path, job: Path) -> Path:
     doc["parameters"]["cut"] = {
         "targets": {"reconstruction": {"file": SETTINGS, "xpath": CUT}},
     }
-    doc["evaluators"] = {"test.reco_cells": entry("RecoCells", {"events": "gamma"})}
+    doc["measurements"] = {"test.reco_cells": entry("RecoCells", {"events": "gamma"})}
     problem_file.write_text(yaml.safe_dump(doc))
     return problem_file
 
@@ -263,9 +263,7 @@ def test_a_value_that_is_not_where_its_target_says_stops_the_session_opening(
 
     rewrite(reco_file, change)
     with (
-        pytest.raises(
-            EvaluationContractError, match=message.replace("(", r"\(").replace(")", r"\)")
-        ),
+        pytest.raises(ContractError, match=message.replace("(", r"\(").replace(")", r"\)")),
         opened(reco_file),
     ):
         pass
@@ -298,7 +296,7 @@ def test_two_parameters_that_set_one_value_are_refused(
 
     rewrite(reco_file, change)
     with (
-        pytest.raises(EvaluationContractError, match=r"which parameters\.cut sets already"),
+        pytest.raises(ContractError, match=r"which parameters\.cut sets already"),
         opened(reco_file),
     ):
         pass
@@ -376,7 +374,7 @@ def test_a_value_in_the_files_of_one_sample_runs_that_sample_s_reconstruction_al
         pion["generation"]["particle"] = "pi-"
         pion["generation"]["momentum"] = pion["generation"].pop("energy")
         doc["samples"]["pion"] = pion
-        doc["evaluators"]["pion.cells"] = entry("RecoCells", {"events": "pion"})
+        doc["measurements"]["pion.cells"] = entry("RecoCells", {"events": "pion"})
         doc["parameters"]["cut"]["targets"]["reconstruction"]["samples"] = ["pion"]
 
     rewrite(reco_file, change)

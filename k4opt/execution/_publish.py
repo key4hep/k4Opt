@@ -238,7 +238,7 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         looked, made = looked_for(
             record.results.values(), baseline.software.local, run_dir, elsewhere
         )
-        baseline.verify(made=made)  # the record names what the stages and evaluators read
+        baseline.verify(made=made)  # the record names what the stages and measurements read
         # in plan order, what is watched of the files each task that ran made
         watched = {t.id: run.observed[t.id] for t in record.plan.tasks if t.id in run.observed}
         try:
@@ -285,7 +285,7 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         identified={
             label: identity
             for label, (_, identity) in baseline.files.items()
-            if label.startswith("evaluators.")
+            if label.startswith("measurements.")
         },
     )
     try:

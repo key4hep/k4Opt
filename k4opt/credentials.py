@@ -133,7 +133,7 @@ def of_the_account() -> Callable[[str | os.PathLike[str]], bool]:
     key), or in a directory of them: never copied for a job, never published. By where they are
     in the user's home, as it is when this is called, followed through links or not; a Kerberos
     key (``.keytab``) by its name, wherever it is: a k4opt started again under a recipe, or in a
-    container, is no longer told where ``k4opt auth`` keeps it."""
+    container, is not told where ``k4opt auth`` keeps it."""
     homes = {os.path.expanduser("~")}
     with contextlib.suppress(KeyError):  # an account unknown here, in a container say
         homes.add(pwd.getpwuid(os.getuid()).pw_dir)  # a recipe may set another HOME

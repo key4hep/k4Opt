@@ -2,10 +2,10 @@
 
 What each stage type is (the stages it reads, its executors, its outputs) is
 :mod:`k4opt.execution.stages`; how one runs is here, one runner by stage type (``_RUNNERS``). The
-framework makes the stage an evaluator reads of each sample it measures, and the stages it
-depends on, available and hands the evaluator the files of all of them as
-``request.inputs[stage]``. However many evaluators read a stage of a sample, it runs once. An
-evaluator therefore never builds a command, starts a tool or handles that tool's failures.
+framework makes the stage a measurement reads of each sample it measures, and the stages it
+depends on, available and hands the measurement the files of all of them as
+``request.inputs[stage]``. However many measurements read a stage of a sample, it runs once. A
+measurement therefore never builds a command, starts a tool or handles that tool's failures.
 
 * a simulation or reconstruction read from ``files``: the events its candidate is evaluated on,
   copied into one file (:mod:`k4opt.event_files`), once for all candidates that read the same.
@@ -13,7 +13,7 @@ evaluator therefore never builds a command, starts a tool or handles that tool's
   generation given as a file (an event file such as HepMC) is checked, hashed and handed on as
   ``inputs["generation"]``.
 * ``simulation``: ``ddsim`` on the prepared geometry. Its output, run or given, is checked to
-  hold its events (the requested number, when it ran), so no evaluator has to.
+  hold its events (the requested number, when it ran), so no measurement has to.
 * ``reconstruction``: a Gaudi job (``k4run``) on the prepared geometry and every event of the
   simulation, from a copy of the job's directory (:mod:`k4opt.execution._reconstruction`, with
   the job's dry runs).
@@ -45,7 +45,7 @@ from k4opt.ddsim import (
     threads,
 )
 from k4opt.edm4hep import count_events, ends_empty
-from k4opt.errors import EvaluationContractError, EvaluationFailed, XmlError, is_file, is_io_failure
+from k4opt.errors import ContractError, MeasurementFailed, XmlError, is_file, is_io_failure
 from k4opt.execution._conditions import StageContext, StageOutcome, _program
 from k4opt.execution._files import inspected
 from k4opt.execution._reconstruction import (
@@ -81,7 +81,7 @@ def _primaries(context: StageContext, given: Path | None) -> tuple[Json, Path | 
 def _check_generation(context: StageContext, provided: Collection[str]) -> None:
     stage = context.stages.get("generation")
     if stage is None:
-        raise EvaluationContractError(
+        raise ContractError(
             f"{context.where('generation')}: the sample has no generation stage to say where the "
             "particles come from"
         )
@@ -108,9 +108,7 @@ def _option_files(context: StageContext, options: Mapping[str, Json]) -> dict[st
 def _check_simulation(context: StageContext, provided: Collection[str]) -> None:
     stage = context.stages.get("simulation")
     if stage is None or stage.executor is None:
-        raise EvaluationContractError(
-            f"{context.where('simulation')}: the sample has no simulation to run"
-        )
+        raise ContractError(f"{context.where('simulation')}: the sample has no simulation to run")
     given = "generation" in provided or "generation" in context.files()
     particle_gun, input_file = _primaries(context, Path("generation") if given else None)
     try:
@@ -127,9 +125,7 @@ def _check_simulation(context: StageContext, provided: Collection[str]) -> None:
         raise DdsimError(f"samples.{context.sample}: {exc}") from None
     for key, path in _option_files(context, stage.options).items():
         if not is_file(path):  # a filesystem that cannot say raises: no file that is not there
-            raise EvaluationContractError(
-                f"{context.where('simulation')}.{key}: {path} is not a file"
-            )
+            raise ContractError(f"{context.where('simulation')}.{key}: {path} is not a file")
 
 
 def _run_simulation(
@@ -210,7 +206,7 @@ def _inspect_simulation(
                 lambda file: ends_empty(file, _simulation_cpus(context.stages["simulation"])),
             )
         )
-    except EvaluationFailed as exc:
+    except MeasurementFailed as exc:
         return {}, str(exc)
     observed: dict[str, Json] = {"events_read": count}
     if expected is not None and count != expected:
@@ -260,7 +256,7 @@ def _check_files(context: StageContext, provided: Collection[str]) -> None:
         elif not context.event_files:
             raise event_files.EventFilesError("the session was not given its files (event_files)")
     except event_files.EventFilesError as exc:
-        raise EvaluationContractError(f"{context.where(name)}.files: {exc}") from None
+        raise ContractError(f"{context.where(name)}.files: {exc}") from None
 
 
 def _event_files(context: StageContext, stage: Stage) -> dict[str, Place]:
@@ -302,7 +298,7 @@ def _inspect_events(
     (name,) = context.leaves()
     try:
         count = inspected(path, count_events)
-    except EvaluationFailed as exc:
+    except MeasurementFailed as exc:
         return {}, str(exc)
     expected, _ = context.conditions(name)
     if count != expected:
@@ -375,14 +371,14 @@ def resolve_edits(
     ``name`` of ``context``'s sample, in their order: each file one of the directory the stage
     runs a private copy of, as the copy holds it (:func:`k4opt.k4run.job_files`), read once and
     parsed from what was read, and each expression landing on one value of its own
-    (:func:`k4opt.xmlio.locate`). Raises :class:`EvaluationContractError`, naming the parameter,
+    (:func:`k4opt.xmlio.locate`). Raises :class:`ContractError`, naming the parameter,
     the stage, the file and the expression, for anything else, and for two that land on one value.
     ``context`` must have passed :func:`check_stages`."""
     stage = context.stages[name]
     where, sample = context.where(name), context.sample or ""
     root = _runner(name, stage).root(context, stage)
     if root is None:  # a study sets files of a job only: an executor that copies no directory
-        raise EvaluationContractError(f"{where}: runs from no copy of a directory to edit")
+        raise ContractError(f"{where}: runs from no copy of a directory to edit")
     listed = k4run.job_files(root)
     read: dict[str, tuple[bytes, etree._ElementTree]] = {}
     found: list[Resolved] = []
@@ -393,7 +389,7 @@ def resolve_edits(
         if file not in listed:
             close = ", ".join(sorted(f for f in listed if f.endswith(PurePosixPath(file).name)))
             hint = f"; files of that name: {close}" if close else ""
-            raise EvaluationContractError(f"{at}: {file} is no file of {root}{hint}")
+            raise ContractError(f"{at}: {file} is no file of {root}{hint}")
         if file not in read:
             try:
                 data = listed[file].read_bytes()
@@ -401,19 +397,19 @@ def resolve_edits(
             except OSError as exc:
                 if is_io_failure(exc):  # there, and the filesystem cannot give it: no contract
                     raise
-                raise EvaluationContractError(f"{at}: {file} cannot be read: {exc}") from None
+                raise ContractError(f"{at}: {file} cannot be read: {exc}") from None
             except XmlError as exc:
-                raise EvaluationContractError(f"{at}: {exc}") from None
+                raise ContractError(f"{at}: {exc}") from None
         data, tree = read[file]
         try:
             location = locate_value(tree, file, destination.xpath)
         except XmlError as exc:
-            raise EvaluationContractError(f"{at}: {exc}") from None
+            raise ContractError(f"{at}: {exc}") from None
         resolved = Resolved(parameter.name, sample, name, location, identity(data))
         if location.key in seen:
             first = seen[location.key]
             what = location.location + (f"/@{location.attribute}" if location.attribute else "")
-            raise EvaluationContractError(
+            raise ContractError(
                 f"{at}: {destination.xpath!r} selects {what} in {file}, which "
                 f"parameters.{first.parameter} sets already ({first.location.xpath!r})"
             )
@@ -451,9 +447,7 @@ def check_stages(context: StageContext, *targets: str) -> list[str]:
         _runner(name, context.stages.get(name)).check(context, given)
     for name, _ in graph(targets, {*given, *leaves}):
         if name in files and not is_file(files[name]):
-            raise EvaluationContractError(
-                f"{context.where(name)}.file: {files[name]} is not a file"
-            )
+            raise ContractError(f"{context.where(name)}.file: {files[name]} is not a file")
     return plan
 
 

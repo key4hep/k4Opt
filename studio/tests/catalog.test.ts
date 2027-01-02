@@ -56,7 +56,7 @@ const RECONSTRUCTED = made("Photon pairs", {
   authors: ["Chloé Müller"],
   samples: gun("pi0", "50 GeV π⁰"),
   objectives: [measured("Pairs resolved", "pi0_50gev/pi0/pi0.resolved")],
-  evaluators: [{ binding: "pi0", class: "PfoPi0" }],
+  measurements: [{ binding: "pi0", class: "PfoPi0" }],
   parameters: [
     { name: "ecal_cell_size", title: "ECAL cell size", level: 0 },
     { name: "mip_threshold", title: "Hit threshold", level: 1 },
@@ -83,7 +83,7 @@ const MUONS = made("Drift cells", {
   problem: "drift",
   parameters: [{ name: "radius", title: "Tube radius", level: 0 }],
   objectives: [measured("Position resolution")],
-  evaluators: [{ binding: "hits", class: "HitCount" }],
+  measurements: [{ binding: "hits", class: "HitCount" }],
   trials: 24,
 });
 const ELECTRONS = made("Two beams", { samples: gun("e-", "10 GeV e⁻"), trials: 3 });
@@ -196,24 +196,24 @@ describe("the suggestions", () => {
   it("start with the detectors, samples, measurements and parameters most studies have", () => {
     const all = offered("");
     expect(all[0]).toBe("detector CLD 4");
-    expect(all).toContain("evaluator HitCount 1");
+    expect(all).toContain("measurement HitCount 1");
     expect(new Set(all.map((each) => each.split(" ")[0]))).toEqual(
-      new Set(["detector", "sample", "evaluator", "parameter"]),
+      new Set(["detector", "sample", "measurement", "parameter"]),
     );
     expect(all.join()).not.toContain("ALLEGRO_o1_v04"); // its concept stands for it
   });
 
   it("find a value by any of its words, a particle by its names", () => {
     expect(offered("incl")).toEqual(["parameter Plate inclination 1"]);
-    expect(offered("count")).toEqual(["evaluator HitCount 1"]);
+    expect(offered("count")).toEqual(["measurement HitCount 1"]);
     expect(offered("pion")).toEqual(["sample pi0 1"]);
     expect(offered("e+")).toEqual(["sample e+ 1"]);
     expect(offered("nothing like it")).toEqual([]);
   });
 
   it("offer every value of what is named itself", () => {
-    expect(offered("measurement")).toContain("evaluator PfoPi0 1");
-    expect(offered("measurement pfo")).toEqual(["evaluator PfoPi0 1"]);
+    expect(offered("measurement")).toContain("measurement PfoPi0 1");
+    expect(offered("measurement pfo")).toEqual(["measurement PfoPi0 1"]);
     expect(offered("measurements")).toEqual(offered("measurement"));
     expect(offered("sample e+")).toEqual(["sample e+ 1"]);
     // whichever words name them, those of a facet stand together

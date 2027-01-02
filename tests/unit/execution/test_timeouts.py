@@ -48,7 +48,7 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture
 def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """Open a session of a problem whose ``gamma`` sample a :class:`~tests.support.measured.Probe`
-    bound as ``p`` measures, with one worker: ``p`` may take ``evaluator`` seconds, the
+    bound as ``p`` measures, with one worker: ``p`` may take ``measurement`` seconds, the
     simulation of ``gamma`` ``simulation`` seconds, and that of every other sample ``others``
     seconds; ddsim marks its start and end in ``marks``; closed after
     the test."""
@@ -58,7 +58,7 @@ def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 
     def open_(
         *,
-        evaluator: float | None = None,
+        measurement: float | None = None,
         simulation: float | None = None,
         others: float | None = None,
         workers: int | str = 1,
@@ -67,7 +67,7 @@ def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
         if marks is not None:
             stack.install(monkeypatch, marks)
         problem = limited(
-            write_problem(tmp_path / "probe.yaml", doc, ("p",)), evaluator, simulation, others
+            write_problem(tmp_path / "probe.yaml", doc, ("p",)), measurement, simulation, others
         )
         opened.append(open_spec(problem, judgings=[PROBED], workers=workers))
         return opened[-1]
@@ -84,12 +84,12 @@ PROBED = Judging(replace(GAMMA_CELLS.criteria, required=("p",)))
 
 
 def limited(
-    problem: Path, evaluator: float | None, simulation: float | None, others: float | None
+    problem: Path, measurement: float | None, simulation: float | None, others: float | None
 ) -> Path:
     """``problem`` with these time limits (none where ``None``)."""
     doc = yaml.safe_load(problem.read_text())
-    if evaluator is not None:
-        doc["evaluators"]["p"]["timeout"] = evaluator
+    if measurement is not None:
+        doc["measurements"]["p"]["timeout"] = measurement
     for name, sample in doc["samples"].items():
         limit = simulation if name == "gamma" else others
         if limit is not None:
@@ -104,7 +104,7 @@ def evaluated(session: EvaluationSession, output: Path) -> RunOutcome:
     return outcome
 
 
-def test_an_evaluation_that_runs_too_long_fails_and_its_worker_is_replaced(
+def test_a_measurement_that_runs_too_long_fails_and_its_worker_is_replaced(
     tmp_path: Path, session: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     marks = tmp_path / "marks"
@@ -112,14 +112,14 @@ def test_an_evaluation_that_runs_too_long_fails_and_its_worker_is_replaced(
     # each worker keeps the environment it started with: both runs are told at once
     told = {"a.p": {"mark": str(marks / "a"), "sleep": 600}, "b.p": {"mark": str(marks / "b")}}
     probe(monkeypatch, **told)
-    opened = session(evaluator=1.0)
+    opened = session(measurement=1.0)
     outcome = evaluated(opened, tmp_path / "a")
     # an execution failure of the candidate, recorded: never a framework error
     assert outcome.candidate.status == Status.FAILED
     message = outcome.candidate.message or ""
     assert "p failed: p ran longer than its timeout (1 s) and was stopped" in message
     summary = verified(outcome)  # the record holds up, read back without the session
-    log = tmp_path / "a" / summary["evaluations"]["p"]["log"]
+    log = tmp_path / "a" / summary["measurements"]["p"]["log"]
     assert log.is_file()  # its log is kept
     stopped = int((marks / "a").read_text())
     assert eventually(lambda: not alive(stopped))  # its worker was stopped, and is gone
@@ -135,7 +135,7 @@ def test_a_worker_that_ignores_sigterm_is_killed(
     marks = tmp_path / "marks"
     marks.mkdir()
     probe(monkeypatch, p={"mark": str(marks / "pid"), "ignore_term": True, "sleep": 600})
-    outcome = evaluated(session(evaluator=1.0), tmp_path / "a")
+    outcome = evaluated(session(measurement=1.0), tmp_path / "a")
     assert outcome.candidate.status == Status.FAILED
     assert eventually(lambda: not alive(int((marks / "pid").read_text())))
 
@@ -143,7 +143,7 @@ def test_a_worker_that_ignores_sigterm_is_killed(
 def test_a_worker_that_does_not_end_though_it_was_killed_holds_up_no_other(
     tmp_path: Path, session: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # it waits for a filesystem that does not respond, which no signal ends: its evaluation is
+    # it waits for a filesystem that does not respond, which no signal ends: its measurement is
     # lost, never the candidate's failure, and the session goes on and closes without it
     stuck: list[subprocess.Popen[bytes]] = []
 
@@ -166,7 +166,7 @@ def test_a_worker_that_does_not_end_though_it_was_killed_holds_up_no_other(
     probe(monkeypatch, **{"a.p": {"sleep": 600}, "b.p": {}})
     with monkeypatch.context() as patched:
         patched.setattr(_process.subprocess, "Popen", Stuck)
-        opened = session(evaluator=0.5)
+        opened = session(measurement=0.5)
         try:
             says = "p: its worker process could not be stopped"
             with pytest.raises(InfrastructureLossError, match=says):
@@ -184,7 +184,7 @@ def test_what_a_task_started_is_stopped_with_it(
 ) -> None:
     child = tmp_path / "child"
     probe(monkeypatch, p={"child": str(child), "sleep": 600})
-    outcome = evaluated(session(evaluator=1.0), tmp_path / "a")
+    outcome = evaluated(session(measurement=1.0), tmp_path / "a")
     assert outcome.candidate.status == Status.FAILED
     assert eventually(lambda: not alive(int(child.read_text())))  # no orphan outlives it
 
@@ -195,7 +195,7 @@ def test_tasks_that_run_out_of_time_one_after_another_never_stop_the_session(
     # unlike a worker killed from outside, a time limit reached is the candidate's: each fails
     # its task, recorded, and is never run again
     probe(monkeypatch, p={"sleep": 600})
-    opened = session(evaluator=0.5)
+    opened = session(measurement=0.5)
     for name in "abcd":
         outcome = evaluated(opened, tmp_path / name)
         assert outcome.candidate.status == Status.FAILED
@@ -207,9 +207,9 @@ def test_tasks_that_run_out_of_time_one_after_another_never_stop_the_session(
 def test_only_the_task_that_ran_out_of_time_fails(
     tmp_path: Path, session: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # two workers: the simulation of the other sample, and its evaluation, are not touched
+    # two workers: the simulation of the other sample, and its measurement, are not touched
     probe(monkeypatch, p={"sleep": 600})
-    outcome = evaluated(session(evaluator=1.0, workers=2), tmp_path / "a")
+    outcome = evaluated(session(measurement=1.0, workers=2), tmp_path / "a")
     results = {r.id.label: r.status for r in outcome.candidate.results.values()}
     assert results["p"] == Status.FAILED
     assert results["pion.cells"] == results["test.cell_count"] == Status.VALID
@@ -260,13 +260,13 @@ def test_a_stage_whose_own_work_hangs_after_its_program_is_stopped_by_its_worker
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()  # so no verdict
 
 
-def test_a_problem_that_limits_its_evaluations_is_not_evaluated_inline(
+def test_a_problem_that_limits_its_measurements_is_not_evaluated_inline(
     tmp_path: Path, session: Any
 ) -> None:
-    # nothing stops an evaluation in the session's own process: no limit is claimed that is not
+    # nothing stops a measurement in the session's own process: no limit is claimed that is not
     # kept; a stage's limit alone stops its program
-    opened = session(workers="inline", evaluator=5.0)
-    with pytest.raises(RunError, match=r"timeout: an evaluation .* cannot be stopped.*--workers"):
+    opened = session(workers="inline", measurement=5.0)
+    with pytest.raises(RunError, match=r"timeout: a measurement .* cannot be stopped.*--workers"):
         evaluate_in(opened, {RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
     assert not (tmp_path / "a").exists()
     session(workers="inline", simulation=5.0).check_limits()

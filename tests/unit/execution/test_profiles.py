@@ -154,7 +154,7 @@ def test_a_profile_that_says_what_none_can_is_refused_where_it_says_it(
 
 
 def test_a_yaml_boolean_is_no_slurm_setting(tmp_path: Path) -> None:
-    # account: yes read as True: it used to become the account "True", never refused
+    # account: yes read as True is refused, never the account "True"
     slurm = {"backend": "slurm", "environment": CONDOR["environment"], "runtime": "1h"}
     for value in (True, False):
         path = written(tmp_path, {"perlmutter": slurm | {"slurm": {"account": value}}})

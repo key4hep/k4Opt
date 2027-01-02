@@ -89,7 +89,7 @@ def test_what_a_class_raises_is_in_the_log(root: Path, run: Run) -> None:
         1,
     )
     assert line["outcome"] == "failed"
-    [log] = (root / "runs" / "a" / line["directory"]).rglob("evaluator.log")
+    [log] = (root / "runs" / "a" / line["directory"]).rglob("measurement.log")
     assert "Traceback" in log.read_text() and "cannot do this" in log.read_text()
 
 

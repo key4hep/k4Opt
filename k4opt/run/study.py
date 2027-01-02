@@ -278,10 +278,10 @@ def _definition(problem: Problem, rows: Sequence[Row]) -> str:
     candidates, without the random numbers of its measurements, which follow from their classes
     and change with them (those are compared with ``code``)."""
     definition = _plain(untimed(problem.spec.to_dict()))  # a time limit changes no result
-    for evaluator in definition["evaluators"].values():
-        evaluator["settings"].pop("random", None)
+    for measurement in definition["measurements"].values():
+        measurement["settings"].pop("random", None)
     for parameter in definition["parameters"].values():
-        if "random" in (parameter["targets"].get("evaluators") or {}).values():
+        if "random" in (parameter["targets"].get("measurements") or {}).values():
             parameter.pop("choices", None)
     return digest([definition, _plain([dict(row.values) for row in rows])])
 

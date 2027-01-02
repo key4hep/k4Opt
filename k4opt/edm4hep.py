@@ -1,9 +1,9 @@
-"""Reading EDM4hep files, for measurements and evaluators.
+"""Reading EDM4hep files, for measurements.
 
 ``podio`` comes from the Key4hep stack and is imported only when a file is opened, so this
 module imports without it. Every problem with a file (``podio`` missing, a file that cannot be
 opened, a missing category or collection, an unexpected element type, an exception of the C++
-reader) is an :class:`EvaluationFailed`, which ``k4opt`` reports as a ``failed`` result: a file
+reader) is a :class:`MeasurementFailed`, which ``k4opt`` reports as a ``failed`` result: a file
 the reader could not read is a :class:`FileUnread`, which ``k4opt`` reports so only where the
 filesystem gives the file's bytes as its task made them (otherwise the attempt is lost and run
 again), and ``podio`` that cannot be loaded a :class:`ReaderUnavailable`, never a verdict.
@@ -17,7 +17,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, overload
 
-from k4opt.errors import EvaluationFailed, FileUnread, ReaderUnavailable
+from k4opt.errors import FileUnread, MeasurementFailed, ReaderUnavailable
 from k4opt.event_files import podio_type, type_name
 from k4opt.fields import near
 
@@ -37,7 +37,7 @@ def _frames(path: Path) -> Any:
         ) from exc
     reader = get_reader(str(path))
     if "events" not in reader.categories:
-        raise EvaluationFailed(f"{path.name} has no 'events' category")
+        raise MeasurementFailed(f"{path.name} has no 'events' category")
     return reader.get("events")
 
 
@@ -115,7 +115,7 @@ def read_events(path: Path, collections: Mapping[str, tuple[str, str]]) -> Itera
     All collections of an :class:`Event` come from the same event (podio frame), so they belong to
     the same physics event; nothing is matched up across files. An existing but empty collection
     is read like any other. A collection that is missing in an event, or holds another type,
-    raises :class:`EvaluationFailed` when that event is reached, never an empty result. Each list
+    raises :class:`MeasurementFailed` when that event is reached, never an empty result. Each list
     keeps its event in memory, so lists can be kept and used after the next event is read. A file
     that ends before the number of events it
     records raises once the last event was read.
@@ -132,14 +132,14 @@ def read_events(path: Path, collections: Mapping[str, tuple[str, str]]) -> Itera
             found: dict[str, list[Any]] = {}
             for role, (name, value_type) in wanted.items():
                 if name not in available:
-                    raise EvaluationFailed(
+                    raise MeasurementFailed(
                         f"collection {name!r} is missing in event {index} of {path.name}; "
                         f"{near(name, sorted(available))}"
                     )
                 elements = event.get(name)
                 held = type_name(elements.getValueTypeName())
                 if held != value_type:
-                    raise EvaluationFailed(
+                    raise MeasurementFailed(
                         f"collection {name!r} holds {held!r}, expected {value_type!r}"
                     )
                 # read here, where a failing reader is reported, not where the caller uses them

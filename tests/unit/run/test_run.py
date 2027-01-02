@@ -537,7 +537,7 @@ def test_the_table_says_which_candidates_meet_the_constraints_and_are_the_best()
 
 
 def test_a_collection_given_as_a_list_joins_the_collections_of_the_file(root: Path) -> None:
-    # the evaluator that hosts the class reads the file of ddsim, joining what the list names
+    # the measurement that hosts the class reads the file of ddsim, joining what the list names
     (root / "m.py").write_text(
         "from k4opt import Collection, Events, Measurement, Metric, Value\n\n\n"
         "class Count(Measurement):\n"

@@ -30,19 +30,19 @@ const KIND_NAMES: Record<Thing["kind"], string> = {
   geometry: "Geometry",
   sample: "Sample",
   stage: "Stage",
-  evaluator: "Evaluator",
+  measurement: "Measurement",
   objective: "Objective",
   constraint: "Constraint",
   choice: "Choice",
 };
 
 /** What is selected, before its name: `Stage · ddsim · step 1`. */
-function kindOf(model: Model, { kind, group, evaluator, key, pass }: Thing): string {
+function kindOf(model: Model, { kind, group, measurement, key, pass }: Thing): string {
   const stage = pass?.strips.flatMap((strip) => strip.stages).find((s) => s.key === key);
   return [
     group ? some(group.ends.length, group.kind) : KIND_NAMES[kind],
     model.isSketch && stage?.by === "yours" ? null : stage?.by, // nothing is said of it yet
-    evaluator && model.classes.get(evaluator.title),
+    measurement && model.classes.get(measurement.title),
     pass && model.map.levels.length > 1 && `step ${pass.index}`,
   ]
     .filter(Boolean)
@@ -104,7 +104,7 @@ export function Details(props: Props) {
   };
   const { node, geometry } = thing;
   const subject = subjectOf(model, thing);
-  const isTask = thing.kind === "stage" || thing.kind === "evaluator";
+  const isTask = thing.kind === "stage" || thing.kind === "measurement";
   return (
     <aside ref={aside} className="details" aria-label="Details">
       <header>

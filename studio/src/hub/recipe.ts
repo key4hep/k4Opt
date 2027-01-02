@@ -24,7 +24,7 @@ function heldHub(): Promise<Hub> {
  * `problem`: the study of that file; else the only study of the problem, or the problem. `null` if
  * k4OptHub has neither. */
 export function recipeOf(
-  hub: Pick<Hub, "studies" | "problems" | "samples" | "evaluators">,
+  hub: Pick<Hub, "studies" | "problems" | "samples" | "measurements">,
   file: string | null,
   problem: string | null,
 ): string | null {
@@ -40,11 +40,11 @@ export function recipeOf(
 
 /** The keys of the measurements of k4OptHub by their code (`codeOf`). Never by their name: a study
  * may have run an older version. */
-export const evaluatorsByCode = (
-  hub: Pick<Hub, "evaluators" | "checksums">,
+export const measurementsByCode = (
+  hub: Pick<Hub, "measurements" | "checksums">,
 ): ReadonlyMap<string, string> =>
   new Map(
-    hub.evaluators.flatMap(({ key, file, class: name, helpers }) => {
+    hub.measurements.flatMap(({ key, file, class: name, helpers }) => {
       const [sha256, ...others] = [file, ...helpers].map((path) => hub.checksums.get(path));
       const known = others.filter((other) => other !== undefined);
       if (sha256 === undefined || known.length < others.length) return [];
@@ -52,9 +52,9 @@ export const evaluatorsByCode = (
     }),
   );
 
-/** `evaluatorsByCode` of what k4OptHub publishes; none while that is out of reach. */
-export const findEvaluators = (): Promise<ReadonlyMap<string, string>> =>
-  heldHub().then(evaluatorsByCode, () => new Map());
+/** `measurementsByCode` of what k4OptHub publishes; none while that is out of reach. */
+export const findMeasurements = (): Promise<ReadonlyMap<string, string>> =>
+  heldHub().then(measurementsByCode, () => new Map());
 
 /** How the files of the run `recipe` compare with k4OptHub; `null` while that is out of reach. */
 export const findComparison = (recipe: Recipe): Promise<Comparison | null> =>

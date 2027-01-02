@@ -89,7 +89,7 @@ from k4opt.execution.errors import (
     UnexplainedLossError,
     UnfencedLossError,
 )
-from k4opt.execution.results import Artifact, EvaluationResult, Status
+from k4opt.execution.results import Artifact, MeasurementResult, Status
 from k4opt.execution.tasks import ATTEMPT_ID, ATTEMPTS, Kind, Plan, TaskId, attempt_directory
 from k4opt.frozen import FrozenMap, Json, same_json, thaw
 from k4opt.jsonio import publish, replace
@@ -198,8 +198,8 @@ def read_outcome(root: Path, directory: str, attempt: str) -> tuple[dict[str, An
 def outcome_kind(root: Path, directory: str, attempt: str) -> str:
     """What the outcome of ``attempt`` says, in a word, for a batch backend that must know
     whether its job's end is to be heard from its batch system first: ``success`` (a task that
-    ended as it should, also an evaluation that found its candidate invalid), ``failed`` (a stage
-    or an evaluation that failed, or the task's own work raised), ``unexplained`` (something
+    ended as it should, also a measurement that found its candidate invalid), ``failed`` (a stage
+    or a measurement that failed, or the task's own work raised), ``unexplained`` (something
     from outside killed what it ran: :class:`~k4opt.execution.errors.UnexplainedLossError`), or
     ``other`` (a loss of another kind, a refused session, an attempt given up, an outcome that
     cannot be read: the coordinator says what it is). Raises :class:`FileNotFoundError` if it has
@@ -513,7 +513,7 @@ def decode(data: Mapping[str, Any], spec: TaskSpec) -> tuple[TaskOutcome | Excep
             raise ValueError("the files of its geometry are not all hashed")
     except Exception as exc:
         # whatever keeps it from being rebuilt as an outcome (a part missing or of another kind,
-        # a measurement the evaluation contract refuses, a result where none can be or none
+        # a measurement the contract refuses, a result where none can be or none
         # where one must): what ran checked it before it wrote it, so the file is not what it
         # wrote, which says nothing of the candidate
         raise incomplete(exc) from None
@@ -525,22 +525,22 @@ _ENDED = frozenset({DONE, Status.FAILED.value})
 """How a geometry or a stage ends: made, or failed."""
 
 _EVALUATED = frozenset({Status.VALID.value, Status.INVALID.value, Status.FAILED.value})
-"""How an evaluation that ran ends; ``blocked`` is the coordinator's, for one never run."""
+"""How a measurement that ran ends; ``blocked`` is the coordinator's, for one never run."""
 
 
 def _consistent(outcome: TaskOutcome, spec: TaskSpec) -> None:
     """Raise :class:`ValueError` unless ``outcome`` holds what an outcome of the task ``spec``
-    describes holds, as its kind of task makes them: an evaluation its result, with the status of
+    describes holds, as its kind of task makes them: a measurement its result, with the status of
     that result, and a geometry or a stage none, made or failed; a failure with a message, a
     success without an error's."""
     kind = spec.task.id.kind
     result = outcome.result
-    if kind is Kind.EVALUATOR:
+    if kind is Kind.MEASUREMENT:
         if result is None:
-            raise ValueError("an evaluation's outcome without its result")
+            raise ValueError("a measurement's outcome without its result")
         if outcome.status not in _EVALUATED or outcome.status != result.status.value:
             raise ValueError(
-                f"an evaluation that ended {outcome.status!r} with a {result.status.value!r} result"
+                f"a measurement that ended {outcome.status!r} with a {result.status.value!r} result"
             )
     else:
         if result is not None:
@@ -637,7 +637,7 @@ def _given(spec: TaskSpec) -> set[Path | None]:
 
 def _named(outcome: TaskOutcome, given: Collection[Path | None]) -> list[tuple[str, Path]]:
     """Every file the framework names of ``outcome``, by where it names it: its output, logs,
-    what it made, what an evaluation returned, and the compact file and manifest of a geometry it
+    what it made, what a measurement returned, and the compact file and manifest of a geometry it
     made; never the input the caller gave the task (``given``, :func:`_given`), which is outside
     the workspace by its absolute path."""
     named: list[tuple[str, Path | None]] = []
@@ -766,7 +766,7 @@ def _from_artifact(data: Mapping[str, Any]) -> Artifact:
     )
 
 
-def _result(result: EvaluationResult) -> dict[str, Any]:
+def _result(result: MeasurementResult) -> dict[str, Any]:
     return {
         "status": result.status.value,
         "message": result.message,
@@ -774,8 +774,8 @@ def _result(result: EvaluationResult) -> dict[str, Any]:
     }
 
 
-def _from_result(data: Mapping[str, Any]) -> EvaluationResult:
-    return EvaluationResult(
+def _from_result(data: Mapping[str, Any]) -> MeasurementResult:
+    return MeasurementResult(
         Status(_str(data["status"])),
         _from_paths(data["artifacts"]),
         _opt_str(data["message"]),

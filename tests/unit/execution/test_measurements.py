@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from k4opt import program
-from k4opt.errors import EvaluationContractError
+from k4opt.errors import ContractError
 from k4opt.execution import _drive, _measure, _work
 from k4opt.execution.errors import EnvironmentLossError, InfrastructureLossError
 from k4opt.execution.results import Status
@@ -50,7 +50,7 @@ def problem(doc: dict[str, Any], *bindings: str, **entries: dict[str, Any]) -> P
     """``doc`` measured by ``bindings`` (:data:`READS`) and ``entries``; without a sample if none
     reads one."""
     doc = copy.deepcopy(doc)
-    doc["evaluators"] = {name: READS[name] for name in bindings} | entries
+    doc["measurements"] = {name: READS[name] for name in bindings} | entries
     if not {"test.cell_count", "test.hit_energy", "test.reader"} & set(bindings):
         del doc["samples"]
     return spec_of(doc)
@@ -97,8 +97,8 @@ def test_two_simulation_readers_share_one_ddsim_run(
     }
     # the geometry given, its task made none
     assert sorted(p.name for p in (tmp_path / "run").iterdir()) == [
-        "evaluators",
         "geometry",
+        "measurements",
         "samples",
     ]
 
@@ -117,7 +117,7 @@ def test_an_independent_measurement_keeps_its_result_when_the_simulation_fails(
 ) -> None:
     simulation.install(monkeypatch, returncode=2, stderr="G4Exception")
     candidate = evaluate(problem(doc, "test.cell_count", "test.trade_off"), tmp_path, geometry)
-    statuses = {label: r.result.status for label, r in candidate.evaluations.items()}
+    statuses = {label: r.result.status for label, r in candidate.measurements.items()}
     assert statuses == {"test.cell_count": "blocked", "test.trade_off": "valid"}
     assert candidate.status is Status.FAILED
 
@@ -154,11 +154,11 @@ def test_each_measurement_writes_and_names_its_files_on_its_own(
     for record in candidate.records:
         assert record.request.workdir is not None
         binding = record.request.workdir.parents[1].name
-        assert record.request.workdir.parents[1] == tmp_path / "run" / "evaluators" / binding
+        assert record.request.workdir.parents[1] == tmp_path / "run" / "measurements" / binding
         assert record.result.artifacts["result"].name == "result.json"
 
 
-def test_one_evaluation_may_fill_two_inputs_and_is_made_once(
+def test_one_measurement_may_fill_two_inputs_and_is_made_once(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, runs: list[Any]
 ) -> None:
     read = [("test.trade_off", {"metric": "a", "unit": "mm"})]
@@ -167,7 +167,7 @@ def test_one_evaluation_may_fill_two_inputs_and_is_made_once(
     candidate = evaluate(spec, tmp_path, geometry)
     assert candidate.status is Status.VALID
     assert measured(candidate, "total", tmp_path / "run") == {"total": 4.0}
-    # the evaluation read once, whatever number of places read it
+    # the measurement read once, whatever number of places read it
     assert [item.label for item in candidate.record("total").request.roles["values"]] == [
         "test.trade_off"
     ]
@@ -198,7 +198,7 @@ def test_each_measurement_is_given_the_files_of_the_stage_it_reads_and_no_others
     candidate = evaluate(spec, tmp_path, geometry)
     needs = {
         task.id.name: [need.label for need in task.needs]
-        for task in candidate.plan.of(Kind.EVALUATOR)
+        for task in candidate.plan.of(Kind.MEASUREMENT)
     }
     assert needs == {
         "test.reader": ["geometry", "gamma/simulation"],
@@ -249,7 +249,7 @@ def test_every_second_is_counted_once(
     candidate = evaluate(spec, tmp_path, geometry)
     assert candidate.status is Status.VALID
     assert candidate.results[stage_task("simulation", "gamma")].elapsed_seconds == 10.0
-    seconds = {label: record.elapsed_seconds for label, record in candidate.evaluations.items()}
+    seconds = {label: record.elapsed_seconds for label, record in candidate.measurements.items()}
     # the call makes the instance too, which checks its settings again
     assert seconds == {"test.cell_count": 0.0, "one": 1.5, "two": 1.5}
     assert candidate.elapsed_seconds == 14.0  # with the two checks before anything ran
@@ -259,7 +259,7 @@ def test_a_measurement_that_keeps_values_on_its_class_stops_the_study(
     doc: dict[str, Any], tmp_path: Path, geometry: Path
 ) -> None:
     spec = problem(doc, pooled=entry("Pooled", given={"x": 2.0}))
-    with pytest.raises(EvaluationContractError, match=r"Pooled: Pooled\._pool changed as it"):
+    with pytest.raises(ContractError, match=r"Pooled: Pooled\._pool changed as it"):
         evaluate(spec, tmp_path, geometry)
 
 
@@ -268,14 +268,14 @@ def test_a_measurement_that_makes_k4opt_s_result_json_stops_the_study(
     doc: dict[str, Any], tmp_path: Path, geometry: Path, made: str
 ) -> None:
     spec = problem(doc, clobbers=entry("Clobbers", given={"made": made}))
-    with pytest.raises(EvaluationContractError, match=r"Clobbers: result\.json is k4opt's own"):
+    with pytest.raises(ContractError, match=r"Clobbers: result\.json is k4opt's own"):
         evaluate(spec, tmp_path, geometry)
 
 
 def test_a_measurement_that_removes_its_workdir_stops_the_study(
     doc: dict[str, Any], tmp_path: Path, geometry: Path
 ) -> None:
-    with pytest.raises(EvaluationContractError, match=r"result\.json cannot be written: No such"):
+    with pytest.raises(ContractError, match=r"result\.json cannot be written: No such"):
         evaluate(problem(doc, leaves=entry("Leaves")), tmp_path, geometry)
 
 
@@ -363,7 +363,7 @@ def test_a_verdict_a_measurement_made_of_a_reader_the_filesystem_failed_loses_th
     simulation.install(monkeypatch)
     monkeypatch.setattr(_stages, "count_events", lambda path: 3)  # k4opt's own look passes
     doc = copy.deepcopy(doc)
-    doc["evaluators"] = {"cautious": entry("Cautious", {"events": "gamma"}, {"verdict": verdict})}
+    doc["measurements"] = {"cautious": entry("Cautious", {"events": "gamma"}, {"verdict": verdict})}
     spec = spec_of(doc)
     for run in "ab":
         (tmp_path / run).mkdir()

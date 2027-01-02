@@ -247,7 +247,7 @@ test("a kind is highlighted, and the address says so", async ({ page }) => {
     .getByRole("button", { name: "Measurements" });
   await kind.click();
   await expect(kind).toHaveAttribute("aria-pressed", "true");
-  expect(query(page)).toBe("?hub&view=map&kind=evaluator");
+  expect(query(page)).toBe("?hub&view=map&kind=measurement");
   await kind.click();
   expect(query(page)).toBe("?hub");
 });
@@ -750,7 +750,7 @@ test("the menu of colors shows them in high contrast, too", async ({ page }) => 
   await page.emulateMedia({ reducedMotion: "reduce", forcedColors: "active" });
   await page.goto("./?hub");
   await page.getByRole("button", { name: "Colors" }).click();
-  const marks = page.locator('.atlas-colors .sign[data-kind="evaluator"]');
+  const marks = page.locator('.atlas-colors .sign[data-kind="measurement"]');
   await expect(marks).toHaveCount(7);
   const looks = await marks.evaluateAll((all) =>
     all.map((each) => {

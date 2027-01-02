@@ -1,6 +1,6 @@
 """The lifecycle of a measurement, alike in the session's own process and in worker processes: its
-``check`` once per evaluation, where the session runs, before anything of the candidate is
-created; then one new instance per evaluation, where the evaluation runs, which checks its
+``check`` once per measurement, where the session runs, before anything of the candidate is
+created; then one new instance per measurement, where the measurement runs, which checks its
 settings again and measures. Logged by :class:`tests.support.measured.Checked` from whatever
 process did it."""
 
@@ -41,12 +41,12 @@ def problem(path: Path, doc: dict[str, Any]) -> Path:
             "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
         },
         "x": {
-            "targets": {"evaluators": {"test.lifecycle": "given"}},
+            "targets": {"measurements": {"test.lifecycle": "given"}},
         },
     }
     lifecycle = entry("Checked")
     del lifecycle["settings"]["given"]
-    doc["evaluators"] = {
+    doc["measurements"] = {
         "test.lifecycle": lifecycle,
         "test.cell_count": entry("CellCount", {"events": "gamma"}),  # what simulates the sample
     }

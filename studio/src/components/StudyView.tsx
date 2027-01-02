@@ -42,7 +42,7 @@ interface Props {
   rerun: Rerun | null;
   /** The software sheet of a published study. */
   sheet?: Sheet | null;
-  /** What k4OptHub holds of its evaluators, for a published study. */
+  /** What k4OptHub holds of its measurements, for a published study. */
   shelf?: Shelf;
   /** The figure a link asks for, and what is told of the one shown (Explorer.tsx). */
   asked?: Asked | null;

@@ -29,7 +29,7 @@ export interface Param {
   fixed: string | null;
   /** Where its value is from, if it is not searched: in words. */
   held: string;
-  /** What it sets: constants of the geometry, options of stages and evaluators. */
+  /** What it sets: constants of the geometry, options of stages and measurements. */
   sets: string[];
 }
 
@@ -58,25 +58,25 @@ export interface Stage {
   node: MapNode;
 }
 
-export interface Evaluator {
+export interface Measurement {
   key: string;
   ids: string[];
   title: string;
   role: "judged" | "required" | "diagnostic";
   /** The inputs it reads by role, as `em + had`, where it names them. */
   roles: string[];
-  /** How many inputs it reads, if it combines several: results of other evaluators, or samples. */
+  /** How many inputs it reads, if it combines several: results of other measurements, or samples. */
   gathers: number;
-  /** Whether those are samples themselves, not what other evaluators measured on them. */
+  /** Whether those are samples themselves, not what other measurements measured on them. */
   samples: boolean;
   /** The stage of its own sample whose output it reads. */
   reads: string | null;
-  /** Whether a later evaluator reads what it measures. */
+  /** Whether a later measurement reads what it measures. */
   feeds: boolean;
   node: MapNode;
 }
 
-/** The file an evaluator is from, as far as it is recorded. */
+/** The file a measurement is from, as far as it is recorded. */
 export interface SourceFile {
   sha256: string | null;
   /** The SHA-256 of the files beside it that it imports. */
@@ -85,11 +85,11 @@ export interface SourceFile {
   isChanged: boolean;
 }
 
-/** A metric an evaluator declares. */
+/** A metric a measurement declares. */
 export interface Declared {
   metric: string;
   unit: string;
-  /** What it is, in the words of the evaluator; `null` where it does not say. */
+  /** What it is, in the words of the measurement; `null` where it does not say. */
   about: string | null;
 }
 
@@ -111,7 +111,7 @@ export interface Strip {
   /** The member each task is of, by its id. */
   owners: ReadonlyMap<string, string>;
   stages: Stage[];
-  evaluators: Evaluator[];
+  measurements: Measurement[];
 }
 
 export interface End {
@@ -119,10 +119,10 @@ export interface End {
   ids: string[];
   kind: "objective" | "constraint" | "choice";
   title: string;
-  /** The label of the metric, as the trials record it: `[sample/]evaluator/metric`. */
+  /** The label of the metric, as the trials record it: `[sample/]measurement/metric`. */
   label: string;
-  /** The evaluator, and the metric of it that it asks for, as the study names them. */
-  evaluator: string;
+  /** The measurement, and the metric of it that it asks for, as the study names them. */
+  measurement: string;
   metric: string;
   /** The sample it is measured on, if of one. */
   sample: string | null;
@@ -165,8 +165,8 @@ export interface Pass {
   params: Param[];
   values: Value[];
   strips: Strip[];
-  /** Evaluators of no sample: of the geometry alone, or combining others. */
-  evaluators: Evaluator[];
+  /** Measurements of no sample: of the geometry alone, or combining others. */
+  measurements: Measurement[];
   ends: End[];
   /** Those of `ends` that ask the same of alike samples, two or more each. */
   groups: EndGroup[];
@@ -211,19 +211,19 @@ export interface Model {
   geometry: Geometry;
   /** Whether anything is searched or decided: not in a problem alone, or a study of one design. */
   isSearched: boolean;
-  /** Whether the problem is only a frame around one evaluator, to be filled in by the reader. */
+  /** Whether the problem is only a frame around one measurement, to be filled in by the reader. */
   isSketch: boolean;
   /** The passes from the deepest, which runs first, to the top. */
   passes: Pass[];
   /** The loops around the passes, from the outermost; none in a study of one level. */
   loops: Loop[];
-  /** What each evaluator measures, by its name. */
+  /** What each measurement measures, by its name. */
   metrics: Map<string, Declared[]>;
-  /** What each evaluator says of how it measures, of those that say it. */
+  /** What each measurement says of how it measures, of those that say it. */
   abouts: Map<string, string>;
-  /** The class that implements each evaluator. */
+  /** The class that implements each measurement. */
   classes: Map<string, string>;
-  /** The file each evaluator is from: its SHA-256, and the commit of it, where they are recorded. */
+  /** The file each measurement is from: its SHA-256, and the commit of it, where they are recorded. */
   sources: Map<string, SourceFile>;
   /** The trials the top study recorded, and how many it had. */
   tried: Tried[];
@@ -454,7 +454,7 @@ function modelOf(map: MapData, results: Recorded): Model {
   };
 
   const judged = new Set(edges.filter((e) => e.kind === "measures").map((e) => e.source));
-  const evaluator = (ids: string[]): Evaluator => {
+  const measurement = (ids: string[]): Measurement => {
     const [id = ""] = ids;
     const node = nodes.get(id) as MapNode;
     // every input it reads, also one another path implies: that is drawn the shorter way, and
@@ -530,7 +530,7 @@ function modelOf(map: MapData, results: Recorded): Model {
     const unit = unitOfMetric(node);
     const about = {
       label,
-      evaluator: node.measurement ?? "",
+      measurement: node.measurement ?? "",
       metric: node.metric ?? "",
       sample: node.sample,
       asks: canonical([
@@ -593,12 +593,12 @@ function modelOf(map: MapData, results: Recorded): Model {
     const [first = ""] = members;
     const own = [...nodes.values()].filter((n) => n.level === level && n.sample === first);
     const of = (name: string) => members.map((member) => `${level}/${member}/${name}`);
-    /** The evaluators of `member` that make the measurement `name`. */
+    /** The measurements of `member` that make the measurement `name`. */
     const measuring = (member: string, name: string | null) =>
       [...nodes.values()]
         .filter(
           (n) =>
-            n.level === level && n.sample === member && n.kind === "evaluator" && n.name === name,
+            n.level === level && n.sample === member && n.kind === "measurement" && n.name === name,
         )
         .map((n) => n.id);
     // a group reads by the values of one setting of the gun where that is all that differs
@@ -653,12 +653,12 @@ function modelOf(map: MapData, results: Recorded): Model {
           )?.events ?? null,
       ),
       stages: own.filter((n) => n.kind === "stage" && n.inside === null).map(stageOf),
-      evaluators: own
-        .filter((n) => n.kind === "evaluator")
+      measurements: own
+        .filter((n) => n.kind === "measurement")
         .map((n, _, all) => {
           // the first of its measurement in each member for the first, and so on
           const index = all.filter((o) => o.name === n.name).indexOf(n);
-          return evaluator(members.flatMap((member) => measuring(member, n.name)[index] ?? []));
+          return measurement(members.flatMap((member) => measuring(member, n.name)[index] ?? []));
         }),
     };
   };
@@ -751,9 +751,9 @@ function modelOf(map: MapData, results: Recorded): Model {
       params: params.filter((p) => p.level === level && level > 0),
       values,
       strips,
-      evaluators: here
-        .filter((n) => n.kind === "evaluator" && !n.sample)
-        .map((n) => evaluator([n.id])),
+      measurements: here
+        .filter((n) => n.kind === "measurement" && !n.sample)
+        .map((n) => measurement([n.id])),
       ends,
       groups: groupsOf(strips, ends),
       ids: here.map((n) => n.id),
@@ -840,12 +840,12 @@ export type ThingKind =
   | "geometry"
   | "sample"
   | "stage"
-  | "evaluator"
+  | "measurement"
   | "objective"
   | "constraint"
   | "choice";
 
-/** What can be selected on the map: a card, a stage or evaluator within one, or a sample of a group. */
+/** What can be selected on the map: a card, a stage or measurement within one, or a sample of a group. */
 export interface Thing {
   key: string;
   ids: string[];
@@ -858,7 +858,7 @@ export interface Thing {
   value?: Value;
   geometry?: Geometry;
   strip?: Strip;
-  evaluator?: Evaluator;
+  measurement?: Measurement;
   end?: End;
   group?: EndGroup;
 }
@@ -868,7 +868,7 @@ export function idsOfStrip(strip: Strip): string[] {
   return [
     ...strip.ids,
     ...strip.stages.flatMap((s) => s.ids),
-    ...strip.evaluators.flatMap((e) => e.ids),
+    ...strip.measurements.flatMap((e) => e.ids),
   ];
 }
 
@@ -939,24 +939,24 @@ export function thingsOf(model: Model): Map<string, Thing> {
             pass,
           });
       }
-      for (const evaluator of strip.evaluators)
+      for (const measurement of strip.measurements)
         put({
-          key: evaluator.key,
-          ids: evaluator.ids,
-          kind: "evaluator",
-          title: evaluator.title,
+          key: measurement.key,
+          ids: measurement.ids,
+          kind: "measurement",
+          title: measurement.title,
           pass,
-          evaluator,
+          measurement,
         });
     }
-    for (const evaluator of pass.evaluators)
+    for (const measurement of pass.measurements)
       put({
-        key: evaluator.key,
-        ids: evaluator.ids,
-        kind: "evaluator",
-        title: evaluator.title,
+        key: measurement.key,
+        ids: measurement.ids,
+        kind: "measurement",
+        title: measurement.title,
         pass,
-        evaluator,
+        measurement,
       });
     for (const end of pass.ends)
       put({ key: end.key, ids: end.ids, kind: end.kind, title: end.title, pass, end });
@@ -983,7 +983,7 @@ export function eventsOf(events: readonly (number | null)[]): string | null {
   return `${text(low)} events${events.length > 1 ? " each" : ""}`;
 }
 
-/** The part that stands for the node `id` most closely: a stage or evaluator before the sample that
+/** The part that stands for the node `id` most closely: a stage or measurement before the sample that
  * holds it, a sample of a group before the group. */
 export function thingOf(things: ReadonlyMap<string, Thing>, id: string): Thing | null {
   const rank = (thing: Thing) => [thing.kind === "sample" ? 1 : 0, thing.ids.length];
@@ -1133,10 +1133,10 @@ export function linksOf(
   return [...found.values()];
 }
 
-/** What a part is called in a list: a stage or evaluator with its sample, where its pass runs
+/** What a part is called in a list: a stage or measurement with its sample, where its pass runs
  * several, and with its pass, in a study of several. */
 export function nameOf(model: Model, thing: Thing): string {
-  if ((thing.kind !== "stage" && thing.kind !== "evaluator") || !thing.pass) return thing.title;
+  if ((thing.kind !== "stage" && thing.kind !== "measurement") || !thing.pass) return thing.title;
   const strip = thing.pass.strips.find((s) => idsOfStrip(s).includes(thing.ids[0] ?? ""));
   // by its title, unless another sample of the pass has it too: then by its name
   const alike = thing.pass.strips.filter((s) => s.title === strip?.title).length > 1;

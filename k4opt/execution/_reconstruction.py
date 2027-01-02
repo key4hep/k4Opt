@@ -19,7 +19,7 @@ from pathlib import Path
 
 from k4opt import k4run
 from k4opt.edm4hep import count_events
-from k4opt.errors import EvaluationContractError, EvaluationFailed, exists, is_dir, is_file
+from k4opt.errors import ContractError, MeasurementFailed, exists, is_dir, is_file
 from k4opt.execution._conditions import StageContext, StageOutcome, _variable_names
 from k4opt.execution._files import inspected
 from k4opt.execution.errors import InfrastructureLossError, RunError
@@ -87,30 +87,30 @@ def _check_reconstruction(context: StageContext, provided: Collection[str]) -> N
     stage = context.stages.get("reconstruction")
     where = context.where("reconstruction")
     if stage is None or stage.executor is None:
-        raise EvaluationContractError(f"{where}: the sample has no reconstruction to run")
+        raise ContractError(f"{where}: the sample has no reconstruction to run")
     k4run.check_options(stage.options, context.pending.get("reconstruction", ()))
     files, directory = _job(context, stage)
     # a filesystem that cannot say raises, here and below: no file or directory that is not there
     if directory is not None and not is_dir(directory):
         raw = str(stage.options[k4run.DIRECTORY])
-        raise EvaluationContractError(
+        raise ContractError(
             f"{where}.directory: {directory} is not a directory{_variable_hint(context, raw)}"
         )
     for name, path in zip(k4run.options_files(stage.options), files, strict=True):
         if not is_file(path):
             within = f" in {directory}" if directory is not None else _variable_hint(context, name)
-            raise EvaluationContractError(f"{where}.options: {path} is not a file{within}")
+            raise ContractError(f"{where}.options: {path} is not a file{within}")
     written = k4run.data_arguments(stage.options)
     for name, value in _data(context, stage).items():
         if not exists(value):
             hint = _variable_hint(context, written[name])
-            raise EvaluationContractError(
+            raise ContractError(
                 f"{where}.data.{name}: {value.rstrip('/')} is no file or directory{hint}"
             )
     try:  # a link to a directory it lies in is refused here, before anything runs
         _job_files(context, stage)
     except k4run.K4runError as exc:
-        raise EvaluationContractError(f"{where}: {exc}") from exc
+        raise ContractError(f"{where}: {exc}") from exc
 
 
 def _all_there(stage: str, missing: Mapping[str, Place]) -> None:
@@ -225,7 +225,7 @@ def _inspect_reconstruction(
         simulated = inputs.get("simulation")
         # the simulation it read was given to it: gone as it is counted is no verdict
         read = None if simulated is None else inspected(simulated, count_events, given=True)
-    except EvaluationFailed as exc:
+    except MeasurementFailed as exc:
         return {}, str(exc)
     observed: dict[str, Json] = {"events_read": count}
     if read is not None and count != read:
@@ -297,7 +297,7 @@ class DryRuns:
 
 
 def try_reconstruction(context: StageContext, spec: ProblemSpec, runs: DryRuns) -> None:
-    """Raise :class:`EvaluationContractError` if the job of the reconstruction of ``context``'s
+    """Raise :class:`ContractError` if the job of the reconstruction of ``context``'s
     sample, as the problem writes it, does not take its arguments: a dry run (:class:`DryRuns`),
     seeded as when it runs. A reconstruction that a parameter reaches (an option of it, or a value
     in its files) is not tried here, where no candidate gives it its values: each candidate's own
@@ -321,7 +321,7 @@ def try_reconstruction(context: StageContext, spec: ProblemSpec, runs: DryRuns) 
             f"{context.where('reconstruction')}: the job could not be tried: {exc}"
         ) from exc
     if reason is not None:
-        raise EvaluationContractError(f"{context.where('reconstruction')}: {reason}")
+        raise ContractError(f"{context.where('reconstruction')}: {reason}")
 
 
 def try_candidate(context: StageContext, pending: Collection[str], runs: DryRuns) -> str | None:

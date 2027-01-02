@@ -1,5 +1,5 @@
 """``EvaluationSession`` and ``run_candidate`` with a fake ddsim, on the mini geometry: one
-candidate, many candidates, and a new evaluator instance for each."""
+candidate, many candidates, and a new measurement instance for each."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from k4opt import __version__, program
-from k4opt.errors import EvaluationContractError, K4OptError
+from k4opt.errors import ContractError, K4OptError
 from k4opt.execution import Rejected, RunError, RunOutcome
 from k4opt.execution.candidate import configure, validate_candidate
 from k4opt.execution.errors import CandidateError
@@ -37,8 +37,8 @@ from tests.unit.execution.session.conftest import (
     run_candidate,
 )
 
-# an evaluator setting, which takes any number; the geometry takes those a double holds
-SETTING = {"evaluators": {"calo.single_particle_shower": "n"}}
+# a measurement setting, which takes any number; the geometry takes those a double holds
+SETTING = {"measurements": {"calo.single_particle_shower": "n"}}
 
 
 def test_candidate_is_materialized_with_the_cached_catalog_and_simulated(
@@ -102,13 +102,13 @@ def test_summary_is_written_and_truthful(
     (implementation,) = on_disk["implementations"].values()
     assert list(on_disk["implementations"]) == ["test.cell_count"]
     assert implementation["roles"]["events"]["stage"] == "simulation"  # it reads its inputs
-    # its sample, with the stages of the sample, and the evaluations of the candidate
+    # its sample, with the stages of the sample, and the measurements of the candidate
     assert list(on_disk["samples"]) == ["gamma"]
     assert list(on_disk["samples"]["gamma"]) == ["stages"]
-    (evaluator,) = on_disk["evaluations"].values()
-    assert list(on_disk["evaluations"]) == ["test.cell_count"]
+    (measurement,) = on_disk["measurements"].values()
+    assert list(on_disk["measurements"]) == ["test.cell_count"]
     assert implementation["class"] == "CellCount"
-    assert (evaluator["status"], evaluator["message"]) == ("valid", None)
+    assert (measurement["status"], measurement["message"]) == ("valid", None)
     assert measured(outcome, "test.cell_count") == {"cells": 3.0}  # distinct cells: 3, 2, 4
     # what it is judged by
     assert on_disk["criteria"] == {"required": ["test.cell_count"]}
@@ -134,7 +134,7 @@ def test_summary_is_written_and_truthful(
     assert on_disk["geometry"]["changes"] == [
         resolved | {"old_value": "400*mm", "new_value": "450.0"}
     ]
-    # the stages, recorded once, apart from the evaluators that read them
+    # the stages, recorded once, apart from the measurements that read them
     assert list(on_disk["samples"]["gamma"]["stages"]) == ["generation", "simulation"]
     simulated = on_disk["samples"]["gamma"]["stages"]["simulation"]
     assert simulated["argv"][0] == simulation.DDSIM
@@ -143,33 +143,33 @@ def test_summary_is_written_and_truthful(
     assert (simulated["status"], simulated["message"]) == ("done", None)
     assert (simulated["reads"], simulated["blocked_by"]) == (["geometry", "gamma/generation"], [])
     assert on_disk["samples"]["gamma"]["stages"]["generation"]["reads"] == []
-    assert evaluator["settings"]["declared"] == evaluator["settings"]["used"]
+    assert measurement["settings"]["declared"] == measurement["settings"]["used"]
     assert on_disk["warnings"] == []
     # the code of the measurement, which its name only labels
     source = Path(implementation["source"]["path"])
     assert source.name == "measured.py"
     assert implementation["source"]["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
     assert implementation["source"]["executed"] is True  # loaded as FILE.py:Class
-    assert list(evaluator["artifacts"]) == ["result"]
-    assert evaluator["reads"] == ["geometry", "gamma/simulation"]
-    assert evaluator["blocked_by"] == []
-    own = accepted(tmp_path / "a", "evaluators/test.cell_count")
-    assert evaluator["workdir"] == f"evaluators/test.cell_count/attempts/{own.name}"
-    assert evaluator["attempt"] == own.name and own.is_dir()
+    assert list(measurement["artifacts"]) == ["result"]
+    assert measurement["reads"] == ["geometry", "gamma/simulation"]
+    assert measurement["blocked_by"] == []
+    own = accepted(tmp_path / "a", "measurements/test.cell_count")
+    assert measurement["workdir"] == f"measurements/test.cell_count/attempts/{own.name}"
+    assert measurement["attempt"] == own.name and own.is_dir()
     # each attempt claimed before it ran, and its outcome beside it, the one accepted
     for directory in (
         "geometry",
         "samples/gamma/simulation",
-        evaluator["workdir"].rsplit("/", 2)[0],
+        measurement["workdir"].rsplit("/", 2)[0],
     ):
         named = json.loads((tmp_path / "a" / directory / "accepted.json").read_text())
         left = tmp_path / "a" / directory / "attempts" / f"{named['attempt']}.outcome.json"
         assert hashlib.sha256(left.read_bytes()).hexdigest() == named["outcome"]
         assert (left.parent / f"{named['attempt']}.claim").is_file()
-    # every second once: the geometry, each stage, the evaluator's own call, and the candidate
+    # every second once: the geometry, each stage, the measurement's own call, and the candidate
     # around them
     seconds = [stage["elapsed_seconds"] for stage in on_disk["samples"]["gamma"]["stages"].values()]
-    seconds += [on_disk["geometry"]["elapsed_seconds"], evaluator["elapsed_seconds"]]
+    seconds += [on_disk["geometry"]["elapsed_seconds"], measurement["elapsed_seconds"]]
     assert min(seconds) >= 0 and sum(seconds) <= on_disk["elapsed_seconds"]
     # what the simulation made in its directory: its output, by reference, hashed when the stage
     # ended, and its logs
@@ -216,7 +216,7 @@ def test_summary_is_written_and_truthful(
     assert implementation["artifacts"] == ["result"]
 
 
-def test_a_standalone_evaluation_requires_every_evaluation_and_judges_nothing(
+def test_a_standalone_evaluation_requires_every_measurement_and_judges_nothing(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
@@ -229,8 +229,8 @@ def test_a_standalone_evaluation_requires_every_evaluation_and_judges_nothing(
         "test.cell_count",
     ]
     assert on_disk["status"] == "valid"
-    (evaluator,) = on_disk["evaluations"].values()
-    assert list(evaluator["artifacts"]) == ["result"]  # measured
+    (measurement,) = on_disk["measurements"].values()
+    assert list(measurement["artifacts"]) == ["result"]  # measured
 
 
 def test_two_candidates_give_distinct_geometries(
@@ -288,15 +288,13 @@ def test_a_conflicting_ddsim_option_is_rejected_before_any_side_effect(
     assert "materialize" not in guard
 
 
-def test_an_evaluator_without_its_class_is_rejected_before_any_side_effect(
+def test_a_measurement_without_its_class_is_rejected_before_any_side_effect(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, guard: list[str]
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
-    del doc["evaluators"]["test.cell_count"]["implementation"]
+    del doc["measurements"]["test.cell_count"]["implementation"]
     problem_file.write_text(yaml.safe_dump(doc))
-    with pytest.raises(
-        EvaluationContractError, match=r"'test\.cell_count': its entry names no imp"
-    ):
+    with pytest.raises(ContractError, match=r"'test\.cell_count': its entry names no imp"):
         run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert not (tmp_path / "a").exists()
     assert "materialize" not in guard
@@ -388,12 +386,12 @@ def test_a_failed_simulation_is_summarized_with_its_logs(
     # the stage that failed, then what it kept from running
     assert summary["message"].startswith("gamma/simulation failed: ddsim exited with status 2")
     assert summary["message"].endswith("G4Exception: bad volume; blocked: test.cell_count")
-    (evaluator,) = summary["evaluations"].values()
+    (measurement,) = summary["measurements"].values()
     blocked = ("blocked", "not run: gamma/simulation failed")
-    assert (evaluator["status"], evaluator["message"]) == blocked
-    assert evaluator["blocked_by"] == ["gamma/simulation"]
-    assert evaluator["elapsed_seconds"] is None
-    assert evaluator["workdir"] is None  # not called, so no directory was made for it
+    assert (measurement["status"], measurement["message"]) == blocked
+    assert measurement["blocked_by"] == ["gamma/simulation"]
+    assert measurement["elapsed_seconds"] is None
+    assert measurement["workdir"] is None  # not called, so no directory was made for it
     assert summary["samples"]["gamma"]["stages"]["simulation"]["returncode"] == 2
     assert summary["samples"]["gamma"]["stages"]["simulation"]["status"] == "failed"
     assert "bad volume" in summary["samples"]["gamma"]["stages"]["simulation"]["message"]
@@ -419,10 +417,10 @@ def vetoed(problem_file: Path, rejects: float) -> Path:
     """``problem_file`` with ``test.veto``, which logs its check and measurement (``MEASURED_LOG``)
     of its setting ``x``, which the parameter ``choice`` gives it, and rejects ``rejects``."""
     doc = yaml.safe_load(problem_file.read_text())
-    doc["evaluators"]["test.veto"] = entry("Checked")
-    del doc["evaluators"]["test.veto"]["settings"]["given"]
+    doc["measurements"]["test.veto"] = entry("Checked")
+    del doc["measurements"]["test.veto"]["settings"]["given"]
     doc["parameters"][CHOICE] = {
-        "targets": {"evaluators": {"test.veto": "given"}},
+        "targets": {"measurements": {"test.veto": "given"}},
     }
     problem_file.write_text(yaml.safe_dump(doc))
     return problem_file
@@ -497,7 +495,7 @@ def test_a_check_that_rejects_one_candidate_rejects_only_that_one(
 
 
 @pytest.mark.parametrize("required", [False, True])
-def test_only_a_required_evaluation_s_check_rejects_its_candidate(
+def test_only_a_required_measurement_s_check_rejects_its_candidate(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim, required: bool
 ) -> None:
     session = open_spec(
@@ -518,7 +516,7 @@ def test_only_a_required_evaluation_s_check_rejects_its_candidate(
     summary = json.loads(outcome.summary_path.read_text())
     assert summary["status"] == "valid" and summary["diagnostics"][0]["status"] == "invalid"
     # never called: it made no files, printed nothing and took nothing
-    vetoed_entry = summary["evaluations"]["test.veto"]
+    vetoed_entry = summary["measurements"]["test.veto"]
     assert (vetoed_entry["artifacts"], vetoed_entry["log"]) == ({}, None)
     assert vetoed_entry["peak_memory_bytes"] is None
 
@@ -528,9 +526,9 @@ def test_a_class_that_is_no_measurement_is_refused_before_anything_runs(
 ) -> None:
     (tmp_path / "other.py").write_text("class Other:\n    def measure(self):\n        pass\n")
     doc = yaml.safe_load(problem_file.read_text())
-    doc["evaluators"]["test.cell_count"]["implementation"] = "other.py:Other"
+    doc["measurements"]["test.cell_count"]["implementation"] = "other.py:Other"
     problem_file.write_text(yaml.safe_dump(doc))
-    with pytest.raises(EvaluationContractError, match="is no measurement: write class Other"):
+    with pytest.raises(ContractError, match="is no measurement: write class Other"):
         open_spec(problem_file)
     assert fake.calls == [] and "materialize" not in guard
 
@@ -584,8 +582,8 @@ def test_the_identity_of_a_session_is_what_it_evaluates_with(
     }
     implementations = identity["implementations"]
     assert isinstance(implementations, dict) and list(implementations) == ["test.cell_count"]
-    evaluator = implementations["test.cell_count"]
-    assert evaluator["source"]["sha256"] == hashlib.sha256(FILE.read_bytes()).hexdigest()
+    measurement = implementations["test.cell_count"]
+    assert measurement["source"]["sha256"] == hashlib.sha256(FILE.read_bytes()).hexdigest()
     baseline = GeometrySource(MINI_COMPACT).fingerprint([])
     assert identity["geometry"] == {
         "compact": MINI_COMPACT,

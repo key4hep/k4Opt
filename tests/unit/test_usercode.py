@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from k4opt.errors import CodeLoadError
-from k4opt.execution._measure import load_measurement as load_evaluator
+from k4opt.execution._measure import load_measurement
 from k4opt.usercode import load_class, raised, read_at_import, source_of
 
 BOTH = """
@@ -42,12 +42,12 @@ def both(tmp_path: Path) -> Path:
     return path
 
 
-def test_a_file_of_an_evaluator_and_a_strategy_is_one_module_identified_once(both: Path) -> None:
-    evaluator = load_evaluator(f"{both}:Measure")
+def test_a_file_of_a_measurement_and_a_strategy_is_one_module_identified_once(both: Path) -> None:
+    measurement = load_measurement(f"{both}:Measure")
     strategy = load_class(f"{both}:Search", "strategy")
-    assert evaluator.__module__ == strategy.__module__
+    assert measurement.__module__ == strategy.__module__
     digest = hashlib.sha256(both.read_bytes()).hexdigest()
-    assert source_of(evaluator)["sha256"] == source_of(strategy)["sha256"] == digest
+    assert source_of(measurement)["sha256"] == source_of(strategy)["sha256"] == digest
     assert source_of(strategy)["reference"] == f"{both}:Search"
     assert source_of(strategy)["executed"] is True
 
@@ -55,11 +55,11 @@ def test_a_file_of_an_evaluator_and_a_strategy_is_one_module_identified_once(bot
 def test_a_bad_reference_is_refused_naming_its_kind(both: Path) -> None:
     with pytest.raises(CodeLoadError, match=r"strategy 'Search': expected FILE\.py:Class"):
         load_class("Search", "strategy")
-    with pytest.raises(CodeLoadError, match=r"evaluator .*missing\.py does not exist"):
-        load_class(f"{both.parent / 'missing.py'}:Search", "evaluator")
+    with pytest.raises(CodeLoadError, match=r"measurement .*missing\.py does not exist"):
+        load_class(f"{both.parent / 'missing.py'}:Search", "measurement")
 
 
-@pytest.mark.parametrize("first", ["evaluator", "strategy"])
+@pytest.mark.parametrize("first", ["measurement", "strategy"])
 def test_the_classes_of_one_module_are_identified_alike_whichever_is_loaded_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
 ) -> None:
@@ -70,7 +70,7 @@ def test_the_classes_of_one_module_are_identified_alike_whichever_is_loaded_firs
     monkeypatch.syspath_prepend(str(tmp_path))
     where = f"{package}.algorithms"
     load = {
-        "evaluator": lambda: load_evaluator(f"{where}:Measure"),
+        "measurement": lambda: load_measurement(f"{where}:Measure"),
         "strategy": lambda: load_class(f"{where}:Search", "strategy"),
     }
     try:
@@ -147,7 +147,7 @@ def test_what_a_module_read_is_kept_for_every_class_of_it_and_of_what_imports_it
 
     def loaded(each: str, name: str) -> type:
         where = f"{tmp_path}/{form}_{each}.py" if form == "file" else f"{form}_{each}"
-        return load_class(f"{where}:{name}", "evaluator")
+        return load_class(f"{where}:{name}", "measurement")
 
     classes = [loaded("one", "A"), loaded("one", "B"), loaded("one", "A"), loaded("two", "A")]
     for cls in classes:
@@ -170,7 +170,7 @@ def test_a_module_that_read_a_file_that_changed_meanwhile_is_refused_each_time(
     where = f"{tmp_path}/{name}.py" if form == "file" else name
     for _ in range(2):  # Python keeps the module, and with it what it read
         with pytest.raises(CodeLoadError, match=f"{table} changed while .*{name}.* new process"):
-            load_class(f"{where}:A", "evaluator")
+            load_class(f"{where}:A", "measurement")
 
 
 def test_modules_that_read_two_versions_of_a_file_are_refused_together(
@@ -182,7 +182,7 @@ def test_modules_that_read_two_versions_of_a_file_are_refused_together(
     (tmp_path / "version_one.py").write_text(f"{read}class A: pass\n")
     (tmp_path / "version_two.py").write_text(f"import version_one\n{read}class A: pass\n")
     table.write_text("1")
-    load_class("version_one:A", "evaluator")
+    load_class("version_one:A", "measurement")
     table.write_text("200")
     with pytest.raises(CodeLoadError, match=f"{table} changed while"):
-        load_class("version_two:A", "evaluator")
+        load_class("version_two:A", "measurement")

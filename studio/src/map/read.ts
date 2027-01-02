@@ -16,7 +16,7 @@ import { type GeometryDefinition, geometryOf } from "./geometry";
 export const LARGEST_MAP = { nodes: 2000, edges: 10000 };
 
 export type NodeKind =
-  "parameter" | "geometry" | "stage" | "evaluator" | "objective" | "constraint" | "choice";
+  "parameter" | "geometry" | "stage" | "measurement" | "objective" | "constraint" | "choice";
 export type EdgeKind = "reads" | "sets" | "measures";
 
 /** One level of a study: the top one is 0, the search inside each of its candidates 1. */
@@ -34,13 +34,13 @@ export interface MapNode {
   kind: NodeKind;
   level: number | null;
   sample: string | null;
-  /** The name of a parameter, of a stage, or of the measurement an evaluator makes. */
+  /** The name of a parameter, of a stage, or of the measurement a measurement makes. */
   name: string | null;
   /** Whether a candidate needs it to succeed; one that does not decides nothing. */
   required: boolean;
   /** `file` for a stage that does not run: its output is a file the study names. */
   given: string | null;
-  /** Whether it is a task, which runs: geometry, stage or evaluator. */
+  /** Whether it is a task, which runs: geometry, stage or measurement. */
   isTask: boolean;
   /** The level whose trials make it run anew; `null` for once for the whole study. */
   fresh: number | null;
@@ -108,12 +108,12 @@ const NODE_KINDS: readonly NodeKind[] = [
   "parameter",
   "geometry",
   "stage",
-  "evaluator",
+  "measurement",
   "objective",
   "constraint",
   "choice",
 ];
-const TASKS: readonly NodeKind[] = ["geometry", "stage", "evaluator"];
+const TASKS: readonly NodeKind[] = ["geometry", "stage", "measurement"];
 const ENDS: readonly NodeKind[] = ["objective", "constraint", "choice"];
 const EDGE_KINDS: readonly EdgeKind[] = ["reads", "sets", "measures"];
 

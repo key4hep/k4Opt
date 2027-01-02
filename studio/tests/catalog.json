@@ -69,7 +69,7 @@
     }
    ],
    "problem": "cld-ecal-granularity",
-   "evaluators": [
+   "measurements": [
     {
      "binding": "calo.photon",
      "class": "CaloPhoton"
@@ -112,8 +112,8 @@
     "outside": 0
    },
    "snapshot": {
-    "sha256": "965ffed870227fc0eaccfc323706cd23832c7e7ff67a8ffab0cf63e7e222e715",
-    "bytes": 6780
+    "sha256": "93dfda616b7968d0fdcb9203b7485ff362886e81d80481eec0c9ae2892801346",
+    "bytes": 6784
    },
    "software": null,
    "commands": null
@@ -189,7 +189,7 @@
     }
    ],
    "problem": "trade",
-   "evaluators": [
+   "measurements": [
     {
      "binding": "test.trade_off",
      "class": "TradeOff"
@@ -232,8 +232,8 @@
     "outside": 2
    },
    "snapshot": {
-    "sha256": "42730091f507da28d5ee48fe5dba256505b316b0d89d45c273671d40c25f3ede",
-    "bytes": 10688
+    "sha256": "7e2ab8652c00f2fd844cd68178813464c7266345e010f616592b1cadb7d55d38",
+    "bytes": 10698
    },
    "software": null,
    "commands": null

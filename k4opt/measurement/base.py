@@ -299,7 +299,7 @@ def _check(declared: Declared) -> None:
         if isinstance(each, Events):
             for collection in each.collections:
                 if collection not in declared.collections:
-                    raise TypeError(f"{name} reads {collection}, which is no collection any more")
+                    raise TypeError(f"{name} reads {collection}, which the class does not declare")
     axes = {each.along for each in declared.inputs.values()}
     lists = {
         name
@@ -313,7 +313,9 @@ def _check(declared: Declared) -> None:
                 f"{name}: no input is combined along {metric.along}, and no list has that name"
             )
         if metric.unit_of and not isinstance(declared.inputs.get(metric.unit_of), Results):
-            raise TypeError(f"{name} has the unit of {metric.unit_of}, which is no input any more")
+            raise TypeError(
+                f"{name} has the unit of {metric.unit_of}, which is no input of results"
+            )
 
 
 class Measurement(
@@ -397,7 +399,7 @@ class Measurement(
         try:
             returned = self.measure()
         except AttributeError as exc:
-            if exc.name == "fail" and exc.obj is self:  # as an Evaluator of before had it
+            if exc.name == "fail" and exc.obj is self:  # a class that calls self.fail()
                 exc.args = (f"{cls.__name__} has no fail(): raise an exception, such as {_FAIL}",)
             raise
         if not isinstance(returned, Mapping):

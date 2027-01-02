@@ -3,7 +3,7 @@
 A class is named ``FILE.py:Class`` or ``package.module:Class`` (:func:`load_class`); its identity
 (:func:`source_of`) is that of the bytes Python executed, and of the local modules it imports, taken
 as it is loaded; :func:`changed_code` says what of it no longer holds. Every component that runs a
-user's class (evaluators, strategies) loads it here, so that one file that defines several is one
+user's class (measurements, strategies) loads it here, so that one file that defines several is one
 module, imported and identified once.
 """
 
@@ -122,7 +122,7 @@ def source_of(cls: type) -> dict[str, Json]:
 def raised(error: BaseException, cls: type) -> str:
     """``error`` as whoever wrote the class ``cls`` needs it: its message, after its type unless
     it is an error of k4opt's, which says what is wrong as it is, and the last
-    line of their code it came through (``/work/evaluators/example.py:31``), which is in the
+    line of their code it came through (``/work/measurements/example.py:31``), which is in the
     directory of the file that defines the class, or below it; no line for an error that came
     through none (a constructor called with other arguments)."""
     said = str(error)

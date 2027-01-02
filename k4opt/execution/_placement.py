@@ -875,7 +875,7 @@ def asked_runtime(stdin: TextIO, err: TextIO, named: Mapping[int, str] | None = 
         option="--runtime",
         question="How long may one job run?",
         meaning=(
-            "A simulation or evaluation that needs longer is stopped,",
+            "A simulation or measurement that needs longer is stopped,",
             "and the study with it.",
         ),
         choices=[(seconds, duration(seconds), named.get(seconds, "")) for seconds in CHOICES],

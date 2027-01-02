@@ -133,7 +133,7 @@ def started(
     it."""
     backend: ProcessBackend | BatchBackend
     if isinstance(where, Batch):  # where its jobs run, as they will check it
-        backend = BatchBackend(described, where, context, dict(binding.evaluations))
+        backend = BatchBackend(described, where, context, dict(binding.measurement_tasks))
     else:
         assert where is not None
         backend = ProcessBackend(described, where)
@@ -211,7 +211,7 @@ def fitting(binding: _Binding, spec: ProblemSpec, where: Where) -> list[str]:
             stage = binding.contexts[task.id.sample].stages[task.id.name]
             if not stage.is_source:
                 limits.append((task.id.label, stage.timeout))
-    limits += [(entry.binding, entry.timeout) for entry in spec.evaluators]
+    limits += [(entry.binding, entry.timeout) for entry in spec.measurements]
     late = [
         (label, limit) for label, limit in limits if limit is not None and limit + overrun > most
     ]

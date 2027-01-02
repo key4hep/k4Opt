@@ -414,7 +414,7 @@ def verified(part: Path) -> dict[str, str]:
     """:func:`recorded`, once the files of the part in ``part`` were found to be those its
     manifest names, with their content and whether they can be executed: no file changed or gone
     since it was made, and no module added, which could be imported in place of another. Other files
-    may be there, the libraries of ROOT macros too: an evaluator may write beside its code. Raises
+    may be there, the libraries of ROOT macros too: a measurement may write beside its code. Raises
     :class:`~k4opt.execution.RunError` otherwise."""
     digest, then = _manifest(part)
     there: dict[str, Path] = {}

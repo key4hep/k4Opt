@@ -223,9 +223,9 @@ def _artifacts(
     unused = set(wanted)
     real = os.path.realpath(directory)
     for path, summary in _summaries(directory):
-        for binding, evaluated in (summary.get("evaluations") or {}).items():
+        for binding, ran in (summary.get("measurements") or {}).items():
             name = binding if binding in measurements else binding.rpartition(".")[0]
-            result = (evaluated.get("artifacts") or {}).get(RESULT)
+            result = (ran.get("artifacts") or {}).get(RESULT)
             if not isinstance(result, Mapping):
                 continue
             for artifact, file in _files(directory / path, result):

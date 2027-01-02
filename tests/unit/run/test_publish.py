@@ -67,7 +67,7 @@ def test_a_scan_and_a_search_are_published(root: Path, run: Run, tmp_path: Path)
     plot = scan["preview"]
     assert (plot["kind"], plot["front"], plot["axes"][0]["direction"]) == ("dots", 0, None)
     assert plot["axes"][0]["title"].startswith("hits.") and plot["points"][0]["feasible"]
-    assert scan["outcomes"]["complete"] == 2 and scan["evaluators"][0]["class"] == "Hits"
+    assert scan["outcomes"]["complete"] == 2 and scan["measurements"][0]["class"] == "Hits"
     assert (scan["title"], scan["description"], scan["files"]) == ("A study", "What it asks.", [])
     assert search["objectives"] == [
         {
@@ -143,9 +143,9 @@ def test_what_is_no_study_or_no_catalog_is_refused(root: Path, run: Run, tmp_pat
     )
     assert code == 1 and not (tmp_path / "p").exists()
     assert f"{root / 'runs/bare'}: give the study a title and a description to publish it" in err
-    (tmp_path / "old").mkdir()
-    (tmp_path / "old/study.json").write_text('{"id": "x", "format": "k4opt.study/0"}')
-    code, _, err = command("publish", tmp_path / "old", "--to", tmp_path / "p")
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other/study.json").write_text('{"id": "x", "format": "k4opt.study/0"}')
+    code, _, err = command("publish", tmp_path / "other", "--to", tmp_path / "p")
     assert code == 1 and "was not run by this k4opt: run it again" in err and "Traceback" not in err
     (tmp_path / "q").mkdir()
     for text, said in (

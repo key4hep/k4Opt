@@ -13,8 +13,8 @@ import pytest
 from k4opt import frozen as frozen_module
 from k4opt.execution.errors import ProblemConfigError
 from k4opt.execution.spec import (
-    EvaluatorSpec,
     GeometryDestination,
+    MeasurementSpec,
     ProblemSpec,
     Reference,
     Sample,
@@ -28,14 +28,14 @@ from tests.support.specs import spec_of
 def test_to_dict_is_plain_json_data(doc: dict[str, Any]) -> None:
     data = spec_of(doc).to_dict()
     # left out where the problem has one sample, always in the normalized form
-    entry = doc["evaluators"]["calo.single_particle_shower"]
-    doc["evaluators"]["calo.single_particle_shower"] = {
+    entry = doc["measurements"]["calo.single_particle_shower"]
+    doc["measurements"]["calo.single_particle_shower"] = {
         "inputs": {"events": [{"sample": "gamma", "stage": "simulation"}]},
         "settings": entry["settings"],
     }
     assert data == doc  # same content, same shape
-    evaluators: Any = data["evaluators"]
-    assert list(evaluators["calo.single_particle_shower"]) == ["inputs", "settings"]
+    measurements: Any = data["measurements"]
+    assert list(measurements["calo.single_particle_shower"]) == ["inputs", "settings"]
     assert list(data) == list(doc)  # schema order
 
     def check(value: object) -> None:
@@ -62,9 +62,9 @@ def test_mutating_the_input_does_not_change_the_spec(doc: dict[str, Any]) -> Non
     before = problem.to_dict()
     doc["samples"]["gamma"]["generation"]["particle"] = "e-"
     doc["samples"]["gamma"]["generation"]["direction"]["theta"].append(1)
-    doc["evaluators"]["calo.single_particle_shower"]["settings"]["collection"] = "Other"
+    doc["measurements"]["calo.single_particle_shower"]["settings"]["collection"] = "Other"
     doc["parameters"]["ecal_cell_size"]["targets"]["geometry"] = "Other"
-    doc["evaluators"].clear()
+    doc["measurements"].clear()
     assert problem.to_dict() == before
 
 
@@ -91,7 +91,7 @@ def test_stored_values_are_read_only(doc: dict[str, Any]) -> None:
     with pytest.raises(AttributeError):
         stages["simulation"].events = 1  # type: ignore[misc]
     with pytest.raises(AttributeError):
-        problem.evaluators[0].roles = {}  # type: ignore[misc]
+        problem.measurements[0].roles = {}  # type: ignore[misc]
     assert isinstance(generation.options["direction"]["theta"], tuple)  # type: ignore[index]
 
 
@@ -99,8 +99,8 @@ def test_directly_constructed_models_copy_their_input(doc: dict[str, Any]) -> No
     settings: dict[str, Any] = {"a": {"b": [1, 2]}}
     options: dict[str, Any] = {"action.run": ["A"]}
     measured = [Reference("gamma", stage="simulation")]
-    evaluators = [
-        EvaluatorSpec(
+    measurements = [
+        MeasurementSpec(
             "e",
             settings=settings,
             roles={"events": measured},  # type: ignore[dict-item]
@@ -112,24 +112,24 @@ def test_directly_constructed_models_copy_their_input(doc: dict[str, Any]) -> No
     spec = ProblemSpec(
         problem.geometry,
         problem.parameters,
-        evaluators,  # type: ignore[arg-type]
+        measurements,  # type: ignore[arg-type]
         samples=samples,
     )
     settings["a"]["b"].append(3)
     options["action.run"].append("B")
-    evaluators.append(EvaluatorSpec("f"))
+    measurements.append(MeasurementSpec("f"))
     measured.append(Reference("pion", stage="simulation"))
     stages.clear()
     samples.clear()
     data: Any = spec.to_dict()
-    assert data["evaluators"] == {
+    assert data["measurements"] == {
         "e": {
             "inputs": {"events": [{"sample": "gamma", "stage": "simulation"}]},
             "settings": {"a": {"b": [1, 2]}},
         }
     }
     assert data["samples"] == {"gamma": {"simulation": {"executor": "ddsim", "action.run": ["A"]}}}
-    assert isinstance(spec.evaluators, tuple)
+    assert isinstance(spec.measurements, tuple)
 
 
 @pytest.mark.parametrize(
@@ -141,12 +141,13 @@ def test_a_stage_is_run_or_given_as_a_file(fields: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    "given", [{}, {"evaluator": "e", "stage": "simulation"}, {"sample": "gamma", "evaluator": "e"}]
+    "given",
+    [{}, {"measurement": "e", "stage": "simulation"}, {"sample": "gamma", "measurement": "e"}],
 )
-def test_a_reference_reads_an_evaluation_or_the_stage_of_a_sample(given: dict[str, Any]) -> None:
+def test_a_reference_reads_a_measurement_or_the_stage_of_a_sample(given: dict[str, Any]) -> None:
     with pytest.raises(ProblemConfigError, match="a reference names"):
         Reference(**given)
-    assert Reference(evaluator="e").label == "e"
+    assert Reference(measurement="e").label == "e"
     assert Reference("gamma", stage="simulation").label == "gamma/simulation"
 
 
@@ -159,10 +160,10 @@ def test_spec_is_hashable_and_picklable(doc: dict[str, Any]) -> None:
 def test_optional_parts_are_omitted_from_to_dict(doc: dict[str, Any]) -> None:
     for key in ("name", "samples"):
         del doc[key]
-    doc["evaluators"]["calo.single_particle_shower"] = {}
+    doc["measurements"]["calo.single_particle_shower"] = {}
     data: Any = spec_of(doc).to_dict()
     assert "name" not in data and "samples" not in data
-    assert data["evaluators"] == {"calo.single_particle_shower": {}}
+    assert data["measurements"] == {"calo.single_particle_shower": {}}
 
 
 def test_a_stage_without_events_omits_them() -> None:
@@ -260,13 +261,13 @@ def test_aliases_below_the_limit_are_kept_and_shared_results_are_equal() -> None
 
 
 def test_alias_tower_in_a_document_parses_quickly(doc: dict[str, Any]) -> None:
-    doc["evaluators"]["calo.single_particle_shower"]["settings"] = {"tower": _alias_tower(17)}
+    doc["measurements"]["calo.single_particle_shower"]["settings"] = {"tower": _alias_tower(17)}
     problem = spec_of(doc)
     assert spec_of(doc) == problem
 
 
 def test_equal_specs_hash_equally_whatever_the_key_order(doc: dict[str, Any]) -> None:
-    entry = doc["evaluators"]["calo.single_particle_shower"]
+    entry = doc["measurements"]["calo.single_particle_shower"]
     entry["settings"] = {"x": 1, "y": {"a": 1, "b": 2}}
     first = spec_of(doc)
     entry["settings"] = {"y": {"b": 2, "a": 1}, "x": 1}
@@ -275,9 +276,9 @@ def test_equal_specs_hash_equally_whatever_the_key_order(doc: dict[str, Any]) ->
     assert hash(first) == hash(second)
     assert len({first, second}) == 1
     # insertion order is still what iteration and serialization show
-    assert list(second.evaluators[0].settings) == ["y", "x"]
-    evaluators: Any = second.to_dict()["evaluators"]
-    assert list(evaluators["calo.single_particle_shower"]["settings"]) == ["y", "x"]
+    assert list(second.measurements[0].settings) == ["y", "x"]
+    measurements: Any = second.to_dict()["measurements"]
+    assert list(measurements["calo.single_particle_shower"]["settings"]) == ["y", "x"]
 
 
 def test_different_specs_are_still_different(doc: dict[str, Any]) -> None:
@@ -316,6 +317,8 @@ def test_shared_value_within_the_depth_limit_is_fine_in_any_order() -> None:
 
 @pytest.mark.parametrize("other", ["photon", "Photon"])
 def test_a_problem_binds_a_name_once(doc: dict[str, Any], other: str) -> None:
-    low, high = (EvaluatorSpec(name, {"cut": cut}) for name, cut in (("photon", 1), (other, 5)))
-    with pytest.raises(ProblemConfigError, match=f"evaluators.{other}: must differ from 'photon'"):
-        replace(spec_of(doc), evaluators=(low, high))
+    low, high = (MeasurementSpec(name, {"cut": cut}) for name, cut in (("photon", 1), (other, 5)))
+    with pytest.raises(
+        ProblemConfigError, match=f"measurements.{other}: must differ from 'photon'"
+    ):
+        replace(spec_of(doc), measurements=(low, high))

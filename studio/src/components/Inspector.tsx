@@ -398,7 +398,7 @@ function noteOf({ value, uncertainty }: ObjectiveValue, isExact: boolean): strin
 function saidOf(each: Measurement, isExact: boolean): ReactNode {
   const words = [
     each.about,
-    each.status !== "valid" && `the evaluation is marked ${each.status}`,
+    each.status !== "valid" && `the measurement is marked ${each.status}`,
   ].filter(Boolean);
   if (words.length === 0 && !isExact) return null;
   return (

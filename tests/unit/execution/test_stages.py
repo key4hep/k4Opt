@@ -1,4 +1,4 @@
-"""The generation and simulation stages and their use by the evaluation bridge (fake ddsim)."""
+"""The generation and simulation stages and the measurements that read them (fake ddsim)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pytest
 
 from k4opt import edm4hep, program
 from k4opt.ddsim import DdsimError
-from k4opt.errors import EvaluationContractError
+from k4opt.errors import ContractError
 from k4opt.execution import _stages as stages_module
 from k4opt.execution import _work
 from k4opt.execution import stages as catalog
@@ -27,7 +27,7 @@ from k4opt.execution._stages import (
 )
 from k4opt.execution.errors import InfrastructureLossError
 from k4opt.execution.results import Status
-from k4opt.execution.spec import EvaluatorSpec, ProblemSpec, Reference, Sample, Stage
+from k4opt.execution.spec import MeasurementSpec, ProblemSpec, Reference, Sample, Stage
 from k4opt.execution.stages import plan_stages
 from k4opt.execution.statistics import realize, stage_seed
 from k4opt.execution.tasks import GEOMETRY, Kind, Task, TaskId, plan_tasks, stage_task
@@ -52,7 +52,7 @@ GENERATOR = {
 
 
 SHOWER = "calo.single_particle_shower"
-"""The binding of the shared problem's evaluator."""
+"""The binding of the shared problem's measurement."""
 
 
 @pytest.fixture(autouse=True)
@@ -84,7 +84,7 @@ def without_stages(doc: dict[str, Any]) -> ProblemSpec:
     """``doc`` measured by a measurement that reads no stage, without samples."""
     doc = copy.deepcopy(doc)
     del doc["samples"]
-    doc["evaluators"][SHOWER] = entry("TradeOff", given={"x": 2.0})
+    doc["measurements"][SHOWER] = entry("TradeOff", given={"x": 2.0})
     return spec_of(doc)
 
 
@@ -92,7 +92,7 @@ def measuring(spec: ProblemSpec) -> ProblemSpec:
     """``spec`` measured by :class:`~tests.support.measured.Reader`, which reads the simulation of
     ``gamma``."""
     doc = spec.to_dict()
-    doc["evaluators"] = {SHOWER: entry("Reader", {"events": "gamma"})}
+    doc["measurements"] = {SHOWER: entry("Reader", {"events": "gamma"})}
     return spec_of(doc)
 
 
@@ -243,7 +243,7 @@ def test_a_valid_problem_passes_the_check(spec: ProblemSpec) -> None:
 
 
 def test_an_unknown_stage_is_rejected(spec: ProblemSpec) -> None:
-    with pytest.raises(EvaluationContractError, match=r"unknown stage 'analysis'"):
+    with pytest.raises(ContractError, match=r"unknown stage 'analysis'"):
         check_stages(context(spec), "analysis")
 
 
@@ -344,8 +344,8 @@ def test_a_failed_stage_blocks_only_the_tasks_that_read_it(
         return TaskResult(task.id, "failed" if outcome.error else "done", outcome.error)
 
     readers = [
-        EvaluatorSpec("on_left", roles={"events": (Reference("s", stage="last"),)}),
-        EvaluatorSpec("on_right", roles={"events": (Reference("s", stage="after_right"),)}),
+        MeasurementSpec("on_left", roles={"events": (Reference("s", stage="last"),)}),
+        MeasurementSpec("on_right", roles={"events": (Reference("s", stage="after_right"),)}),
     ]
     plan = plan_tasks({"s": Sample("s")}, readers)
     results = run_in_order(plan, run)
@@ -402,7 +402,7 @@ def test_a_generation_file_is_given_hashed_and_resolved_from_the_problem_directo
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
     # given by the problem: it reads nothing
-    reader = EvaluatorSpec("reader", roles={"events": (Reference("gamma", stage="generation"),)})
+    reader = MeasurementSpec("reader", roles={"events": (Reference("gamma", stage="generation"),)})
     plan = plan_tasks(file_spec.samples, [reader])
     assert plan[stage_task("generation", "gamma")].given == "file"
 
@@ -412,18 +412,14 @@ def test_a_missing_generation_file_is_refused_before_anything_runs(
 ) -> None:
     fake = simulation.install(monkeypatch)
     (tmp_path / "events" / "zh.hepmc").unlink()
-    with pytest.raises(
-        EvaluationContractError, match=r"samples\.gamma\.generation\.file: .* is not a file"
-    ):
+    with pytest.raises(ContractError, match=r"samples\.gamma\.generation\.file: .* is not a file"):
         check_stages(context(file_spec, tmp_path), "simulation")
     assert fake.calls == []
 
 
 def test_a_context_without_generation_is_refused(spec: ProblemSpec) -> None:
     alone = StageContext({"simulation": spec.samples["gamma"].stages["simulation"]}, sample="gamma")
-    with pytest.raises(
-        EvaluationContractError, match=r"samples\.gamma\.generation: the sample has no"
-    ):
+    with pytest.raises(ContractError, match=r"samples\.gamma\.generation: the sample has no"):
         check_stages(alone, "simulation")
 
 
@@ -478,7 +474,7 @@ def test_a_simulation_whose_generation_file_ran_out_fails(
     assert (error is None) is complete
     if error is not None:
         assert f"{hepmc} probably holds fewer events than" in error
-    # a particle gun never runs out: what its events hold is the evaluators' to judge
+    # a particle gun never runs out: what its events hold is the measurements' to judge
     assert stages_module._inspect_simulation(given, file, {})[1] is None
 
 
@@ -488,7 +484,7 @@ def test_a_simulation_whose_generation_file_ran_out_fails(
     [
         (
             Stage("simulation", executor="files", options={"files": "events.root"}),
-            EvaluationContractError,
+            ContractError,
             r"samples\.gamma\.simulation\.files: .*events\.root: No such file or directory",
         ),
         (
@@ -503,7 +499,7 @@ def test_a_simulation_whose_generation_file_ran_out_fails(
         ),
         (
             Stage("simulation", executor="ddsim", events=5, options={"physics.pdgfile": "no.tbl"}),
-            EvaluationContractError,
+            ContractError,
             r"samples\.gamma\.simulation\.physics\.pdgfile: .*no\.tbl is not a file",
         ),
     ],
@@ -550,7 +546,7 @@ def test_a_ddsim_option_file_not_there_where_the_stage_runs_is_lost_never_a_fail
     spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str
 ) -> None:
     # there when the session checked it: not seen where the stage runs (before ddsim reads it,
-    # or after it did), it used to fail the stage, a verdict on the candidate
+    # or after it did), it does not fail the stage, a verdict on the candidate
     simulation.install(monkeypatch)
     table = tmp_path / "particles.tbl"
     table.write_bytes(b"pdg table")
@@ -637,7 +633,7 @@ def test_the_bridge_runs_the_stage_and_gives_the_measurement_its_file(
     assert item.artifacts["simulation"].path == events_file
     assert record.result.status is Status.VALID
     # the result is the measurement's own; the stage's files and record are the candidate's
-    own = accepted(tmp_path / "run", f"evaluators/{SHOWER}")
+    own = accepted(tmp_path / "run", f"measurements/{SHOWER}")
     assert result_of(candidate, SHOWER)["files"] == {"mine": "read.txt"}
     assert (own / "read.txt").read_text() == events_file.name
     simulated = stage(candidate, "simulation")
@@ -646,9 +642,9 @@ def test_the_bridge_runs_the_stage_and_gives_the_measurement_its_file(
     assert (events.ref, events.path) == ("gamma/simulation#events", events_file)
     ran = simulated.provenance
     assert ran["returncode"] == 0 and ran["argv"][0] == simulation.DDSIM  # type: ignore[index]
-    (read,) = candidate.plan.of(Kind.EVALUATOR)
+    (read,) = candidate.plan.of(Kind.MEASUREMENT)
     assert [need.label for need in read.needs] == ["geometry", "gamma/simulation"]
-    assert read.directory == f"evaluators/{SHOWER}"
+    assert read.directory == f"measurements/{SHOWER}"
 
 
 def test_a_reader_cannot_change_the_candidate_or_its_stages(
@@ -662,7 +658,7 @@ def test_a_reader_cannot_change_the_candidate_or_its_stages(
     simulated = stage(candidate, "simulation")
     mappings: list[Any] = [
         candidate.results,
-        candidate.evaluations,
+        candidate.measurements,
         simulated.provenance,
         simulated.artifacts,
     ]
@@ -684,13 +680,13 @@ def test_a_failed_stage_blocks_the_measurement_which_never_runs(
     assert record.result.message == "not run: gamma/simulation failed"
     assert record.result.artifacts == {}
     assert record.elapsed_seconds is None  # it was not called
-    assert record.request.workdir is None and not (tmp_path / "run" / "evaluators").exists()
+    assert record.request.workdir is None and not (tmp_path / "run" / "measurements").exists()
     # the stage carries the failure, with its logs
     simulated = stage(candidate, "simulation")
     assert {"stdout", "stderr"} <= set(simulated.artifacts)
     assert simulated.provenance["returncode"] == 3
     assert simulated.status == "failed" and "status 3" in (simulated.message or "")
-    assert candidate.results[TaskId(Kind.EVALUATOR, SHOWER)].blocked_by == (
+    assert candidate.results[TaskId(Kind.MEASUREMENT, SHOWER)].blocked_by == (
         stage_task("simulation", "gamma"),
     )
 
@@ -835,7 +831,7 @@ def test_the_home_and_the_variables_of_a_stage_s_paths_are_those_of_the_session_
         "directory": "$K4OPT_TEST_CONFIG/CLDConfig",
         "options": "CLDReconstruction.py",
     }
-    doc["evaluators"][SHOWER]["inputs"]["events"]["stage"] = "reconstruction"
+    doc["measurements"][SHOWER]["inputs"]["events"]["stage"] = "reconstruction"
     monkeypatch.setenv("HOME", str(tmp_path / "a"))
     monkeypatch.setenv("K4OPT_TEST_CONFIG", str(tmp_path / "config-a"))
     opened = StageContext.of(spec_of(doc), "gamma", tmp_path)
@@ -854,11 +850,11 @@ def test_a_file_that_is_not_there_where_a_task_runs_is_no_verdict(
 ) -> None:
     # a task reads what another made, on a machine that does not see it (a batch node whose
     # filesystem lags, or lacks it): that says nothing about the file, and nothing about the
-    # candidate. It used to fail the evaluation ("changed after it was made"), a verdict
+    # candidate ("changed after it was made" would be a verdict)
     simulation.install(monkeypatch)
     spec = measuring(spec_of(doc))
     doc = spec.to_dict()
-    doc["evaluators"]["later"] = doc["evaluators"][SHOWER]
+    doc["measurements"]["later"] = doc["measurements"][SHOWER]
     calls: list[str] = []
     measure = _work.measure
 
@@ -920,16 +916,16 @@ def test_what_a_task_reads_is_looked_at_once_missing_or_changed(
         _work._stage(None, spec, run, seen, 0.0)  # type: ignore[arg-type]
 
 
-def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: Path) -> None:
-    # read by the evaluator's own reader, by k4opt's look at its collections, or as the file of
-    # a role of a combined evaluator: not there where it is read is the filesystem's, whether
+def test_a_file_that_goes_while_a_measurement_reads_it_is_no_verdict(tmp_path: Path) -> None:
+    # read by the measurement's own reader, by k4opt's look at its collections, or as the file of
+    # a role of a combined measurement: not there where it is read is the filesystem's, whether
     # a task made the file or it was supplied, and whether or not it is seen again afterwards
     from k4opt.errors import FileUnread
     from k4opt.execution._files import unless_read_lost
     from k4opt.execution._tasks import Observations, TaskSpec
     from k4opt.execution.results import Artifact, RoleInput
     from k4opt.execution.tasks import Task as Planned
-    from k4opt.execution.tasks import evaluator_task
+    from k4opt.execution.tasks import measurement_task
 
     gone = tmp_path / "events.root"
     with pytest.raises(InfrastructureLossError, match="not there where it was read"):
@@ -938,10 +934,10 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
         unless_read_lost(
             FileUnread("cannot open", path=gone), "gamma/eval", {gone: None}
         )  # supplied
-    # a file of the evaluator's own choosing, which it was never given: its verdict is its own
+    # a file of the measurement's own choosing, which it was never given: its verdict is its own
     unless_read_lost(FileUnread("cannot open", path=tmp_path / "mine.root"), "gamma/eval", {})
 
-    # the files of the roles of a combined evaluator are what it is given to read
+    # the files of the roles of a combined measurement are what it is given to read
     role_file = tmp_path / "run" / "sim.root"
     role_file.parent.mkdir()
     role_file.write_bytes(b"events")
@@ -953,7 +949,7 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
     )
     spec = TaskSpec(
         "w",
-        Planned(evaluator_task("combined"), (), "evaluators/combined"),
+        Planned(measurement_task("combined"), (), "measurements/combined"),
         attempt="0" * 16,
         roles={"signal": (item,)},
     )
@@ -969,7 +965,7 @@ def test_a_file_that_goes_while_an_evaluation_reads_it_is_no_verdict(tmp_path: P
         object.__setattr__(each, "binding", None)
     spec = TaskSpec(
         "w",
-        Planned(evaluator_task("combined"), (), "evaluators/combined"),
+        Planned(measurement_task("combined"), (), "measurements/combined"),
         attempt="0" * 16,
         roles={"signal": (item, second)},
     )

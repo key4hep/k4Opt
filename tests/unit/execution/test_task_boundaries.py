@@ -1,7 +1,7 @@
 """Where the machine or its filesystem fails a task's own work, inside the task: a program that
 could not be started, a record of it that could not be written, an output that cannot be read, a
 directory that cannot be made. None of it says anything about the candidate: the attempt is lost,
-never recorded as failed. What the program or an evaluator did itself stays its own."""
+never recorded as failed. What the program or a measurement did itself stays its own."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from k4opt import program
-from k4opt.errors import EvaluationFailed, ReaderUnavailable
+from k4opt.errors import MeasurementFailed, ReaderUnavailable
 from k4opt.execution import EvaluationSession, RunOutcome, _files, _stages, _work, _worker
 from k4opt.execution.errors import (
     EnvironmentLossError,
@@ -172,20 +172,20 @@ def test_a_simulation_whose_directory_cannot_be_made_is_lost_never_failed(
     assert failed and not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
-def test_an_evaluator_whose_directory_cannot_be_made_is_never_called_and_fails_nothing(
+def test_a_measurement_whose_directory_cannot_be_made_is_never_called_and_fails_nothing(
     tmp_path: Path, session: EvaluationSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real, failed = Path.mkdir, []
 
     def mkdir(self: Path, *args: Any, **more: Any) -> None:
-        # the evaluator's own directory: that of the attempt it runs as
-        if self.parent.name == "attempts" and "evaluators" in self.parts and not failed:
+        # the measurement's own directory: that of the attempt it runs as
+        if self.parent.name == "attempts" and "measurements" in self.parts and not failed:
             failed.append(self)
             raise OSError(errno.EIO, "Input/output error")
         real(self, *args, **more)
 
     monkeypatch.setattr(Path, "mkdir", mkdir)
-    with pytest.raises(UnfencedLossError, match="cannot create evaluator directory"):
+    with pytest.raises(UnfencedLossError, match="cannot create measurement directory"):
         evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
     assert failed and not (tmp_path / "a" / SUMMARY_NAME).exists()
 
@@ -200,7 +200,7 @@ def test_an_evaluator_whose_directory_cannot_be_made_is_never_called_and_fails_n
         ({"errno": errno.ENOSPC}, "No space left", True),
     ],
 )
-def test_an_error_of_an_evaluators_own_stays_its_own_and_one_of_the_machine_is_lost(
+def test_an_error_of_a_measurements_own_stays_its_own_and_one_of_the_machine_is_lost(
     tmp_path: Path,
     doc: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
@@ -208,7 +208,7 @@ def test_an_error_of_an_evaluators_own_stays_its_own_and_one_of_the_machine_is_l
     says: str,
     lost: bool,
 ) -> None:
-    # what an evaluator raises is the evaluator's, a file it reads that is not there too
+    # what a measurement raises is the measurement's, a file it reads that is not there too
     stack.install(monkeypatch)
     probe(monkeypatch, p=told)
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
@@ -245,8 +245,8 @@ def test_a_program_that_could_not_be_started_is_the_machine_s_however_it_is_star
     tmp_path: Path, die_with_parent: bool
 ) -> None:
     # a worker starts its programs through a launcher that becomes them: a launcher that cannot
-    # (the executable went since it was found, its interpreter is not there) used to end with
-    # status 1, which read as the program's own failure, and so as its candidate's
+    # (the executable went since it was found, its interpreter is not there) does not end with
+    # status 1, which would read as the program's own failure, and so as its candidate's
     more = {"die_with_parent": die_with_parent}
     gone = started(tmp_path, tmp_path / "gone", **more)
     assert gone.returncode is None and gone.infrastructure
@@ -366,13 +366,13 @@ def test_a_geometry_that_is_wrong_is_still_the_geometry_s(
     assert not isinstance(raised.value, LostError)
 
 
-# --- k4opt's own look into an EDM4hep file, before any evaluator is called ---
+# --- k4opt's own look into an EDM4hep file, before any measurement is called ---
 
 
-def unread(error: BaseException | None = None) -> EvaluationFailed:
+def unread(error: BaseException | None = None) -> MeasurementFailed:
     """What the EDM4hep readers raise for a file the reader could not read (``error``: what it
     raised, a C++ exception that is no :class:`OSError` if ``None``)."""
-    failed = EvaluationFailed("cannot read events.edm4hep.root: runtime_error: cannot open")
+    failed = MeasurementFailed("cannot read events.edm4hep.root: runtime_error: cannot open")
     failed.__cause__ = error
     return failed
 
@@ -392,7 +392,7 @@ def test_an_edm4hep_file_the_filesystem_cannot_give_is_lost_never_failed(
 ) -> None:
     # the reader says only that it cannot read the file. Whether the file is unusable or the
     # filesystem failed is asked of the filesystem: where it cannot give the bytes, nothing
-    # says anything about the candidate, and no evaluator was called
+    # says anything about the candidate, and no measurement was called
     eio = OSError(errno.EIO, "Input/output error")
     failed = once(monkeypatch, where, name, unread(eio))  # the reader was told so itself
     with pytest.raises(InfrastructureLossError, match="Input/output error") as raised:
@@ -441,18 +441,18 @@ def test_an_edm4hep_file_no_reader_reads_though_its_bytes_are_there_fails_its_ta
     assert failed and all("cannot read events.edm4hep.root" in s["message"] for s in failed)
 
 
-# --- around an evaluator's call: the files it reads, its log, what it returned ---
+# --- around a measurement's call: the files it reads, its log, what it returned ---
 
 
-def test_files_an_evaluation_reads_that_cannot_be_checked_are_lost_never_changed(
+def test_files_a_measurement_reads_that_cannot_be_checked_are_lost_never_changed(
     tmp_path: Path, session: EvaluationSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # "changed after it was made" fails an evaluation that was never called: a filesystem that
+    # "changed after it was made" fails a measurement that was never called: a filesystem that
     # cannot say whether a file changed says no such thing
     real, failed = _work.reads, []
 
     def unsure(spec: Any, root: Any, seen: Any) -> tuple[list[str], list[str]]:
-        if spec.task.id.kind.value == "evaluator" and not failed:
+        if spec.task.id.kind.value == "measurement" and not failed:
             failed.append(1)
             raise OSError(errno.EIO, "Input/output error", "events.edm4hep.root")
         return real(spec, root, seen)
@@ -466,29 +466,29 @@ def test_files_an_evaluation_reads_that_cannot_be_checked_are_lost_never_changed
 def test_an_artifact_the_filesystem_cannot_read_is_lost_and_one_not_there_breaks_the_contract(
     tmp_path: Path,
 ) -> None:
-    from k4opt.errors import EvaluationContractError
-    from k4opt.execution.results import EvaluationResult
-    from k4opt.execution.tasks import evaluator_task
+    from k4opt.errors import ContractError
+    from k4opt.execution.results import MeasurementResult
+    from k4opt.execution.tasks import measurement_task
 
-    task = evaluator_task("plot")
+    task = measurement_task("plot")
     path = tmp_path / "histogram.json"
     path.write_text("{}")
-    result = EvaluationResult.valid(artifacts={"histogram": path})
+    result = MeasurementResult.valid(artifacts={"histogram": path})
     assert set(_files.artifacts(task, result, tmp_path)) == {"histogram"}
     with pytest.MonkeyPatch.context() as patched:
         once(patched, _files.Made, "file", OSError(errno.EIO, "Input/output error"))
         with pytest.raises(InfrastructureLossError, match="cannot be read: Input/output error"):
             _files.artifacts(task, result, tmp_path)
-    path.unlink()  # the evaluator named a file it did not write: its own doing
-    with pytest.raises(EvaluationContractError, match="is no file it can read"):
+    path.unlink()  # the measurement named a file it did not write: its own doing
+    with pytest.raises(ContractError, match="is no file it can read"):
         _files.artifacts(task, result, tmp_path)
-    with pytest.raises(EvaluationContractError, match="is no file it can read"):
+    with pytest.raises(ContractError, match="is no file it can read"):
         _files.artifacts(
-            task, EvaluationResult.valid(artifacts={"histogram": tmp_path / "sub"}), tmp_path
+            task, MeasurementResult.valid(artifacts={"histogram": tmp_path / "sub"}), tmp_path
         )
 
 
-def test_an_evaluator_log_that_cannot_be_opened_is_the_machine_s_and_an_error_inside_is_not(
+def test_a_measurement_log_that_cannot_be_opened_is_the_machine_s_and_an_error_inside_is_not(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real = Path.open
@@ -503,17 +503,17 @@ def test_an_evaluator_log_that_cannot_be_opened_is_the_machine_s_and_an_error_in
     with monkeypatch.context() as patched:
         patched.setattr(Path, "open", unopened)
         with refused, _worker._logged(tmp_path):
-            called.append(1)  # the evaluator's call: never reached
+            called.append(1)  # the measurement's call: never reached
     assert not called
-    own = pytest.raises(FileNotFoundError, match="the evaluator's own")  # passes through
+    own = pytest.raises(FileNotFoundError, match="the measurement's own")  # passes through
     with own, _worker._logged(tmp_path):
-        raise FileNotFoundError("the evaluator's own")
+        raise FileNotFoundError("the measurement's own")
     with _worker._logged(tmp_path):
         os.write(1, b"printed\n")
     assert (tmp_path / _worker.LOG_NAME).read_text() == "printed\n"
 
 
-def test_what_an_evaluator_printed_that_cannot_be_kept_in_its_log_is_the_machine_s(
+def test_what_a_measurement_printed_that_cannot_be_kept_in_its_log_is_the_machine_s(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # the disk fills as what Python still buffers is written out: the log is not all there
@@ -528,9 +528,9 @@ def test_what_an_evaluator_printed_that_cannot_be_kept_in_its_log_is_the_machine
             _worker._logged(tmp_path),
         ):
             pass
-        own = pytest.raises(FileNotFoundError, match="the evaluator's own")  # passes through
+        own = pytest.raises(FileNotFoundError, match="the measurement's own")  # passes through
         with own, _worker._logged(tmp_path):
-            raise FileNotFoundError("the evaluator's own")
+            raise FileNotFoundError("the measurement's own")
 
 
 def test_a_file_of_a_workspace_reached_through_a_link_is_never_named_absolute_for_a_failure(
@@ -583,7 +583,7 @@ def test_the_second_look_into_an_edm4hep_file_is_classified_as_the_first(
     name: str,
 ) -> None:
     # a C++ exception first, the bytes there, then the filesystem failing the second look: that
-    # is the filesystem's, never a file found unusable (it used to escape as EvaluationFailed)
+    # is the filesystem's, never a file found unusable
     eio = OSError(errno.EIO, "Input/output error")
     failed = failing_twice(monkeypatch, where, name, unread(), unread(eio))
     with pytest.raises(InfrastructureLossError, match="Input/output error") as raised:
@@ -614,11 +614,11 @@ def test_an_edm4hep_reader_that_cannot_be_loaded_is_the_environment_s_never_a_fa
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
-def test_an_evaluator_whose_reader_cannot_be_loaded_is_lost_never_failed(
+def test_a_measurement_whose_reader_cannot_be_loaded_is_lost_never_failed(
     tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # k4opt's reader, which the evaluator reads with, cannot be loaded where it runs: the
-    # environment's failure, never the evaluator's verdict
+    # k4opt's reader, which the measurement reads with, cannot be loaded where it runs: the
+    # environment's failure, never the measurement's verdict
     stack.install(monkeypatch)
     probe(monkeypatch)
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
@@ -661,7 +661,7 @@ def reading(
     tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[EvaluationSession, Any]]:
     """A session whose stages and k4opt's own looks into their files pass, and a function that
-    has the EDM4hep reader fail the evaluator's own read, inside its ``measure()``, with what
+    has the EDM4hep reader fail the measurement's own read, inside its ``measure()``, with what
     it is given."""
     stack.install(monkeypatch)
     probe(monkeypatch)
@@ -677,10 +677,10 @@ def reading(
         yield opened, failing
 
 
-def test_an_evaluator_whose_read_the_filesystem_failed_is_lost_never_failed(
+def test_a_measurement_whose_read_the_filesystem_failed_is_lost_never_failed(
     tmp_path: Path, reading: tuple[EvaluationSession, Any]
 ) -> None:
-    # the stage made its file, k4opt looked into it, and the evaluator's own read of its events
+    # the stage made its file, k4opt looked into it, and the measurement's own read of its events
     # meets an I/O error: the filesystem's failure, never a verdict on the candidate
     opened, failing = reading
     failing(OSError(errno.EIO, "Input/output error"))
@@ -690,7 +690,7 @@ def test_an_evaluator_whose_read_the_filesystem_failed_is_lost_never_failed(
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
-def test_an_evaluator_whose_reader_failed_on_bytes_the_filesystem_cannot_give_is_lost(
+def test_a_measurement_whose_reader_failed_on_bytes_the_filesystem_cannot_give_is_lost(
     tmp_path: Path, reading: tuple[EvaluationSession, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # a C++ exception says no more: the file is read whole, as bytes, and the filesystem cannot
@@ -712,11 +712,11 @@ def test_an_evaluator_whose_reader_failed_on_bytes_the_filesystem_cannot_give_is
     assert not any((tmp_path / run / SUMMARY_NAME).exists() for run in "ab")
 
 
-def test_an_evaluator_whose_reader_failed_on_the_bytes_its_task_made_fails(
+def test_a_measurement_whose_reader_failed_on_the_bytes_its_task_made_fails(
     tmp_path: Path, reading: tuple[EvaluationSession, Any]
 ) -> None:
     # the filesystem gives the file as its task made it, and the reader cannot read it: the
-    # file is unusable, which its stage made, and the evaluation is recorded as failed
+    # file is unusable, which its stage made, and the measurement is recorded as failed
     opened, failing = reading
     failing(_CppException("cannot read basket"))
     outcome = evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
@@ -724,12 +724,12 @@ def test_an_evaluator_whose_reader_failed_on_the_bytes_its_task_made_fails(
     assert "cannot read basket" in json.dumps(verified(outcome))
 
 
-def test_an_evaluator_that_made_its_own_verdict_of_a_reader_the_filesystem_failed_is_lost(
+def test_a_measurement_that_made_its_own_verdict_of_a_reader_the_filesystem_failed_is_lost(
     tmp_path: Path,
 ) -> None:
-    # caught and raised again as the evaluator's own failure (or invalid result), from or while
+    # caught and raised again as the measurement's own failure (or invalid result), from or while
     # handling the reader's: the filesystem failed it all the same. Without the reader in its
-    # chain, a verdict is the evaluator's own
+    # chain, a verdict is the measurement's own
     from k4opt.errors import FileUnread
 
     path = tmp_path / "events.edm4hep.root"
@@ -742,7 +742,7 @@ def test_an_evaluator_that_made_its_own_verdict_of_a_reader_the_filesystem_faile
         return unread
 
     eio = OSError(errno.EIO, "Input/output error")
-    for verdict in (EvaluationFailed,):
+    for verdict in (MeasurementFailed,):
         own = verdict("no usable events")
         own.__cause__ = reader(eio)  # raise ... from exc
         with pytest.raises(InfrastructureLossError, match="Input/output error"):
@@ -751,14 +751,14 @@ def test_an_evaluator_that_made_its_own_verdict_of_a_reader_the_filesystem_faile
         own.__context__ = reader(eio)  # raised in its except clause
         with pytest.raises(InfrastructureLossError, match="Input/output error"):
             _files.unless_read_lost(own, "p", made_as)
-    _files.unless_read_lost(EvaluationFailed("resolution out of range"), "p", made_as)
+    _files.unless_read_lost(MeasurementFailed("resolution out of range"), "p", made_as)
     _files.unless_read_lost(reader(_CppException("bad basket")), "p", made_as)  # the file's
-    own = EvaluationFailed("no usable events")
+    own = MeasurementFailed("no usable events")
     own.__context__ = ReaderUnavailable("podio is not available")
     with pytest.raises(EnvironmentLossError, match="podio is not available"):
         _files.unless_read_lost(own, "p", made_as)
     # the reader itself found none of a file it was given, which is there again now: gone
-    # where it was read, never the file's (it used to stand as the evaluator's verdict)
+    # where it was read, never the file's, nor the measurement's verdict
     with pytest.raises(InfrastructureLossError, match="not there where it was read"):
         _files.unless_read_lost(reader(FileNotFoundError(errno.ENOENT, "none")), "p", made_as)
     with pytest.raises(InfrastructureLossError, match="not there where it was read"):
@@ -775,7 +775,7 @@ def test_an_evaluator_that_made_its_own_verdict_of_a_reader_the_filesystem_faile
         _files.inspected(path, none_there, given=True)
     with pytest.raises(InfrastructureLossError, match="not there where it is read"):
         _files.inspected(path, none_there, made_as[path])
-    with pytest.raises(EvaluationFailed):  # its stage's own output, made here: the stage's
+    with pytest.raises(MeasurementFailed):  # its stage's own output, made here: the stage's
         _files.inspected(path, none_there)
     path.unlink()  # went while it was read: the filesystem's, where it ran, never a verdict
     with pytest.raises(InfrastructureLossError, match="not there where it was read"):
@@ -788,7 +788,7 @@ def test_a_file_unread_keeps_its_path_where_it_is_sent() -> None:
     from k4opt.errors import FileUnread
 
     sent = pickle.loads(pickle.dumps(FileUnread("cannot read x", Path("/data/x.root"))))
-    assert isinstance(sent, EvaluationFailed) and sent.path == Path("/data/x.root")
+    assert isinstance(sent, MeasurementFailed) and sent.path == Path("/data/x.root")
     assert str(sent) == "cannot read x"
 
 
@@ -1095,21 +1095,21 @@ def test_whether_a_prepared_file_was_opened_unknown_where_it_ran_is_lost_never_f
 def test_an_artifact_whose_path_the_filesystem_cannot_resolve_is_lost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # the evaluator returned an artifact, a link that leads out of its directory; where it
+    # the measurement returned an artifact, a link that leads out of its directory; where it
     # leads cannot be looked at now. Resolved leniently, the failure said nothing: the link was
     # taken for the file, hashed and accepted. Resolved strictly, it is the filesystem's failure
-    from k4opt.errors import EvaluationContractError
-    from k4opt.execution.results import EvaluationResult
-    from k4opt.execution.tasks import evaluator_task
+    from k4opt.errors import ContractError
+    from k4opt.execution.results import MeasurementResult
+    from k4opt.execution.tasks import measurement_task
 
-    task = evaluator_task("plot")
+    task = measurement_task("plot")
     workdir, outside = tmp_path / "work", tmp_path / "outside.json"
     workdir.mkdir()
     outside.write_text("{}")
     link = workdir / "histogram.json"
     link.symlink_to(outside)
-    result = EvaluationResult.valid(artifacts={"histogram": link})
-    with pytest.raises(EvaluationContractError, match="is not in its own directory"):
+    result = MeasurementResult.valid(artifacts={"histogram": link})
+    with pytest.raises(ContractError, match="is not in its own directory"):
         _files.artifacts(task, result, workdir)  # where it leads is said: not its own
     with monkeypatch.context() as patched:
         _failing_at(patched, link, OSError(errno.EIO, "Input/output error"), "lstat")
@@ -1117,7 +1117,7 @@ def test_an_artifact_whose_path_the_filesystem_cannot_resolve_is_lost(
             _files.artifacts(task, result, workdir)
     link.unlink()
     link.symlink_to(tmp_path / "nothing")  # a link to nothing is no file it made
-    with pytest.raises(EvaluationContractError, match="is no file it can read"):
+    with pytest.raises(ContractError, match="is no file it can read"):
         _files.artifacts(task, result, workdir)
 
 

@@ -145,7 +145,7 @@ describe("what was measured beside the objectives", () => {
     expect(readResults(data).trials[0]?.limits[0]).toMatchObject({ bound: "max", limit: 1.1 });
   });
 
-  it("keeps what a trial measured that was not judged, and how the evaluation ended", () => {
+  it("keeps what a trial measured that was not judged, and how the measurement ended", () => {
     const data = copy();
     const [trial] = data.candidates;
     Object.assign(trial, { outcome: "invalid", objectives: [] });

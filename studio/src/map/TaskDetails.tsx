@@ -1,11 +1,11 @@
-// The details of a stage or an evaluator: how it is set up, and how often it ran in the whole study.
+// The details of a stage or a measurement: how it is set up, and how often it ran in the whole study.
 
 import { Fragment, type ReactNode, useState } from "react";
 import { Copy } from "../components/Copy";
 import { codeOf, linkToHub } from "../hub/link";
 import { follow, isPlain } from "../links";
 import { count } from "../results/format";
-import { evaluatorSays } from "./Cards";
+import { measurementSays } from "./Cards";
 import { GLYPHS, type Model, some, type Thing } from "./model";
 import { type Row, RowSection, Rows, shown } from "./Rows";
 import type { MapNode } from "./read";
@@ -97,17 +97,19 @@ function stageRows(model: Model, node: MapNode): Row[] {
   return rows;
 }
 
-/** How an evaluator is set up; `node` is the one of the sample chosen. */
-function evaluatorRows({ model, thing, things, node, onSelect, reader }: Props): Row[] {
-  const { evaluator } = thing;
-  if (evaluator === undefined) return [];
+/** How a measurement is set up; `node` is the one of the sample chosen. */
+function measurementRows({ model, thing, things, node, onSelect, reader }: Props): Row[] {
+  const { measurement } = thing;
+  if (measurement === undefined) return [];
   const settings = model.map.measurements.get(node.name ?? "")?.settings ?? {};
-  const metrics = model.metrics.get(evaluator.title) ?? [];
-  const source = model.sources.get(evaluator.title);
-  const named = model.classes.get(evaluator.title);
+  const metrics = model.metrics.get(measurement.title) ?? [];
+  const source = model.sources.get(measurement.title);
+  const named = model.classes.get(measurement.title);
   const shelf = reader?.shelf;
   const inHub =
-    source?.sha256 && named && shelf?.evaluators.get(codeOf(source.sha256, named, source.helpers));
+    source?.sha256 &&
+    named &&
+    shelf?.measurements.get(codeOf(source.sha256, named, source.helpers));
   const hub = inHub ? linkToHub({ key: inHub }) : null;
   const decides = model.map.edges
     .filter((e) => e.kind === "measures" && e.source === node.id)
@@ -115,9 +117,9 @@ function evaluatorRows({ model, thing, things, node, onSelect, reader }: Props):
   return [
     [
       "Reads",
-      evaluator.gathers > 0
-        ? evaluatorSays(model, evaluator).replace(/^reads /, "")
-        : shown(evaluator.reads),
+      measurement.gathers > 0
+        ? measurementSays(model, measurement).replace(/^reads /, "")
+        : shown(measurement.reads),
     ],
     ...Object.entries(settings).map(([name, value]): Row => [name, shown(value)]),
     [
@@ -148,7 +150,7 @@ function evaluatorRows({ model, thing, things, node, onSelect, reader }: Props):
     [
       "Role",
       node.required
-        ? evaluator.role === "required" && "required: without it a candidate is not valid"
+        ? measurement.role === "required" && "required: without it a candidate is not valid"
         : "it decides nothing: only recorded",
     ],
     [
@@ -222,7 +224,7 @@ export function TaskDetails(props: Props) {
   const host = model.map.nodes.get(node.inside ?? "");
   const runs = node.given === null && !host;
   const labels = thing.ids.map(taskOf);
-  const bad = thing.kind === "evaluator" ? "without a valid result" : "failed";
+  const bad = thing.kind === "measurement" ? "without a valid result" : "failed";
   const tally =
     reader && runs && node.level !== null && hasTrials(reader.levels, node.level)
       ? tallyOf(reader.levels, node.level, [taskOf(id)])
@@ -231,11 +233,11 @@ export function TaskDetails(props: Props) {
     ? `within ${host.name ?? "its stage"}, as part of each of its runs`
     : node.given !== null && "never: its output is a file";
   const rows = (
-    thing.kind === "evaluator" ? evaluatorRows({ ...props, node: own }) : stageRows(model, own)
+    thing.kind === "measurement" ? measurementRows({ ...props, node: own }) : stageRows(model, own)
   ).filter(
     ([, value]) => !(model.isSketch && typeof value === "string" && /\byours\b/.test(value)),
   );
-  const about = thing.evaluator && model.abouts.get(thing.evaluator.title);
+  const about = thing.measurement && model.abouts.get(thing.measurement.title);
   return (
     <>
       {about && <p className="about">{about}</p>}

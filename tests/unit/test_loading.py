@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from k4opt import _imports
-from k4opt.errors import CodeLoadError, EvaluationContractError, K4OptError
+from k4opt.errors import CodeLoadError, ContractError, K4OptError
 from k4opt.execution._measure import load_measurement
 from k4opt.usercode import changed_code, load_class, source_of
 from tests.support.common import git_checkout, requires_git
@@ -757,7 +757,7 @@ def test_a_file_that_fails_to_import_is_a_load_error_and_can_be_fixed(tmp_path: 
     broken.write_text(
         "from k4opt.errors import FileUnread\nraise FileUnread('boom')\n", encoding="utf-8"
     )
-    with pytest.raises(EvaluationContractError, match="FileUnread: boom"):
+    with pytest.raises(ContractError, match="FileUnread: boom"):
         load_measurement(f"{broken}:Good")
     broken.write_text(GOOD, encoding="utf-8")  # a failed import is not remembered
     assert load(f"{broken}:Good").name == "demo.good"

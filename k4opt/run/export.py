@@ -247,13 +247,13 @@ def _tasks(output: Path, line: Line) -> tuple[list[dict[str, Any]], dict[str, st
     found += [
         {
             "label": binding,
-            "kind": "evaluation",
+            "kind": "measurement",
             "status": part.get("status"),
             "seconds": part.get("elapsed_seconds"),
             "reused": False,
             "message": part.get("message"),
         }
-        for binding, part in summary.get("evaluations", {}).items()
+        for binding, part in summary.get("measurements", {}).items()
     ]
     return found, record
 

@@ -2,7 +2,7 @@
 sessions open on it, for the tests of what executes candidates.
 
 A description is a plain mapping in the shape of :meth:`ProblemSpec.to_dict` (``geometry``,
-``parameters``, ``samples``, ``evaluators``), with what tests leave out filled in: a stage's
+``parameters``, ``samples``, ``measurements``), with what tests leave out filled in: a stage's
 default executor, a stage target's or a stage input's only sample. Nothing is checked here: the
 study checker checks what a study asks for, and the engine what it runs.
 """
@@ -19,9 +19,9 @@ import yaml
 from k4opt.event_files import FILES
 from k4opt.execution.spec import (
     Destination,
-    EvaluatorSpec,
     FileDestination,
     GeometryDestination,
+    MeasurementSpec,
     Parameter,
     ProblemSpec,
     Reference,
@@ -47,7 +47,7 @@ def spec_of(problem: Given) -> ProblemSpec:
     if isinstance(problem, os.PathLike):
         problem = yaml.safe_load(Path(problem).read_text(encoding="utf-8"))
     assert isinstance(problem, Mapping)
-    known = {"name", "geometry", "parameters", "samples", "evaluators"}
+    known = {"name", "geometry", "parameters", "samples", "measurements"}
     assert problem.keys() <= known, f"unknown {list(problem.keys() - known)}"
     samples = {name: _sample(name, entry) for name, entry in problem.get("samples", {}).items()}
     geometry = problem["geometry"]
@@ -58,8 +58,9 @@ def spec_of(problem: Given) -> ProblemSpec:
         parameters=tuple(
             _parameter(name, entry, tuple(samples)) for name, entry in problem["parameters"].items()
         ),
-        evaluators=tuple(
-            _evaluator(name, entry, tuple(samples)) for name, entry in problem["evaluators"].items()
+        measurements=tuple(
+            _measurement(name, entry, tuple(samples))
+            for name, entry in problem["measurements"].items()
         ),
         samples=samples,
         name=problem.get("name"),
@@ -115,12 +116,12 @@ def _each(value: object) -> list[Any]:
 def _targets(targets: Mapping[str, Any], samples: tuple[str, ...]) -> tuple[Destination, ...]:
     """The destinations of ``targets``, by kind in the order of the kinds."""
     found: list[Destination] = []
-    for kind in ("geometry", *STAGE_TYPES, "evaluators"):
+    for kind in ("geometry", *STAGE_TYPES, "measurements"):
         if kind not in targets:
             continue
         if kind == "geometry":
             found += [GeometryDestination(each) for each in _each(targets[kind])]
-        elif kind == "evaluators":
+        elif kind == "measurements":
             found += [
                 SettingDestination(binding, setting)
                 for binding, settings in targets[kind].items()
@@ -137,14 +138,14 @@ def _targets(targets: Mapping[str, Any], samples: tuple[str, ...]) -> tuple[Dest
     return tuple(found)
 
 
-def _evaluator(name: str, entry: Mapping[str, Any], samples: tuple[str, ...]) -> EvaluatorSpec:
+def _measurement(name: str, entry: Mapping[str, Any], samples: tuple[str, ...]) -> MeasurementSpec:
     known = {"implementation", "inputs", "settings", "timeout"}
-    assert entry.keys() <= known, f"evaluators.{name}: unknown {list(entry.keys() - known)}"
+    assert entry.keys() <= known, f"measurements.{name}: unknown {list(entry.keys() - known)}"
     roles = {
         role: tuple(item for reference in _each(value) for item in _references(reference, samples))
         for role, value in entry.get("inputs", {}).items()
     }
-    return EvaluatorSpec(
+    return MeasurementSpec(
         name,
         settings=entry.get("settings", {}),
         roles=roles,
@@ -154,9 +155,9 @@ def _evaluator(name: str, entry: Mapping[str, Any], samples: tuple[str, ...]) ->
 
 
 def _references(reference: Mapping[str, Any], samples: tuple[str, ...]) -> list[Reference]:
-    """The items one reference of a role stands for: an evaluation, or the stage of each sample it
+    """The items one reference of a role stands for: a measurement, or the stage of each sample it
     names (every sample, if it names none)."""
-    if "evaluator" in reference:
-        return [Reference(evaluator=reference["evaluator"])]
+    if "measurement" in reference:
+        return [Reference(measurement=reference["measurement"])]
     named = reference.get("samples", [reference["sample"]] if "sample" in reference else samples)
     return [Reference(sample, stage=reference["stage"]) for sample in named]

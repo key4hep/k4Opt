@@ -1,4 +1,4 @@
-// The cards of the map: a parameter, the geometry, a pipeline of the tasks of a sample, an evaluator,
+// The cards of the map: a parameter, the geometry, a pipeline of the tasks of a sample, a measurement,
 // an objective, a constraint or a choice, and the frame of a pass. Each part that stands for nodes of
 // the map can be selected; what is not traced from the selection recedes.
 
@@ -23,12 +23,12 @@ import {
   bestOf,
   type End,
   type EndGroup,
-  type Evaluator,
   eventsOf,
   idsOfMember,
   idsOfStrip,
   isSame,
   type Loop,
+  type Measurement,
   type Model,
   type Param,
   type Pass,
@@ -71,7 +71,7 @@ const ICONS: Record<string, string> = {
   simulation:
     "M12 12h.01M20 12c0 2-3.6 3.6-8 3.6S4 14 4 12s3.6-3.6 8-3.6 8 1.6 8 3.6zM8 5.07c1.73-1 4.92 1.32 7.12 5.13s2.59 7.73.86 8.73-4.92-1.32-7.12-5.13S6.27 6.07 8 5.07z",
   reconstruction: "M4 18c3-1 4-12 8-12s5 8 8 8M4 12h3M17 7h3",
-  evaluator: "M4.5 16.5a8 8 0 1 1 15 0M12 14l3.5-4.5",
+  measurement: "M4.5 16.5a8 8 0 1 1 15 0M12 14l3.5-4.5",
   gather: "M4 5c5 0 5 7 9 7M4 19c5 0 5-7 9-7M4 12h16M17 9l3 3-3 3",
   check: "M5 12.5l4.5 4.5L19 7.5",
   limit: "M4 19h16M7 14h10M12 10V3M9 7l3 3 3-3",
@@ -311,7 +311,7 @@ export function GeometryCard() {
   );
 }
 
-/** The tasks of one sample, or of alike samples shown as one: its stages in a row, its evaluators at
+/** The tasks of one sample, or of alike samples shown as one: its stages in a row, its measurements at
  * the end, each a part of its own. */
 export function PipelineCard({ strip }: { strip: Strip }) {
   const { model, folds, fold, lit } = useLive();
@@ -364,9 +364,9 @@ export function PipelineCard({ strip }: { strip: Strip }) {
               </i>
             ))}
             <em>
-              {strip.evaluators.length === 1
-                ? strip.evaluators[0]?.title
-                : some(strip.evaluators.length, "evaluator")}
+              {strip.measurements.length === 1
+                ? strip.measurements[0]?.title
+                : some(strip.measurements.length, "measurement")}
             </em>
           </span>
         )}
@@ -411,16 +411,16 @@ export function PipelineCard({ strip }: { strip: Strip }) {
               );
             })}
             {lastStage &&
-              strip.evaluators.map((evaluator, i) => {
-                const from = strip.stages.find((s) => s.title === evaluator.reads) ?? lastStage;
+              strip.measurements.map((measurement, i) => {
+                const from = strip.stages.find((s) => s.title === measurement.reads) ?? lastStage;
                 const x0 = g.tileX(from.title) + 148;
                 const y0 = g.top + g.body / 2;
-                const y1 = g.evaluatorY(i) + g.evaluatorH / 2;
+                const y1 = g.measurementY(i) + g.measurementH / 2;
                 const d =
                   from === lastStage
-                    ? `M${x0} ${y0}C${x0 + 14} ${y0} ${g.evaluatorX - 14} ${y1} ${g.evaluatorX} ${y1}`
-                    : `M${x0 - 20} ${y0 + 38}V${g.top + g.body + 5}H${g.evaluatorX - 10}V${y1}H${g.evaluatorX}`;
-                return <path key={evaluator.key} d={d} />;
+                    ? `M${x0} ${y0}C${x0 + 14} ${y0} ${g.measurementX - 14} ${y1} ${g.measurementX} ${y1}`
+                    : `M${x0 - 20} ${y0 + 38}V${g.top + g.body + 5}H${g.measurementX - 10}V${y1}H${g.measurementX}`;
+                return <path key={measurement.key} d={d} />;
               })}
             {g.isOpen &&
               strip.members.map((member, i) => (
@@ -466,13 +466,18 @@ export function PipelineCard({ strip }: { strip: Strip }) {
               </Part>
             </div>
           ))}
-          {strip.evaluators.map((evaluator, i) => (
+          {strip.measurements.map((measurement, i) => (
             <div
-              key={evaluator.key}
+              key={measurement.key}
               className="at"
-              style={{ left: g.evaluatorX, top: g.evaluatorY(i), width: 200, height: g.evaluatorH }}
+              style={{
+                left: g.measurementX,
+                top: g.measurementY(i),
+                width: 200,
+                height: g.measurementH,
+              }}
             >
-              <EvaluatorPart evaluator={evaluator} />
+              <MeasurementPart measurement={measurement} />
             </div>
           ))}
           {g.isOpen &&
@@ -500,8 +505,8 @@ export function PipelineCard({ strip }: { strip: Strip }) {
                   {strip.stages.map((stage) => (
                     <i key={stage.key} style={{ left: g.tileX(stage.title) + 74 }} />
                   ))}
-                  {strip.evaluators.length > 0 && (
-                    <i className="evaluates" style={{ left: g.evaluatorX + 100 }} />
+                  {strip.measurements.length > 0 && (
+                    <i className="measures" style={{ left: g.measurementX + 100 }} />
                   )}
                 </Part>
               </div>
@@ -512,23 +517,23 @@ export function PipelineCard({ strip }: { strip: Strip }) {
   );
 }
 
-/** What an evaluator does, in a few words. */
-export function evaluatorSays(model: Model, evaluator: Evaluator): string {
-  if (evaluator.gathers > 0) {
-    const inputs = some(evaluator.gathers, evaluator.samples ? "sample" : "result");
-    if (model.isSketch) return `reads ${evaluator.roles.join(", ") || "results"}`;
-    return `reads ${inputs}${evaluator.roles.length ? ` as ${evaluator.roles.join(", ")}` : ""}`;
+/** What a measurement does, in a few words. */
+export function measurementSays(model: Model, measurement: Measurement): string {
+  if (measurement.gathers > 0) {
+    const inputs = some(measurement.gathers, measurement.samples ? "sample" : "result");
+    if (model.isSketch) return `reads ${measurement.roles.join(", ") || "results"}`;
+    return `reads ${inputs}${measurement.roles.length ? ` as ${measurement.roles.join(", ")}` : ""}`;
   }
-  if (evaluator.role === "diagnostic") return "decides nothing";
+  if (measurement.role === "diagnostic") return "decides nothing";
   if (
     !model.isSketch &&
-    evaluator.role === "required" &&
-    !evaluator.feeds &&
-    evaluator.node.sample !== null
+    measurement.role === "required" &&
+    !measurement.feeds &&
+    measurement.node.sample !== null
   )
     return "must succeed";
-  const metrics = model.metrics.get(evaluator.title)?.length ?? 0;
-  const implemented = model.classes.get(evaluator.title);
+  const metrics = model.metrics.get(measurement.title)?.length ?? 0;
+  const implemented = model.classes.get(measurement.title);
   if (metrics > 0) return `${implemented ? `${implemented}, ` : ""}${some(metrics, "metric")}`;
   return implemented ?? "no metric declared";
 }
@@ -550,31 +555,31 @@ export function Uses({ params }: { params: Param[] }) {
   );
 }
 
-export function EvaluatorPart({
-  evaluator,
+export function MeasurementPart({
+  measurement,
   className = "",
 }: {
-  evaluator: Evaluator;
+  measurement: Measurement;
   className?: string;
 }) {
   const { model, hasArrows } = useLive();
-  const says = evaluatorSays(model, evaluator);
+  const says = measurementSays(model, measurement);
   const pass = model.passes.find((p) =>
-    [...p.evaluators, ...p.strips.flatMap((s) => s.evaluators)].includes(evaluator),
+    [...p.measurements, ...p.strips.flatMap((s) => s.measurements)].includes(measurement),
   );
-  const uses = pass ? setBeside(model, pass, evaluator, hasArrows) : [];
+  const uses = pass ? setBeside(model, pass, measurement, hasArrows) : [];
   return (
     <Part
-      k={evaluator.key}
-      ids={evaluator.ids}
-      className={`evaluator ${className}`}
-      label={`Evaluator ${evaluator.title}, ${says}`}
+      k={measurement.key}
+      ids={measurement.ids}
+      className={`measurement ${className}`}
+      label={`Measurement ${measurement.title}, ${says}`}
     >
-      <span className="icon" data-role={evaluator.role}>
-        <MapIcon name={evaluator.gathers ? "gather" : "evaluator"} />
+      <span className="icon" data-role={measurement.role}>
+        <MapIcon name={measurement.gathers ? "gather" : "measurement"} />
       </span>
       <div>
-        <b>{evaluator.title}</b>
+        <b>{measurement.title}</b>
         <small>{says}</small>
         <Uses params={uses} />
       </div>
@@ -872,9 +877,9 @@ export function FoldedPass({ pass }: { pass: Pass }) {
   const { fold, lit } = useLive();
   const [first] = pass.ends;
   const samples = pass.strips.reduce((n, strip) => n + strip.members.length, 0);
-  const evaluators = pass.strips.reduce(
-    (n, strip) => n + strip.evaluators.length,
-    pass.evaluators.length,
+  const measurements = pass.strips.reduce(
+    (n, strip) => n + strip.measurements.length,
+    pass.measurements.length,
   );
   return (
     <button
@@ -894,7 +899,7 @@ export function FoldedPass({ pass }: { pass: Pass }) {
       </div>
       <ul>
         <li>{some(samples, "sample")}</li>
-        <li>{some(evaluators, "evaluator")}</li>
+        <li>{some(measurements, "measurement")}</li>
         {first && (
           <li>
             {first.kind === "choice"

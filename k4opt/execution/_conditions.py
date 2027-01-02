@@ -229,7 +229,7 @@ class StageContext:
 class StageOutcome:
     """What a stage left behind: its named outputs, its files and how it ran.
 
-    ``outputs`` holds what later stages and evaluators read (``events``); ``artifacts`` the other
+    ``outputs`` holds what later stages and measurements read (``events``); ``artifacts`` the other
     files (logs, the command), never an output. ``error`` is ``None`` only if the stage did what
     it should; otherwise it says what failed. ``peak_memory_bytes`` is that of the program it ran
     (:attr:`~k4opt.ddsim.SimulationRun.peak_memory_bytes`), ``None`` if it ran none or it is not

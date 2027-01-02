@@ -113,7 +113,7 @@ def test_a_task_run_again_in_a_copied_workspace_leaves_the_same_portable_outcome
         {a.ref: stat_of(copy_dir / a.path) for a in spec.watched},
         Tree.of(accepted(copy_dir, "geometry")).stats,
     )
-    bound = dict(session._binding.evaluations)[spec.task.id]
+    bound = dict(session._binding.measurement_tasks)[spec.task.id]
     again, observed_again = execute_task(session._context, spec, copy_dir, seen, bound)
     untimed = {"elapsed_seconds": None, "call_seconds": None, "memory": None}
     # its status, measurements, files by reference, bytes and hashes; never its times or the
@@ -146,7 +146,7 @@ def test_files_another_machine_sees_with_other_stats_are_the_same_files_by_their
     simulation_spec, simulation_seen = seen_by["zz/simulation"]
     yields_spec, yields_seen = seen_by["yields.zz"]
     assert simulation_spec.tree is not None and simulation_seen.hashes  # it reads the geometry
-    assert yields_spec.watched  # and the evaluation, the simulation's output
+    assert yields_spec.watched  # and the measurement, the simulation's output
     for spec, seen in ((simulation_spec, simulation_seen), (yields_spec, yields_seen)):
         assert reads(spec, tmp_path / "a", seen) == ([], [])
         assert reads(spec, copy_dir, seen) == ([], [])

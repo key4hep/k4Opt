@@ -13,7 +13,7 @@ export const KINDS: Record<Kind, { one: string; many: string; about: string }> =
     about: "What can vary in a detector, and how it is measured",
   },
   samples: { one: "Samples", many: "Samples", about: "Particles to simulate" },
-  evaluator: { one: "Measurement", many: "Measurements", about: "Classes that measure a design" },
+  measurement: { one: "Measurement", many: "Measurements", about: "Classes that measure a design" },
 };
 
 const distinct = <T>(items: T[]) => [...new Set(items)];

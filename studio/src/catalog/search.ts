@@ -33,10 +33,10 @@ export const FACETS = {
     all: "problems",
     of: ({ problem }: Entry) => (problem === null ? [] : [problem]),
   },
-  evaluator: {
+  measurement: {
     called: "Measurement",
     all: "measurements",
-    of: (entry: Entry) => distinct(entry.evaluators.map((e) => e.class)),
+    of: (entry: Entry) => distinct(entry.measurements.map((e) => e.class)),
   },
   strategy: { called: "Strategy", all: "strategies", of: strategiesOf },
   file: { called: "Shared file", all: "shared files", of: (entry: Entry) => entry.files },
@@ -94,7 +94,7 @@ export function indexed(entry: Entry): Indexed {
   const { detector, samples, parameters, objectives, constraints } = entry;
   const blocks: [kind: string, called: string, also?: string][] = [
     ...(entry.problem === null ? [] : [["Problem", entry.problem] as [string, string]]),
-    ...entry.evaluators.map((e): [string, string, string] => ["Measurement", e.class, e.binding]),
+    ...entry.measurements.map((e): [string, string, string] => ["Measurement", e.class, e.binding]),
     // k4opt's use of Optuna is its TPE sampler, a Bayesian method
     ...strategiesOf(entry).map((name): [string, string, string] => [
       "Strategy",

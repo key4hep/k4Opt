@@ -212,11 +212,11 @@ def test_an_attempt_nobody_accepted_changes_no_record_and_is_never_reused(
     assert os.path.exists(tmp_path / "a" / reused["path"])
 
 
-PROBED = "evaluators/p"
+PROBED = "measurements/p"
 
 
 class Delivers(Jobs):
-    """:class:`Jobs` that, for the evaluation ``p``, delivers ``outcome`` as what its job left
+    """:class:`Jobs` that, for the measurement ``p``, delivers ``outcome`` as what its job left
     instead of running it (a batch system that hands back the wrong job's file), changed by
     ``forge`` first."""
 
@@ -282,12 +282,12 @@ def test_a_measurement_that_fails_where_a_job_ran_fails_in_the_record(
     failed = outcome.candidate.record("p").result
     assert failed.status == "failed" and "ValueError: no measurement here" in (failed.message or "")
     # with the traceback the job wrote, in the log of the measurement
-    log = tmp_path / "a" / verified(outcome)["evaluations"]["p"]["log"]
+    log = tmp_path / "a" / verified(outcome)["measurements"]["p"]["log"]
     assert "measured.py" in log.read_text()
 
 
 class Written(Jobs):
-    """:class:`Jobs` that writes the job of the evaluation ``p`` (``written``) and stops its
+    """:class:`Jobs` that writes the job of the measurement ``p`` (``written``) and stops its
     candidate there, leaving the job for the test to run as a batch system would."""
 
     written: Path | None = None
@@ -378,7 +378,7 @@ def test_a_job_that_cannot_claim_its_attempt_writes_nothing(
 ) -> None:
     # the filesystem fails the claim (EOS answers a link with EIO, and cannot be looked at):
     # another execution may hold it. This one holds nothing of the attempt, so it must not
-    # write its outcome either: it used to, giving up the attempt of the execution that ran
+    # write its outcome either, which would give up the attempt of the execution that ran
     from k4opt.execution.batch import _job
     from k4opt.execution.batch._job import UNCLAIMED, run_job
     from k4opt.execution.errors import UnfencedLossError
@@ -406,7 +406,7 @@ def test_a_job_whose_attempt_is_given_up_as_it_starts_runs_nothing(
 ) -> None:
     # the coordinator gives the attempt up after the job looked for its outcome and before it
     # claimed (it was reading the session's file): the job looks again once the claim is its
-    # own, and stops. It used to run the task for nothing
+    # own, and stops, without running the task for nothing
     from k4opt.execution._attempts import abandon
     from k4opt.execution.batch import _job
     from k4opt.execution.errors import LostError

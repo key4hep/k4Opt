@@ -1,6 +1,6 @@
 """A candidate evaluated for a judging (a study's level below its top, say) is judged by its
-criteria: the tasks its required evaluators read are required, it says what it was judged by, and a
-reader judges it by that alone."""
+criteria: the tasks its required measurements read are required, it says what it was judged by,
+and a reader judges it by that alone."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.errors import EvaluationContractError
+from k4opt.errors import ContractError
 from k4opt.execution import EvaluationSession, Rejected, RunOutcome, RunRequest, _stages
 from k4opt.execution.errors import CandidateError
 from k4opt.execution.spec import Criteria
@@ -33,10 +33,10 @@ def nested_file(problem_file: Path) -> Path:
     which its top does not require; ``test.trade_off`` is invalid below 0.5."""
     doc = yaml.safe_load(problem_file.read_text())
     doc["parameters"]["x"] = {
-        "targets": {"evaluators": {"test.trade_off": "given"}},
+        "targets": {"measurements": {"test.trade_off": "given"}},
     }
-    doc["evaluators"]["test.trade_off"] = entry("TradeOff")
-    del doc["evaluators"]["test.trade_off"]["settings"]["given"]
+    doc["measurements"]["test.trade_off"] = entry("TradeOff")
+    del doc["measurements"]["test.trade_off"]["settings"]["given"]
     problem_file.write_text(yaml.safe_dump(doc))
     return problem_file
 
@@ -47,7 +47,7 @@ def x(value: float) -> str:
 
 
 def below(binding: str = "test.trade_off") -> Judging:
-    """What a level below the top of a study judges by: the evaluator ``binding``, required,
+    """What a level below the top of a study judges by: the measurement ``binding``, required,
     without diagnostics."""
     return Judging(Criteria((binding,)), diagnostics=False)
 
@@ -78,11 +78,11 @@ def test_each_judging_requires_names_and_judges_its_own_criteria(
     assert "test.trade_off" not in top["required"] and "test.trade_off" in inner["required"]
     assert "test.cell_count" in top["required"]
     assert "test.cell_count" not in inner["required"]
-    # the top runs every evaluation, a diagnostic too; a level below only what its criteria
+    # the top runs every measurement, a diagnostic too; a level below only what its criteria
     # read: here nothing of the sample, so it simulates nothing
-    assert top["evaluations"]["test.trade_off"]["status"] == "valid"
+    assert top["measurements"]["test.trade_off"]["status"] == "valid"
     assert inner["samples"]["gamma"] == {"stages": {}}
-    assert list(inner["evaluations"]) == ["test.trade_off"]
+    assert list(inner["measurements"]) == ["test.trade_off"]
     assert len(fake.calls) == 1
 
 
@@ -161,15 +161,15 @@ def test_candidates_of_two_judgings_in_one_evaluation_share_their_stages(
     top, inner = (ended[name].summary for name in ("top", "inner"))
     assert len(fake.calls) == 1  # one simulation: the stages do not depend on the judging
     assert inner["samples"]["gamma"]["stages"]["simulation"]["reused"]["record"] == top["id"]
-    assert list(top["evaluations"]) == ["test.trade_off", "test.cell_count"]
-    assert list(inner["evaluations"]) == ["test.cell_count"]
+    assert list(top["measurements"]) == ["test.trade_off", "test.cell_count"]
+    assert list(inner["measurements"]) == ["test.cell_count"]
 
 
 def test_a_candidate_is_rejected_for_the_judgings_that_require_its_rejecter(
     tmp_path: Path, nested_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     doc = yaml.safe_load(nested_file.read_text())
-    doc["evaluators"]["test.candidate_check"] = entry("Checked", given={"x": 0.3, "rejects": 0.3})
+    doc["measurements"]["test.candidate_check"] = entry("Checked", given={"x": 0.3, "rejects": 0.3})
     nested_file.write_text(yaml.safe_dump(doc))
     checked = below("test.candidate_check")
     candidate = {RADIUS: 450.0, "x": x(0.3)}
@@ -188,7 +188,7 @@ def test_a_stage_a_judging_does_not_run_is_not_checked_for_its_candidates(
     tmp_path: Path, nested_file: Path, fake: simulation.FakeDdsim, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse(context: object, given: object) -> None:
-        raise EvaluationContractError("this simulation cannot run")
+        raise ContractError("this simulation cannot run")
 
     inner_judging = below()
     with open_spec(
@@ -207,7 +207,7 @@ def test_a_stage_a_judging_does_not_run_is_not_checked_for_its_candidates(
             judging=inner_judging,
         )
         assert isinstance(inner, RunOutcome) and inner.candidate.status == "valid"
-        with pytest.raises(EvaluationContractError, match="this simulation cannot run"):
+        with pytest.raises(ContractError, match="this simulation cannot run"):
             evaluate_in(
                 session, {RADIUS: 450.0, "x": x(0.8)}, tmp_path / "top", statistics(session.spec)
             )

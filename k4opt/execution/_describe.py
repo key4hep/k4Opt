@@ -3,7 +3,7 @@
 :func:`describe` turns a planned task of a prepared candidate into the
 :class:`~k4opt.execution._tasks.TaskSpec` a backend executes: the files the task is given, named in
 the candidate's workspace, what it checks of the files its reads made, the stages of its sample as
-the candidate configures them, the request of an evaluation (with what each of its roles reads),
+the candidate configures them, the request of a measurement (with what each of its roles reads),
 how many processors it keeps busy and how long it may run. :func:`seen` is the stats taken of
 those files where they were made, handed along with the description.
 """
@@ -25,7 +25,7 @@ from k4opt.execution._tasks import (
     Workspace,
 )
 from k4opt.execution.results import Artifact, RoleInput
-from k4opt.execution.spec import EvaluatorSpec, Reference
+from k4opt.execution.spec import MeasurementSpec, Reference
 from k4opt.execution.stages import stage_output
 from k4opt.execution.tasks import GEOMETRY, Kind, Task, TaskId, reference_task
 from k4opt.frozen import FrozenMap
@@ -43,9 +43,9 @@ def _inputs(reads: Mapping[TaskId, TaskResult], root: Path | None) -> dict[str, 
 
 
 def _role_inputs(
-    entry: EvaluatorSpec, reads: Mapping[TaskId, TaskResult], root: Path | None
+    entry: MeasurementSpec, reads: Mapping[TaskId, TaskResult], root: Path | None
 ) -> dict[str, tuple[RoleInput, ...]]:
-    """What each role of an evaluation reads, from the results of the tasks it reads, its files
+    """What each role of a measurement reads, from the results of the tasks it reads, its files
     named in the candidate's workspace."""
     return {
         role: tuple(_role_input(item, reads[reference_task(item)], root) for item in items)
@@ -54,11 +54,11 @@ def _role_inputs(
 
 
 def _role_input(item: Reference, result: TaskResult, root: Path | None) -> RoleInput:
-    """One item of a role, from the result of its task, which succeeded: an evaluation with what
+    """One item of a role, from the result of its task, which succeeded: a measurement with what
     it made, or a stage with its file."""
-    if item.evaluator is not None:
+    if item.measurement is not None:
         return RoleInput(
-            binding=item.evaluator,
+            binding=item.measurement,
             artifacts={
                 name: portable_artifact(artifact, root) for name, artifact in result.made.items()
             },
@@ -97,7 +97,7 @@ def describe(
     """The description of ``task`` of a candidate ``prepared`` to run in ``workspace``, from the
     ``results`` of the tasks it reads and what is ``observed`` of the files they made, and how the
     ``geometry`` is made. It may run as long as
-    the problem says: the ``timeout`` of its stage or evaluator
+    the problem says: the ``timeout`` of its stage or measurement
     (:data:`~k4opt.execution._tasks.GEOMETRY_TIMEOUT` for the geometry). A task that writes
     files runs as ``attempt`` (:mod:`k4opt.execution._attempts`)."""
     root = workspace.root
@@ -155,7 +155,7 @@ def describe(
 
 
 def _limit(own: float | None) -> float | None:
-    """The time limit of a stage or an evaluation: its own ``timeout``, if any."""
+    """The time limit of a stage or a measurement: its own ``timeout``, if any."""
     return None if own is None else float(own)
 
 

@@ -91,7 +91,7 @@ describe("the map k4opt writes", () => {
     expect(strip?.stages.map((s) => [s.title, s.by, s.planned])).toEqual([
       ["simulation", "ddsim", "every candidate"],
     ]);
-    expect(strip?.evaluators.map((e) => [e.title, e.ids])).toEqual([
+    expect(strip?.measurements.map((e) => [e.title, e.ids])).toEqual([
       ["hits", ["0/hits.1", "0/hits.2"]],
     ]);
     expect(model.params.map((p) => [p.name, p.level, p.sets])).toEqual([
@@ -299,7 +299,7 @@ describe("a map laid out", () => {
       const { samples: held } = data.map;
       const [first = ""] = Object.keys(held);
       const own = data.map.nodes.filter(
-        (n: Any) => n.sample === first && ["stage", "evaluator"].includes(n.kind),
+        (n: Any) => n.sample === first && ["stage", "measurement"].includes(n.kind),
       );
       const ids = new Set(own.map((n: Any) => n.id));
       const inner = data.map.edges.filter((e: Any) => ids.has(e.target));
@@ -498,7 +498,7 @@ describe("alike samples", () => {
   it("are drawn one by one where the map says they differ in anything", () => {
     for (const change of [
       (node: Any) => {
-        if (node.kind === "evaluator") node.required = false;
+        if (node.kind === "measurement") node.required = false;
       },
       (node: Any) => {
         if (node.kind === "stage" && node.name === "simulation") node.given = "file";
@@ -554,7 +554,7 @@ describe("what a part depends on", () => {
     const things = thingsOf(model);
     expect(thingOf(things, "0/gamma/simulation")?.title).toBe("simulation");
     expect(thingOf(things, "0/gamma/generation")?.title).toBe("generation, within simulation");
-    expect(thingOf(things, "0/gamma/test.cell_count")?.kind).toBe("evaluator");
+    expect(thingOf(things, "0/gamma/test.cell_count")?.kind).toBe("measurement");
     expect(thingOf(things, "0/geometry")?.kind).toBe("geometry");
   });
 });
@@ -863,17 +863,20 @@ describe("a parameter beside the geometry", () => {
     expect(wires.map((w) => w.pairs.every(([, b]) => b.endsWith("/geometry")))).toEqual([true]);
   });
 
-  it("is named by the evaluators it sets as well", () => {
+  it("is named by the measurements it sets as well", () => {
     const model = modelOf(nestedStudy);
     const set = model.map.edges
       .filter((e) => e.kind === "sets" && e.parameter === "radius")
       .map((e) => e.target);
     let count = 0;
     for (const pass of model.passes)
-      for (const evaluator of [...pass.evaluators, ...pass.strips.flatMap((s) => s.evaluators)])
-        if (evaluator.ids.some((id) => set.includes(id))) {
+      for (const measurement of [
+        ...pass.measurements,
+        ...pass.strips.flatMap((s) => s.measurements),
+      ])
+        if (measurement.ids.some((id) => set.includes(id))) {
           count += 1;
-          expect(setBeside(model, pass, evaluator).map((p) => p.name)).toContain("radius");
+          expect(setBeside(model, pass, measurement).map((p) => p.name)).toContain("radius");
         }
     expect(count).toBeGreaterThan(0);
   });
@@ -904,8 +907,8 @@ describe("what a parameter sets", () => {
     const found = new Map<string, string>();
     for (const pass of model.passes)
       for (const part of [
-        ...pass.strips.flatMap((s) => [...s.stages, ...s.evaluators]),
-        ...pass.evaluators,
+        ...pass.strips.flatMap((s) => [...s.stages, ...s.measurements]),
+        ...pass.measurements,
       ]) {
         const isMarked = setBeside(model, pass, part).includes(param);
         const isPointed = arrowEnds(model, pass, param).includes(part.key);
@@ -935,8 +938,8 @@ describe("what a parameter sets", () => {
           .map((id) => model.map.nodes.get(id)?.inside ?? id);
         const parts = model.passes
           .flatMap((p) => [
-            ...p.evaluators,
-            ...p.strips.flatMap((s) => [...s.stages, ...s.evaluators]),
+            ...p.measurements,
+            ...p.strips.flatMap((s) => [...s.stages, ...s.measurements]),
           ])
           .filter((part) => part.ids.some((id) => tasks.includes(id)));
         expect(Object.keys(shown(model, param.name)).sort()).toEqual(
@@ -946,7 +949,7 @@ describe("what a parameter sets", () => {
     }
   });
 
-  it("is said of an evaluator also where the parameter is fixed", () => {
+  it("is said of a measurement also where the parameter is fixed", () => {
     const data: Any = structuredClone(grid);
     Object.assign(parameterOf(data, "ecal_cell_size"), { role: "fixed", values: null, value: 5 });
     data.map.levels[0].searches = ["ecal_mip_threshold"];
@@ -956,7 +959,7 @@ describe("what a parameter sets", () => {
     expect(shown(model, "ecal_cell_size")).toEqual({ "0/readout": "marked" });
   });
 
-  it("is said of an evaluator beside the stage the arrow goes to", () => {
+  it("is said of a measurement beside the stage the arrow goes to", () => {
     const data: Any = structuredClone(grid);
     set(data, "ecal_mip_threshold", "0/readout");
     set(data, "ecal_mip_threshold", "0/pi0_50gev/pi0");
@@ -1012,7 +1015,7 @@ describe("what a parameter sets", () => {
     if (!strip || !loose) throw new Error("no cards");
     const spans: Record<string, [number, number]> = {
       "0/pi0_50gev/reconstruction": [strip.x + g.tileX("reconstruction"), 148],
-      "0/pi0_50gev/pi0": [strip.x + g.evaluatorX, 200],
+      "0/pi0_50gev/pi0": [strip.x + g.measurementX, 200],
     };
     for (const target of targets) {
       const ends = deck.wires
@@ -1036,7 +1039,7 @@ describe("what a parameter sets", () => {
     }
   });
 
-  it("is pointed at past the evaluators above it in a sample, not across them", () => {
+  it("is pointed at past the measurements above it in a sample, not across them", () => {
     const targets = ["0/pi0_50gev/low", "0/pi0_50gev/middle", "0/pi0_50gev/pi0"];
     // a parameter for each, two for the lowest; also in a sample of one stage, whose card is narrow
     for (const stages of [2, 1]) {
@@ -1071,7 +1074,7 @@ describe("what a parameter sets", () => {
       if (box?.kind !== "pipeline") throw new Error("no sample");
       const g = pipeOf(model, box.strip, stageNamesOf(model), NO_FOLDS, runWidth(model));
       expect(box.strip.stages).toHaveLength(stages);
-      expect(box.strip.evaluators).toHaveLength(3);
+      expect(box.strip.measurements).toHaveLength(3);
       const wires = deck.wires.filter((w) => w.pairs.some(([a]) => a.startsWith("parameter:cut_")));
       expect(wires).toHaveLength(4);
       for (const wire of wires) {
@@ -1083,9 +1086,9 @@ describe("what a parameter sets", () => {
               [numbers[0] ?? 0, numbers[2] ?? 0],
             ]
           : numbers.flatMap((x, i) => (i % 2 ? [] : [[x, numbers[i + 1] ?? 0]]));
-        box.strip.evaluators.forEach((evaluator, i) => {
-          const [left, top] = [box.x + g.evaluatorX, box.y + g.evaluatorY(i)];
-          const [right, bottom] = [left + 200, top + g.evaluatorH];
+        box.strip.measurements.forEach((measurement, i) => {
+          const [left, top] = [box.x + g.measurementX, box.y + g.measurementY(i)];
+          const [right, bottom] = [left + 200, top + g.measurementH];
           points.slice(1).forEach(([x1, y1], k) => {
             const [x0, y0] = points[k] ?? [0, 0];
             const isApart =
@@ -1093,11 +1096,11 @@ describe("what a parameter sets", () => {
               Math.min(x0, x1) >= right ||
               Math.max(y0, y1) <= top ||
               Math.min(y0, y1) >= bottom;
-            expect(isApart, `${wire.key} across ${evaluator.key}`).toBe(true);
+            expect(isApart, `${wire.key} across ${measurement.key}`).toBe(true);
           });
           // its arrow ends on the edge of the one it sets
           const [x, y] = wire.end;
-          if (wire.pairs.some(([, id]) => evaluator.ids.includes(id)))
+          if (wire.pairs.some(([, id]) => measurement.ids.includes(id)))
             expect(x === left || y === top).toBe(true);
         });
         // clear of the tiles beside them
@@ -1131,7 +1134,7 @@ describe("what a parameter sets", () => {
     expect(shown(modelOf(data), "ecal_mip_threshold")["0/pi0_50gev/simulation"]).toBe("arrow");
   });
 
-  it("gives an evaluator the room to name it", () => {
+  it("gives a measurement the room to name it", () => {
     const data: Any = structuredClone(grid);
     const strip = (d: Any) =>
       layDeck(modelOf(d), NO_FOLDS).boxes.find((b) => b.kind === "pipeline");
@@ -1226,7 +1229,7 @@ describe("what a sample depends on and influences", () => {
       linksOf(model, things, sample, "up")
         .map((l) => l.other.kind)
         .sort(),
-    ).toEqual(["geometry", "parameter"]); // the cluster size sets its evaluator
+    ).toEqual(["geometry", "parameter"]); // the cluster size sets its measurement
   });
 
   it("says every thing one parameter sets of a part", () => {
@@ -1251,7 +1254,7 @@ describe("what a sample depends on and influences", () => {
   it("names a stage by its sample where its pass runs several", () => {
     const model = modelOf(
       twin((node) => {
-        if (node.kind === "evaluator") node.required = false;
+        if (node.kind === "measurement") node.required = false;
       }),
     );
     const things = thingsOf(model);
@@ -1494,12 +1497,12 @@ describe("alike samples defined otherwise but for their energy", () => {
   });
 });
 
-describe("an evaluator that combines others", () => {
+describe("a measurement that combines others", () => {
   it("counts every input it reads, also one another path implies", () => {
     const data: Any = structuredClone(nestedStudy);
     data.map.nodes.push({
       id: "0/combined",
-      kind: "evaluator",
+      kind: "measurement",
       level: 0,
       name: "combined",
       fresh: 0,
@@ -1516,19 +1519,19 @@ describe("an evaluator that combines others", () => {
     );
     const combined = modelOf(data)
       .passes.at(-1)
-      ?.evaluators.find((e) => e.key === "0/combined");
+      ?.measurements.find((e) => e.key === "0/combined");
     expect([combined?.gathers, combined?.roles]).toEqual([2, ["raw", "summary"]]);
     // of a sample itself and of a result: "2 results"; of samples alone, "samples"
     expect(combined?.samples).toBe(false);
   });
 });
 
-describe("evaluators that combine others in turn", () => {
+describe("measurements that combine others in turn", () => {
   const data: Any = structuredClone(nestedStudy);
   const combined = (name: string, reads: string[]) => {
     data.map.nodes.push({
       id: `0/${name}`,
-      kind: "evaluator",
+      kind: "measurement",
       level: 0,
       name,
       fresh: 0,

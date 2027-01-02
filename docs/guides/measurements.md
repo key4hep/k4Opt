@@ -80,7 +80,7 @@ If something is wrong, say what:
 - `raise ValueError("the fit did not converge")`: the measurement failed. Any exception does this.
 
 An error of Python counts as `failed`, and the message says where it happened. What the class printed is in
-`evaluator.log`, below `evaluators/<measurement>/` in the directory of the candidate.
+`measurement.log`, below `measurements/<measurement>/` in the directory of the candidate.
 
 ## A curve
 

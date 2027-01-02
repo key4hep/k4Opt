@@ -30,7 +30,7 @@ export interface Offered extends Value {
 }
 
 /** What is offered before a word is typed, in this order. */
-const FIRST: Facet[] = ["detector", "sample", "evaluator", "parameter"];
+const FIRST: Facet[] = ["detector", "sample", "measurement", "parameter"];
 const MOST = 8;
 const MOST_OF_SEVERAL = 3;
 const MOST_STUDIES = 3;

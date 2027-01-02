@@ -3,7 +3,7 @@
 What a task does is the same wherever it runs: in the process that coordinates the candidates,
 in a worker process of the same machine, or (later) in a batch job. :func:`execute_task` is that
 work, for each kind of task: it materializes the candidate's geometry, makes a stage of a sample
-(:func:`~k4opt.execution._stages.make_stage`), or calls an evaluator and checks what it returned.
+(:func:`~k4opt.execution._stages.make_stage`), or calls a measurement and checks what it returned.
 It reads nothing of the session that coordinates it: whatever it needs comes in the description
 of the task (:mod:`k4opt.execution._tasks`), the root of the candidate's workspace on the
 machine that runs it and the :class:`~k4opt.execution._tasks.Observations` taken of the files
@@ -19,7 +19,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from k4opt.errors import MACHINE, EvaluationContractError, Verdict, exists, is_dir
+from k4opt.errors import MACHINE, ContractError, Verdict, exists, is_dir
 from k4opt.execution._conditions import StageOutcome
 from k4opt.execution._files import (
     Made,
@@ -53,7 +53,13 @@ from k4opt.execution.errors import (
     UnfencedLossError,
     as_loss,
 )
-from k4opt.execution.results import Artifact, EvaluationRequest, EvaluationResult, RoleInput, Status
+from k4opt.execution.results import (
+    Artifact,
+    MeasurementRequest,
+    MeasurementResult,
+    RoleInput,
+    Status,
+)
 from k4opt.execution.stages import stage_output
 from k4opt.execution.tasks import GEOMETRY, Kind, TaskId
 from k4opt.frozen import Json, thaw
@@ -66,8 +72,8 @@ from k4opt.software.observe import covered, identity, observe
 from k4opt.software.reads import Opened, below, inputs, reading
 from k4opt.usercode import code_of, imported_elsewhere, read_at_import
 
-LOG_NAME = "evaluator.log"
-"""The file in an evaluation's own directory that holds what its measurement prints."""
+LOG_NAME = "measurement.log"
+"""The file in a measurement's own directory that holds what its class prints."""
 
 
 def candidate_externals(
@@ -109,12 +115,12 @@ def execute_task(
     (``None``: the candidate has no directory, so no task of it writes).
 
     ``seen`` holds the stats taken of the files the task's reads made, which it checks before and
-    after it runs. An evaluation creates its one instance of the measurement class ``bound`` to
+    after it runs. A measurement creates its one instance of the measurement class ``bound`` to
     it and calls it, both within ``output`` of its own directory if given (a worker process
     points the measurement's output at a log there), so that creating it counts as the task's
     work. Returns what the task left behind and the stats of what it made. Raises what the work
     of the task raises: a geometry that cannot be made, or an
-    :class:`~k4opt.errors.EvaluationContractError` for a result that breaks the evaluation
+    :class:`~k4opt.errors.ContractError` for a result that breaks the contract
     contract. The outcome holds the time and the peak memory of this process while it did the
     task, the creation of its instance included, and the peak memory of the program a stage ran.
     """
@@ -162,12 +168,12 @@ def _run_task(
     began: float,
 ) -> tuple[TaskOutcome, Observations]:
     kind = spec.task.id.kind
-    if kind is Kind.EVALUATOR:
-        # an evaluator's own errors are its own, an OSError too: only k4opt's work around its
+    if kind is Kind.MEASUREMENT:
+        # a measurement's own errors are its own, an OSError too: only k4opt's work around its
         # call (the files it reads checked and looked into, its directory and its log, what it
         # returned hashed) is told from it there, each where it is done
         assert bound is not None
-        return _evaluation(context, spec, root, seen, bound, began, output)
+        return _measurement(context, spec, root, seen, bound, began, output)
     try:
         if kind is Kind.GEOMETRY:
             return _geometry(context, spec, root, began)
@@ -336,7 +342,7 @@ def reads(spec: TaskSpec, root: Path | None, seen: Observations) -> tuple[list[s
 
 def _given(spec: TaskSpec, root: Path | None) -> list[tuple[str, Path]]:
     """What a task is given to read, each named as a message names it: its inputs (made by a
-    task), and what every item of each role of an evaluation reads (several samples may fill one
+    task), and what every item of each role of a measurement reads (several samples may fill one
     role). Each of them once, however many times it is given."""
     given = [(f"its input {name}", path) for name, path in _inputs(spec, root).items()]
     for role, items in spec.roles.items():
@@ -518,7 +524,7 @@ def _stage(
     ), Observations(made=stats)
 
 
-def _evaluation(
+def _measurement(
     context: SessionContext,
     spec: TaskSpec,
     root: Path | None,
@@ -530,7 +536,7 @@ def _evaluation(
     """A measurement created and called once on the files the task reads, which all succeeded,
     and the artifacts it made, hashed once, when it returns.
 
-    An evaluation that reads a file that changed since its task made it gets a ``failed`` result
+    A measurement that reads a file that changed since its task made it gets a ``failed`` result
     saying so and is neither created nor called; a diagnostic whose ``check`` rejected the
     candidate (``spec.declined``) gets an ``invalid`` one. Its own directory is created first, then
     its measurement is created and called within ``output`` (:func:`~k4opt.execution._measure.
@@ -538,11 +544,11 @@ def _evaluation(
     fails it too: the record could not say what it read.
     """
     task = spec.task.id
-    measuring = context.evaluations[task]
+    measuring = context.measurement_tasks[task]
     request = asked(spec, root)
 
-    def ended(result: EvaluationResult) -> tuple[TaskOutcome, Observations]:
-        """A result of an evaluation that was not called."""
+    def ended(result: MeasurementResult) -> tuple[TaskOutcome, Observations]:
+        """A result of a measurement that was not called."""
         _check_result(task, measuring, result)
         return TaskOutcome(
             task, result.status, result.message, elapsed_seconds=_since(began), result=result
@@ -564,21 +570,21 @@ def _evaluation(
         return changed
 
     if spec.declined is not None:  # a diagnostic whose check() rejected the candidate
-        return ended(EvaluationResult.invalid(declined(spec.declined)))
+        return ended(MeasurementResult.invalid(declined(spec.declined)))
     changed = watched()
     if changed:
-        return ended(EvaluationResult.failed(_changed_before(changed)))
+        return ended(MeasurementResult.failed(_changed_before(changed)))
     # every file it is given to read, with the SHA-256 of those a task made
     made_as: dict[Path, str | None] = {path: None for _, path in _given(spec, root)}
     made_as |= {local_artifact(a, root).path: a.sha256 for a in spec.watched}
     workdir = _own(spec, root)
     if workdir is None:
-        raise RunError(f"{task.label}: an evaluation needs a directory of its own")
+        raise RunError(f"{task.label}: a measurement needs a directory of its own")
     try:
         workdir.mkdir(parents=True)
     except OSError as exc:  # never called: the run directory's failure, not its verdict
         raise UnfencedLossError(
-            f"{task.label}: cannot create evaluator directory {workdir}: {exc.strerror or exc}"
+            f"{task.label}: cannot create measurement directory {workdir}: {exc.strerror or exc}"
         ) from None
     request = replace(request, workdir=workdir)
     surrounding = contextlib.nullcontext() if output is None else output(workdir)
@@ -593,7 +599,7 @@ def _evaluation(
         # failed by the filesystem: the machine's failure, never a verdict on the candidate. Any
         # other is the measurement's own
         unless_read_lost(exc, task.label, made_as)
-        result = EvaluationResult.failed(str(exc))
+        result = MeasurementResult.failed(str(exc))
     except OSError as exc:
         if exc.errno not in MACHINE:  # k4opt's own work around the call
             raise
@@ -607,7 +613,7 @@ def _evaluation(
     besides = _read_besides(context, spec, root, bound, opened, made_as)
     changed = watched()
     if changed:  # what it returned stays, as diagnostics of a failed result
-        result = EvaluationResult.failed(_changed_during(changed), artifacts=result.artifacts)
+        result = MeasurementResult.failed(_changed_during(changed), artifacts=result.artifacts)
     returned = {name: portable(path, root) for name, path in result.artifacts.items()}
     return TaskOutcome(
         task,
@@ -630,7 +636,7 @@ def _read_besides(
     opened: Opened,
     given: Collection[Path],
 ) -> dict[str, str]:
-    """The files the evaluator of an evaluation read besides those ``given`` to it, by path, each
+    """The files a measurement read besides those ``given`` to it, by path, each
     with what it was, as the provenance of a stage says it (``undeclared``): those it ``opened`` as
     it was called, those its module read as it was imported, and the modules it imports from
     elsewhere than beside it, whichever call imported them. Not those of the run, nor of the local
@@ -665,15 +671,15 @@ def _read_besides(
     changed = [path for path, then in read.items() if then is None and not below(path, named)]
     if changed:
         raise InfrastructureLossError(
-            f"{label}: {_changed_during(changed)} (what the evaluator "
+            f"{label}: {_changed_during(changed)} (what the measurement "
             "makes belongs in self.workdir, and a cache it keeps for later in ~/.cache)"
         )
     other = [path for path, then in imported.items() if now[path] != then]
     if other:
         raise ProvenanceError(
-            f"{label}: {', '.join(other)} changed since the evaluator's module read it as it was "
-            "imported, so the evaluator may measure with two versions of it; restore it as it was "
-            "or start again, in a new process"
+            f"{label}: {', '.join(other)} changed since the measurement's module read it as it was "
+            "imported, so the measurement may measure with two versions of it; restore it as it "
+            "was or start again, in a new process"
         )
     return {
         path: then
@@ -682,24 +688,22 @@ def _read_besides(
     }
 
 
-def _check_result(task: TaskId, measuring: Measuring, result: EvaluationResult) -> None:
-    """The result of the evaluation ``task`` against what its implementation declares
+def _check_result(task: TaskId, measuring: Measuring, result: MeasurementResult) -> None:
+    """The result of the measurement ``task`` against what its implementation declares
     (:func:`~k4opt.execution.contract.check_result`), raising
-    :class:`~k4opt.errors.EvaluationContractError`."""
-    check_result(
-        task, measuring.declaration, result.status, list(result.artifacts), EvaluationContractError
-    )
+    :class:`~k4opt.errors.ContractError`."""
+    check_result(task, measuring.declaration, result.status, list(result.artifacts), ContractError)
 
 
-def asked(spec: TaskSpec, root: Path | None) -> EvaluationRequest:
-    """The request the evaluation ``spec`` gets, its files where the workspace ``root`` is here,
+def asked(spec: TaskSpec, root: Path | None) -> MeasurementRequest:
+    """The request the measurement ``spec`` gets, its files where the workspace ``root`` is here,
     before its own directory exists."""
     assert spec.request is not None
     return replace(spec.request, inputs=_inputs(spec, root), roles=_roles(spec, root))
 
 
 def _roles(spec: TaskSpec, root: Path | None) -> dict[str, tuple[RoleInput, ...]]:
-    """What each role of an evaluation reads, its files where the workspace is here."""
+    """What each role of a measurement reads, its files where the workspace is here."""
     return {
         role: tuple(
             replace(

@@ -14,7 +14,7 @@ export function Row({ study, query }: { study: Indexed; query: string }) {
     ["Detector", <Detector key="detector" entry={entry} />],
     ["Samples", few(samplesOf(entry), 4)],
     ["Problem", entry.problem],
-    ["Measurements", few([...new Set(entry.evaluators.map((e) => e.class))], 3)],
+    ["Measurements", few([...new Set(entry.measurements.map((e) => e.class))], 3)],
     ["Key4hep", buildOf(entry)],
   ] as const;
   const said = [byOf(entry), day(entry.published), count(entry.trials, "trial")];

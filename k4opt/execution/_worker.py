@@ -12,7 +12,7 @@ is the signal's.
 
 The two talk by request and response, each message a tuple whose first item says what it is:
 
-* the coordinator first sends a :class:`SessionSpec`; the worker loads the evaluator
+* the coordinator first sends a :class:`SessionSpec`; the worker loads the measurement
   implementations again by their references, checks that they, k4opt's code and the environment
   are those of the session, and answers ``("ready",)`` or ``("refused", message)``;
 * then, one at a time, a task: ``(TaskSpec, root, seen)`` (:func:`~k4opt.execution._work.
@@ -20,9 +20,9 @@ The two talk by request and response, each message a tuple whose first item says
   which the coordinator kills if the worker dies, and ends with ``("done", outcome, observed)``
   or ``("failed", Failure)``.
 
-An evaluation creates its one instance of its measurement class and calls its ``measure()`` with
+A measurement creates its one instance of its measurement class and calls its ``measure()`` with
 the request the coordinator's preflight made, whose ``check`` it already passed; what the class
-prints while it is created and called goes to ``evaluator.log`` in its own directory. The worker
+prints while it is created and called goes to ``measurement.log`` in its own directory. The worker
 ends when the coordinator closes its end.
 """
 
@@ -77,7 +77,7 @@ class SessionSpec:
     ``code`` the fingerprint of k4opt's code (:func:`~k4opt.revision.code_fingerprint`),
     ``environment`` ``KEY4HEP_STACK`` and ``K4GEO`` and ``software`` what it runs on, as the
     session took them; ``implementations`` are loaded first, then ``payload`` is read: the
-    :class:`~k4opt.execution._work.SessionContext` and what each evaluation is bound to, whose
+    :class:`~k4opt.execution._work.SessionContext` and what each measurement is bound to, whose
     classes it names by their module and name; ``hashes`` what the coordinator hashed
     (:func:`k4opt.hashing.known`), which the worker takes as its own: a file at the same path with
     the same stat (size, times of change, inode) is the same version of it, here and where a batch
@@ -95,19 +95,18 @@ class SessionSpec:
 
 def session_spec(
     context: SessionContext,
-    evaluations: Sequence[tuple[TaskId, _Bound]],
+    measurement_tasks: Sequence[tuple[TaskId, _Bound]],
     environment: Mapping[str, Json],
     software: Software,
 ) -> SessionSpec:
-    """The :class:`SessionSpec` of a session with ``context`` whose evaluations are bound as
-    ``evaluations``. Raises :class:`~k4opt.execution.RunError` for an implementation a worker could
-    not load again by its reference and recognize: one
+    """The :class:`SessionSpec` of a session with ``context`` whose measurements are bound as
+    ``measurement_tasks``. Raises :class:`~k4opt.execution.RunError` for an implementation a worker
+    could not load again by its reference and recognize: one
     :func:`~k4opt.execution._measure.load_measurement` did not load from its file, or that comes
-    from ``__main__``, and for one whose identity is not
-    of the code that runs (``executed``): a worker that loads it from its source could run other
-    code than this process did."""
+    from ``__main__``, and for one whose identity is not of the code that runs (``executed``): a
+    worker that loads it from its source could run other code than this process did."""
     implementations: dict[type, Implementation] = {}
-    for _, bound in evaluations:
+    for _, bound in measurement_tasks:
         cls = bound.implementation
         if cls in implementations:
             continue
@@ -119,7 +118,7 @@ def session_spec(
             or cls.__module__ == "__main__"
         ):
             raise RunError(
-                f"evaluator {bound.entry.binding!r}: with workers each measurement runs in a "
+                f"measurement {bound.entry.binding!r}: with workers each measurement runs in a "
                 "worker process, which loads it again by its reference (FILE.py:Class or "
                 f"module:Class); {cls.__qualname__} was not loaded from its source (its module "
                 "was imported before, or is __main__), so a worker could not tell it is the same "
@@ -127,15 +126,15 @@ def session_spec(
             )
         if source.get("executed") is not True:
             raise RunError(
-                f"evaluator {bound.entry.binding!r}: the code it runs here is not known to be the "
-                "source its hash names (an import hook imported it, or a module it imports, "
+                f"measurement {bound.entry.binding!r}: the code it runs here is not known to be "
+                "the source its hash names (an import hook imported it, or a module it imports, "
                 "perhaps from a cached .pyc), so a worker process that loads it again could run "
                 "other code; load it from source files Python's path finder imports, or as "
                 "FILE.py:Class, or evaluate a single candidate inline (workers='inline')"
             )
         implementations[cls] = Implementation(reference, FrozenMap(source))
     try:
-        payload = pickle.dumps((context, dict(evaluations)))
+        payload = pickle.dumps((context, dict(measurement_tasks)))
     except Exception as exc:
         raise RunError(
             f"the session cannot be described to a worker process: {type(exc).__name__}: {exc}"
@@ -161,7 +160,7 @@ class RemoteTraceback(Exception):  # noqa: N818 - not an error of its own: a cau
 
 class RefusedError(RunError):
     """A worker process refused the session: it would not run as the session does (other k4opt
-    code, another software environment, evaluators that changed). Where the coordinator runs, the
+    code, another software environment, measurements that changed). Where the coordinator runs, the
     session cannot work; where a job runs, that place cannot."""
 
 
@@ -211,7 +210,7 @@ type Message = tuple[object, ...]
 @dataclass(frozen=True, slots=True)
 class Session:
     """A session as a worker holds it: what every task needs (``context``, whose stages report
-    the programs they start), the implementation each evaluation is bound to (``bound``), what
+    the programs they start), the implementation each measurement is bound to (``bound``), what
     the session runs on (``spec``) and the variables this process had once it set up
     (``variables``)."""
 
@@ -244,13 +243,13 @@ class Session:
             then = {key: implementation.source.get(key) for key in _IDENTITY}
             if {key: loaded.get(key) for key in _IDENTITY} != then:
                 raise ProvenanceError(
-                    f"evaluator {implementation.reference}: {then['path']} or a module it "
+                    f"measurement {implementation.reference}: {then['path']} or a module it "
                     "imports changed after the session loaded it; open a new session"
                 )
-        if _variables() != variables:  # an evaluator's module may set variables when imported
+        if _variables() != variables:  # a measurement's module may set variables when imported
             raise ProvenanceError(
-                f"a worker process no longer runs as the session once it loaded the evaluators: "
-                f"{_changed(spec) or 'its environment changed'}; an evaluator's module that sets "
+                f"a worker process does not run as the session once it loaded the measurements: "
+                f"{_changed(spec) or 'its environment changed'}; a measurement's module that sets "
                 "environment variables when it is imported changes what every task runs on"
             )
         context, bound = pickle.loads(spec.payload)
@@ -265,7 +264,7 @@ class Session:
 
     def drifted(self, spec: TaskSpec) -> ProvenanceError | None:
         """Why this process no longer runs as the session after the task ``spec``, ``None`` if it
-        still does: a task that set a variable (an evaluator writing ``os.environ``) changed what
+        still does: a task that set a variable (a measurement writing ``os.environ``) changed what
         every later task here would run on, which no record would say. A task changes variables,
         not the files a local build installed, so only those are looked at (in microseconds)."""
         if _variables() == self.variables:
@@ -282,11 +281,11 @@ class Session:
         task = spec.task.id
         try:
             # the instance is made within the task, so that its time and memory count
-            bound = self.bound.get(task) if task.kind is Kind.EVALUATOR else None
+            bound = self.bound.get(task) if task.kind is Kind.MEASUREMENT else None
             outcome, observed = execute_task(self.context, spec, root, seen, bound, _logged)
         except Exception as exc:
             return ("failed", Failure.of(exc))
-        if task.kind is Kind.EVALUATOR and outcome.workdir is not None:
+        if task.kind is Kind.MEASUREMENT and outcome.workdir is not None:
             outcome = replace(outcome, artifacts=FrozenMap({"log": outcome.workdir / LOG_NAME}))
         return ("done", outcome, observed)
 
@@ -294,12 +293,12 @@ class Session:
 @contextlib.contextmanager
 def _logged(workdir: Path) -> Iterator[None]:
     """Standard output and error of this process, Python's and every library's, in
-    ``workdir/evaluator.log`` while the context lasts.
+    ``workdir/measurement.log`` while the context lasts.
 
-    The log is k4opt's, not the evaluator's: where it cannot be opened (the evaluator is then
+    The log is k4opt's, not the measurement's: where it cannot be opened (the measurement is then
     never called) or what was printed cannot be kept in it, the filesystem failed, which says
     nothing about the candidate: an :class:`~k4opt.execution.errors.InfrastructureLossError`.
-    What the evaluator raises while the context lasts passes through as it is."""
+    What the measurement raises while the context lasts passes through as it is."""
     path = workdir / LOG_NAME
 
     def unkept(what: str, error: OSError) -> InfrastructureLossError:
@@ -330,7 +329,7 @@ def _logged(workdir: Path) -> Iterator[None]:
             except OSError as exc:
                 unflushed = unflushed or exc
             # what it printed is not all there (a full disk, a quota); unless it returned, what
-            # the evaluator raised is what is said
+            # the measurement raised is what is said
             if returned and unflushed is not None:
                 raise unkept("could not be written", unflushed) from None
     finally:

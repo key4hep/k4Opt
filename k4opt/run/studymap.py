@@ -122,10 +122,10 @@ def _tasks(
         if task.id.kind is Kind.GEOMETRY:
             found[task.id] = _node(id, "geometry", level, fresh=level)
             continue
-        if task.id.kind is Kind.EVALUATOR:
+        if task.id.kind is Kind.MEASUREMENT:
             found[task.id] = _node(
                 id,
-                "evaluator",
+                "measurement",
                 level,
                 name=measurement.get(task.id.name, task.id.name),
                 **({} if task.required else {"required": False}),
@@ -174,13 +174,13 @@ def _reads(spec: ProblemSpec, tasks: Plan, level: int) -> list[Edge]:
 
 
 def _roles(spec: ProblemSpec) -> dict[tuple[TaskId, TaskId], str]:
-    """The input of the measurement each task is read as, by (task, evaluation)."""
+    """The input of the measurement each task is read as, by (task, measurement)."""
     found: dict[tuple[TaskId, TaskId], list[str]] = {}
-    for entry in spec.evaluators:
-        evaluation = TaskId(Kind.EVALUATOR, entry.binding)
+    for entry in spec.measurements:
+        measurement = TaskId(Kind.MEASUREMENT, entry.binding)
         for role, items in entry.roles.items():
             for item in items:
-                found.setdefault((reference_task(item), evaluation), []).append(role)
+                found.setdefault((reference_task(item), measurement), []).append(role)
     return {edge: ", ".join(names) for edge, names in found.items()}
 
 
@@ -225,7 +225,7 @@ def _targets(
         if kind == "geometry":
             hit = id.kind is Kind.GEOMETRY
         elif kind == "measurements":
-            hit = id.kind is Kind.EVALUATOR and node.get("name") == of
+            hit = id.kind is Kind.MEASUREMENT and node.get("name") == of
         else:
             hit = id.kind is Kind.STAGE and id.name == kind and "given" not in node
             hit = hit and (of is None or samples.get(str(id.sample)) == of)
@@ -359,7 +359,7 @@ def _sampled(nodes: list[Node], edges: Sequence[Edge]) -> None:
     the objectives and constraints it measures too; a choice keeps none."""
     by_id = {node["id"]: node for node in nodes}
     for node in nodes:
-        if node["kind"] != "evaluator":
+        if node["kind"] != "measurement":
             continue
         read = {
             by_id[edge["source"]].get("sample")

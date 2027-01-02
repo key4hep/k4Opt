@@ -137,7 +137,7 @@ def test_no_stack_is_an_unrecognized_build_with_nothing_to_identify_it() -> None
         "MY_SCALE",
         "HOME",
         "TZ",
-        "PATH",  # ROOT runs g++ through it, an evaluator any program
+        "PATH",  # ROOT runs g++ through it, a measurement any program
         "XDG_CONFIG_HOME",  # where matplotlib and others read their settings
         "GIT_DIR",
     ],

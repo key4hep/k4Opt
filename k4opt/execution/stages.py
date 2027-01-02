@@ -26,7 +26,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 
 from k4opt import ddsim, event_files, k4run
-from k4opt.errors import EvaluationContractError
+from k4opt.errors import ContractError
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +161,7 @@ def graph(targets: Collection[str], leaves: Collection[str]) -> list[tuple[str, 
 
     for target in targets:
         if target not in _STAGES:
-            raise EvaluationContractError(
+            raise ContractError(
                 f"unknown stage {target!r}; available: {', '.join(sorted(_STAGES))}"
             )
         visit(target)

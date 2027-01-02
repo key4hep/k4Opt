@@ -32,9 +32,9 @@ import {
   type Configuration,
   type Described,
   type Entry,
-  type Evaluator,
   type GunSetting,
   type Hub,
+  type Measurement,
   type Problem,
   type Samples,
   type Study,
@@ -135,7 +135,9 @@ export function Item({ hub, entry, theme, list, onList, onPlace, onGo }: Props) 
         </header>
         {geometry !== null && <Nominal key={geometry} geometry={geometry} />}
       </div>
-      {entry.kind === "evaluator" && <EvaluatorPage hub={hub} evaluator={entry} onGo={onGo} />}
+      {entry.kind === "measurement" && (
+        <MeasurementPage hub={hub} measurement={entry} onGo={onGo} />
+      )}
       {entry.kind === "problem" && (
         <ProblemPage hub={hub} problem={entry} theme={theme} onGo={onGo} />
       )}
@@ -175,7 +177,7 @@ function Nominal({ geometry }: { geometry: string }) {
 function Lead(props: { hub: Hub; entry: Entry; onGo: (search: string) => void }) {
   const { hub, entry, onGo } = props;
   switch (entry.kind) {
-    case "evaluator":
+    case "measurement":
       return (
         <>
           {entry.summary !== null && (
@@ -257,7 +259,7 @@ function PublishedResults({ names, onGo }: { names: string[]; onGo: (search: str
 }
 
 /** The address of the published studies that say they used one of `names`. */
-const resultsWith = (facet: "evaluator" | "problem", names: string[]) =>
+const resultsWith = (facet: "measurement" | "problem", names: string[]) =>
   writeAsked({ query: "", chosen: { [facet]: names }, sort: null, as: "table" });
 
 /** `text` as code, with a button that copies it. */
@@ -337,48 +339,52 @@ function ToConnections(props: { hub: Hub; entry: Entry; onGo: (search: string) =
 
 // ----------------------------------------------------------------------------------- measurements
 
-function EvaluatorPage(props: { hub: Hub; evaluator: Evaluator; onGo: (search: string) => void }) {
-  const { hub, evaluator, onGo } = props;
-  const others = hub.evaluators.filter((each) => each !== evaluator);
+function MeasurementPage(props: {
+  hub: Hub;
+  measurement: Measurement;
+  onGo: (search: string) => void;
+}) {
+  const { hub, measurement, onGo } = props;
+  const others = hub.measurements.filter((each) => each !== measurement);
   const names = new Map(others.map(({ name, key }) => [name, key]));
   return (
     <div className="hub-columns">
       <div>
-        {evaluator.applies !== null && (
+        {measurement.applies !== null && (
           <div className="hub-folds">
             <Fold title="Applicability">
-              <Prose text={evaluator.applies} names={names} />
+              <Prose text={measurement.applies} names={names} />
             </Fold>
           </div>
         )}
         <Section title="Use it">
-          <Usage evaluator={evaluator} />
+          <Usage measurement={measurement} />
         </Section>
         <Section title="Metrics">
-          <Metrics evaluator={evaluator} />
+          <Metrics measurement={measurement} />
         </Section>
         <div className="hub-folds">
-          {evaluator.settings.length > 0 && <Settings evaluator={evaluator} />}
-          <Texts title="Output files" held={evaluator.artifacts} />
+          {measurement.settings.length > 0 && <Settings measurement={measurement} />}
+          <Texts title="Output files" held={measurement.artifacts} />
           <SourceCode
             hub={hub}
-            file={evaluator.file}
-            parts={evaluator.helpers}
+            file={measurement.file}
+            parts={measurement.helpers}
             partsAre="Helper code it imports"
             importedBy={(part) =>
-              hub.evaluators.filter((each) => each !== evaluator && each.helpers.includes(part))
+              hub.measurements.filter((each) => each !== measurement && each.helpers.includes(part))
             }
           />
         </div>
       </div>
       <aside>
         <Section title="Used in" id={CONNECTIONS}>
-          <UsedIn hub={hub} entry={evaluator} />
+          <UsedIn hub={hub} entry={measurement} />
         </Section>
         <Results
-          facet="evaluator"
-          name={evaluator.class}
-          isUnused={usesOf(hub, evaluator.key).problems.length === 0}
+          facet="measurement"
+          name={measurement.class}
+          isUnused={usesOf(hub, measurement.key).problems.length === 0}
           onGo={onGo}
         />
       </aside>
@@ -388,7 +394,7 @@ function EvaluatorPage(props: { hub: Hub; evaluator: Evaluator; onGo: (search: s
 
 /** Leads to the published studies that say they used `name`. */
 function Results(props: {
-  facet: "evaluator" | "problem";
+  facet: "measurement" | "problem";
   name: string;
   /** Whether no problem of the Hub uses it now. */
   isUnused?: boolean;
@@ -405,7 +411,7 @@ function Results(props: {
           if (isPlain(event)) follow(event, () => onGo(to));
         }}
       >
-        Published studies with this {facet === "evaluator" ? "class" : "file"}
+        Published studies with this {facet === "measurement" ? "class" : "file"}
         <Icon name="next" />
       </a>
       <p className="hub-hint">
@@ -428,10 +434,10 @@ function Fold({ title, n, children }: { title: string; n?: number | string; chil
   );
 }
 
-/** What a study writes to use `evaluator`, and what goes in the blanks. */
-function Usage({ evaluator }: { evaluator: Evaluator }) {
+/** What a study writes to use `measurement`, and what goes in the blanks. */
+function Usage({ measurement }: { measurement: Measurement }) {
   const code = useRef<HTMLElement>(null);
-  const { text, blanks } = usageOf(evaluator);
+  const { text, blanks } = usageOf(measurement);
   return (
     <>
       <div className="hub-code">
@@ -471,7 +477,7 @@ function Usage({ evaluator }: { evaluator: Evaluator }) {
   );
 }
 
-/** What the evaluator names, each with its words, folded; nothing if there is none. */
+/** What the measurement names, each with its words, folded; nothing if there is none. */
 function Texts({ title, held }: { title: string; held: Described[] }) {
   if (held.length === 0) return null;
   return (
@@ -486,8 +492,8 @@ function Texts({ title, held }: { title: string; held: Described[] }) {
   );
 }
 
-function Metrics({ evaluator }: { evaluator: Evaluator }) {
-  const { metrics } = evaluator;
+function Metrics({ measurement }: { measurement: Measurement }) {
+  const { metrics } = measurement;
   return (
     <>
       <ul className="hub-metrics">
@@ -510,16 +516,16 @@ const isEmpty = (value: string | null) => value === null || /^(null|""|\[\]|\{\}
 
 /** What a setting is where a study says nothing: `2 mm` as the class writes it, `none, in GeV` or
  * `required`. */
-function defaultOf({ required, unit, default: value }: Evaluator["settings"][number]): string {
+function defaultOf({ required, unit, default: value }: Measurement["settings"][number]): string {
   if (!required && value !== null && !isEmpty(value)) return value;
   return `${required ? "required" : "none"}${unit === null ? "" : `, in ${unit}`}`;
 }
 
-function Settings({ evaluator }: { evaluator: Evaluator }) {
+function Settings({ measurement }: { measurement: Measurement }) {
   return (
     <details className="hub-fold">
       <summary>
-        Settings <span>{evaluator.settings.length}</span>
+        Settings <span>{measurement.settings.length}</span>
       </summary>
       <table className="hub-table">
         <thead>
@@ -530,7 +536,7 @@ function Settings({ evaluator }: { evaluator: Evaluator }) {
           </tr>
         </thead>
         <tbody>
-          {evaluator.settings.map((setting) => (
+          {measurement.settings.map((setting) => (
             <tr key={setting.name}>
               <td>
                 <code>{setting.name}</code>
@@ -674,8 +680,8 @@ function SourceCode(props: {
   file: string;
   parts?: string[];
   partsAre?: string;
-  /** The other evaluators that import a part. */
-  importedBy?: (part: string) => Evaluator[];
+  /** The other measurements that import a part. */
+  importedBy?: (part: string) => Measurement[];
 }) {
   const { hub, file, parts = [], partsAre, importedBy = () => [] } = props;
   return (

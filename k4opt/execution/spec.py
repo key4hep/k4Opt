@@ -2,10 +2,10 @@
 
 A study's run builds its :class:`ProblemSpec` of the checked study (:mod:`k4opt.run.spec`); no
 one writes it by hand, and no file holds it. :class:`ProblemSpec` and
-its parts hold declarative data only: nothing here looks up an evaluator or metric or touches the
+its parts hold declarative data only: nothing here looks up a measurement or metric or touches the
 Key4hep stack. A problem with its geometry discovered and every geometry destination resolved is
 a :class:`ResolvedProblem` (:func:`k4opt.execution.resolve.resolve`). Executor- and
-evaluator-owned content (each stage's options, each evaluator's ``settings``) is stored as an
+measurement-owned content (each stage's options, each measurement's ``settings``) is stored as an
 immutable copy, so neither the caller's data nor the object handed out by
 :meth:`ProblemSpec.to_dict` aliases the stored state.
 """
@@ -115,21 +115,21 @@ class FileDestination:
 
 @dataclass(frozen=True, slots=True)
 class SettingDestination:
-    """The setting ``setting`` that a parameter sets of the binding ``evaluator``
-    (:attr:`EvaluatorSpec.binding`); the implementation must declare it."""
+    """The setting ``setting`` that a parameter sets of the binding ``measurement``
+    (:attr:`MeasurementSpec.binding`); the implementation must declare it."""
 
-    evaluator: str
+    measurement: str
     setting: str
 
     @property
     def label(self) -> str:
-        """``evaluator readout: cell_size``: the destination, for a person."""
-        return f"evaluator {self.evaluator}: {self.setting}"
+        """``measurement readout: cell_size``: the destination, for a person."""
+        return f"measurement {self.measurement}: {self.setting}"
 
 
 type Destination = GeometryDestination | StageDestination | FileDestination | SettingDestination
 """Where a parameter's value goes: an attribute of the geometry, an option of a stage of some
-samples, a value in a file of such a stage or a setting of an evaluator binding."""
+samples, a value in a file of such a stage or a setting of a measurement binding."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,7 +142,7 @@ class Parameter:
     ``targets`` holds every destination its value is written into, at least one, grouped by kind in
     the order the problem gives them: attributes of the geometry (the value's text), options of a
     stage and values in its files (the value's text, :func:`k4opt.xmlio.xml_text`), settings of
-    evaluators (the value itself).
+    measurements (the value itself).
     """
 
     name: str
@@ -155,7 +155,7 @@ class Parameter:
         """Everything but the name, which keys it in the problem's ``parameters``; ``targets`` in
         one form of each target: a geometry reference, ``{option, samples}`` for a stage option and
         ``{file, xpath, samples}`` for a value in a file of a stage (its samples listed), the
-        setting of an evaluator binding; a list where a kind has several."""
+        setting of a measurement binding; a list where a kind has several."""
         grouped: dict[str, list[object]] = {}
         settings: dict[str, list[object]] = {}
         for destination in self.targets:
@@ -172,12 +172,12 @@ class Parameter:
                 }
                 grouped.setdefault(destination.stage, []).append(value)
             else:
-                grouped.setdefault("evaluators", [])
-                settings.setdefault(destination.evaluator, []).append(destination.setting)
+                grouped.setdefault("measurements", [])
+                settings.setdefault(destination.measurement, []).append(destination.setting)
         return {
             "targets": {
                 kind: {binding: _one(items) for binding, items in settings.items()}
-                if kind == "evaluators"
+                if kind == "measurements"
                 else _one(items)
                 for kind, items in grouped.items()
             }
@@ -190,17 +190,17 @@ def _one(items: list[object]) -> object:
 
 
 @dataclass(frozen=True, slots=True)
-class EvaluatorSpec:
-    """One binding of an evaluator implementation in a problem, with its settings.
+class MeasurementSpec:
+    """One binding of a measurement implementation in a problem, with its settings.
 
     ``binding`` is its name in the problem (the key of its entry): tasks, records, run directories,
     parameter targets and metrics name it. ``implementation`` names the class that measures,
     ``FILE.py:Class`` (relative to the workspace root) or ``package.module:Class``, ``None`` if the
-    caller gives it; it is never imported here. It measures the candidate once: ``roles`` holds
-    the items each of its roles reads, by role, in the order the problem gives them (the file of a
-    stage of a sample, or another evaluation). ``settings`` is owned by that evaluator's contract.
-    ``timeout`` is how many seconds each of its evaluations may take, its instance's creation
-    included (``None``: no limit): one that takes longer is stopped, and fails.
+    caller gives it; it is never imported here. It measures the candidate once: ``roles`` holds the
+    items each of its roles reads, by role, in the order the problem gives them (the file of a stage
+    of a sample, or another measurement). ``settings`` is owned by that measurement's contract.
+    ``timeout`` is how many seconds it may take on a candidate, its instance's creation included
+    (``None``: no limit): one that takes longer is stopped, and fails.
     """
 
     binding: str
@@ -240,31 +240,31 @@ class EvaluatorSpec:
 
 @dataclass(frozen=True, slots=True)
 class Reference:
-    """An item a role of an evaluator reads: the evaluation of the candidate by the binding
-    ``evaluator``, or the ``stage`` of ``sample`` (its file)."""
+    """An item a role of a measurement reads: the measurement of the candidate by the binding
+    ``measurement``, or the ``stage`` of ``sample`` (its file)."""
 
     sample: str | None = None
-    evaluator: str | None = None
+    measurement: str | None = None
     stage: str | None = None
 
     def __post_init__(self) -> None:
-        if (self.evaluator is None) == (self.stage is None):
+        if (self.measurement is None) == (self.stage is None):
             raise ProblemConfigError(
-                "a reference names an evaluator or a stage, exactly one of them"
+                "a reference names a measurement or a stage, exactly one of them"
             )
         if (self.stage is None) != (self.sample is None):
             raise ProblemConfigError(
-                "a reference names a sample with its stage, and none with an evaluator"
+                "a reference names a sample with its stage, and none with a measurement"
             )
 
     @property
     def label(self) -> str:
-        """``evaluator`` or ``sample/stage``: the task it reads, as records name it."""
-        return self.evaluator or f"{self.sample}/{self.stage}"
+        """``measurement`` or ``sample/stage``: the task it reads, as records name it."""
+        return self.measurement or f"{self.sample}/{self.stage}"
 
     def to_dict(self) -> dict[str, object]:
-        if self.evaluator is not None:
-            return {"evaluator": self.evaluator}
+        if self.measurement is not None:
+            return {"measurement": self.measurement}
         return {"sample": self.sample, "stage": self.stage}
 
 
@@ -348,7 +348,7 @@ class Sample:
     """One entry of ``samples``: the events a candidate is measured on, named ``name``.
 
     ``stages`` says how each stage of the sample is made, by stage type in pipeline order. The
-    name is a label that evaluators refer to the sample by; what its events are is said by its
+    name is a label that measurements refer to the sample by; what its events are is said by its
     stages alone.
     """
 
@@ -364,8 +364,8 @@ class Sample:
 
 @dataclass(frozen=True, slots=True)
 class Criteria:
-    """How an evaluation of a candidate is judged: the evaluators, by binding, that are
-    ``required`` to succeed. An evaluation that none of them needs is a diagnostic, recorded but
+    """How an evaluation of a candidate is judged: the measurements, by binding, that are
+    ``required`` to succeed. A measurement that none of them needs is a diagnostic, recorded but
     not deciding the status. A study's (:mod:`k4opt.run`), never the problem's."""
 
     required: tuple[str, ...] = ()
@@ -380,16 +380,16 @@ class ProblemSpec:
     """A problem the engine evaluates candidates of.
 
     A problem says what can be evaluated and how it is measured: its parameters (what values
-    exist, where they go), its samples and their stages, and the evaluators that measure them.
+    exist, where they go), its samples and their stages, and the measurements that measure them.
     What to optimize (search domains, objectives, limits) is a study's, whose run builds the
-    problem (:func:`k4opt.run.spec.problem_of`). Nothing here claims that an evaluator or metric
+    problem (:func:`k4opt.run.spec.problem_of`). Nothing here claims that a measurement or metric
     is defined.
     """
 
     # the starting detector description: a compact file, relative to the k4geo tree
     geometry: str
     parameters: tuple[Parameter, ...]
-    evaluators: tuple[EvaluatorSpec, ...]
+    measurements: tuple[MeasurementSpec, ...]
     samples: Mapping[str, Sample] = field(default_factory=lambda: FrozenMap({}))
     name: str | None = None
     # the directory that ``geometry`` is relative to, if not $K4GEO (:class:`GeometrySource`)
@@ -400,14 +400,14 @@ class ProblemSpec:
     geometry_set: Mapping[str, str] = field(default_factory=lambda: FrozenMap({}))
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "evaluators", tuple(self.evaluators))
+        object.__setattr__(self, "measurements", tuple(self.measurements))
         object.__setattr__(self, "samples", FrozenMap(self.samples))
         object.__setattr__(self, "geometry_set", FrozenMap(by_reference(self.geometry_set)))
         folded: dict[str, str] = {}  # run directories may be on a file system that folds case
         for name in self.bindings:
             if (other := folded.get(name.casefold())) is not None:
                 raise _fail(
-                    f"evaluators.{name}",
+                    f"measurements.{name}",
                     f"must differ from {other!r} in more than case, which run directories may not "
                     "tell apart",
                 )
@@ -422,8 +422,8 @@ class ProblemSpec:
 
     @property
     def bindings(self) -> tuple[str, ...]:
-        """The names of the evaluator bindings, in problem order."""
-        return tuple(entry.binding for entry in self.evaluators)
+        """The names of the measurement bindings, in problem order."""
+        return tuple(entry.binding for entry in self.measurements)
 
     @property
     def destinations(self) -> tuple[tuple[Parameter, Destination], ...]:
@@ -469,15 +469,15 @@ class ProblemSpec:
         data["parameters"] = {parameter.name: parameter.to_dict() for parameter in self.parameters}
         if self.samples:
             data["samples"] = {name: sample.to_dict() for name, sample in self.samples.items()}
-        data["evaluators"] = {entry.binding: entry.to_dict() for entry in self.evaluators}
+        data["measurements"] = {entry.binding: entry.to_dict() for entry in self.measurements}
         return data
 
 
 def untimed(definition: Mapping[str, object]) -> dict[str, object]:
-    """``definition`` without the ``timeout`` of the problem, of its stages and of its evaluators:
+    """``definition`` without the ``timeout`` of the problem, of its stages and of its measurements:
     how long each may take changes nothing that it makes."""
     found = {key: value for key, value in definition.items() if key != "timeout"}
-    samples, evaluators = found.get("samples"), found.get("evaluators")
+    samples, measurements = found.get("samples"), found.get("measurements")
     if isinstance(samples, Mapping):  # its stages, beside its title and properties
         found["samples"] = {
             name: {
@@ -488,8 +488,8 @@ def untimed(definition: Mapping[str, object]) -> dict[str, object]:
             else sample
             for name, sample in samples.items()
         }
-    if isinstance(evaluators, Mapping):
-        found["evaluators"] = {name: _untimed(entry) for name, entry in evaluators.items()}
+    if isinstance(measurements, Mapping):
+        found["measurements"] = {name: _untimed(entry) for name, entry in measurements.items()}
     return found
 
 

@@ -1,4 +1,4 @@
-"""One candidate -> measurement -> EvaluationRecord, with a measurement that reads no stage and no
+"""One candidate -> measurement -> MeasurementRecord, with a measurement that reads no stage and no
 Key4hep; and the key of a candidate, which its record holds."""
 
 from __future__ import annotations
@@ -11,11 +11,11 @@ from typing import Any
 
 import pytest
 
-from k4opt.errors import EvaluationContractError, K4OptError
+from k4opt.errors import ContractError, K4OptError
 from k4opt.execution import RESULT
 from k4opt.execution.candidate import validate_candidate
 from k4opt.execution.errors import CandidateError
-from k4opt.execution.results import CandidateKey, EvaluationRecord, EvaluationResult
+from k4opt.execution.results import CandidateKey, MeasurementRecord, MeasurementResult
 from k4opt.execution.spec import ProblemSpec
 from tests.support.evaluate import evaluate_candidate
 from tests.support.measurements import beside, entry
@@ -41,7 +41,7 @@ def make(doc: dict[str, Any], *parameters: tuple[str, dict[str, Any]]) -> Proble
     if parameters:
         doc["parameters"] = dict(parameters)
     del doc["samples"]
-    doc["evaluators"] = {BINDING: entry("TradeOff", given={"x": 2.0})}
+    doc["measurements"] = {BINDING: entry("TradeOff", given={"x": 2.0})}
     return spec_of(doc)
 
 
@@ -55,8 +55,8 @@ def spec(doc: dict[str, Any]) -> ProblemSpec:
     return make(doc)
 
 
-def evaluate_one(spec: ProblemSpec, candidate: Any, **kwargs: Any) -> EvaluationRecord:
-    """The record of the problem's only evaluation, as a study that requires it judges it."""
+def evaluate_one(spec: ProblemSpec, candidate: Any, **kwargs: Any) -> MeasurementRecord:
+    """The record of the problem's only measurement, as a study that requires it judges it."""
     found = evaluate_candidate(spec, candidate, judging=judging(*spec.bindings), **kwargs)
     (record,) = found.records
     return record
@@ -73,13 +73,13 @@ def test_success_builds_request_and_record(spec: ProblemSpec, tmp_path: Path) ->
         spec, {CELL: 6}, inputs={"geometry": geometry}, workdir=tmp_path, directory=tmp_path
     )
     request = record.request
-    assert dict(request.settings) == dict(spec.evaluators[0].settings)
+    assert dict(request.settings) == dict(spec.measurements[0].settings)
     assert request.inputs["geometry"] == geometry
     # its own directory: that of the attempt it ran as, in its binding's
     assert request.workdir is not None
-    assert request.workdir.parent == tmp_path / "evaluators" / BINDING / "attempts"
+    assert request.workdir.parent == tmp_path / "measurements" / BINDING / "attempts"
     result = request.workdir / "result.json"
-    assert record.result == EvaluationResult.valid(artifacts={RESULT: result})
+    assert record.result == MeasurementResult.valid(artifacts={RESULT: result})
     assert json.loads(result.read_text())["metrics"]["a"][0]["value"] == 2.0
     assert record.elapsed_seconds is not None and record.elapsed_seconds >= 0
     assert record.candidate_key == ((CELL, "num", "6e0"),)
@@ -152,14 +152,14 @@ def test_float_and_int_with_different_values_have_different_keys(doc: dict[str, 
 def test_record_validates_fields(spec: ProblemSpec, tmp_path: Path) -> None:
     record = evaluate_one(spec, {CELL: 5.0}, workdir=tmp_path, directory=tmp_path)
 
-    def build(**changes: Any) -> EvaluationRecord:
+    def build(**changes: Any) -> MeasurementRecord:
         fields: dict[str, Any] = {
             "request": record.request,
             "result": record.result,
             "candidate_key": record.candidate_key,
             "elapsed_seconds": 0.0,
         }
-        return EvaluationRecord(**{**fields, **changes})
+        return MeasurementRecord(**{**fields, **changes})
 
     build()
     assert build(elapsed_seconds=None).elapsed_seconds is None  # it was not called
@@ -172,12 +172,12 @@ def test_record_validates_fields(spec: ProblemSpec, tmp_path: Path) -> None:
         {"result": None},
         {"request": None},
     ):
-        with pytest.raises(EvaluationContractError):
+        with pytest.raises(ContractError):
             build(**bad)
 
 
 def test_a_measurement_needs_a_directory_of_its_own(spec: ProblemSpec, tmp_path: Path) -> None:
-    with pytest.raises(K4OptError, match="an evaluation needs a directory of its own"):
+    with pytest.raises(K4OptError, match="a measurement needs a directory of its own"):
         evaluate_one(spec, {CELL: 6}, directory=tmp_path)
 
 

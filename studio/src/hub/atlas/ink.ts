@@ -4,7 +4,7 @@ import type { Kind } from "../read";
 
 export const FONT = '"Inter Variable", ui-sans-serif, system-ui, sans-serif';
 const NAMES = ["bg", "text", "soft", "muted", "quiet", "paper"] as const;
-const KIND_NAMES: Kind[] = ["study", "problem", "samples", "evaluator"];
+const KIND_NAMES: Kind[] = ["study", "problem", "samples", "measurement"];
 
 export type Ink = Record<(typeof NAMES)[number] | Kind, string> & {
   isDark: boolean;
@@ -62,7 +62,7 @@ export function inkOf(element: HTMLElement): Ink {
       study: kinds.study,
       problem: toward("#ffffff", kinds.problem, isDark ? 0.75 : 0.7),
       samples: gap("samples"),
-      evaluator: gap("evaluator"),
+      measurement: gap("measurement"),
     },
     tones,
     names: isDark ? tones : tones.map(nameTone),
@@ -96,9 +96,9 @@ function glow(color: string): HTMLCanvasElement {
 }
 
 /** How much of a mark its middle takes: the kinds differ without their colors, too. */
-export const CORES = { study: 0, problem: 0.5, samples: 0.72, evaluator: 0.82 };
-/** Samples have a point in it, evaluators nearly fill it. */
-export const POINTS = { study: 0, problem: 0, samples: 0.46, evaluator: 0.63 };
+export const CORES = { study: 0, problem: 0.5, samples: 0.72, measurement: 0.82 };
+/** Samples have a point in it, measurements nearly fill it. */
+export const POINTS = { study: 0, problem: 0, samples: 0.46, measurement: 0.63 };
 
 /** A disc in the color of its kind, with a middle in a tone of it. `KindMark` (atlas.css) and `Picture`
  * draw the same ones for the page. */

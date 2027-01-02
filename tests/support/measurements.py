@@ -51,7 +51,7 @@ def entry(
     given: Mapping[str, Any] | None = None,
     random: int = 0,
 ) -> dict[str, Any]:
-    """The entry of ``evaluators`` that measures with ``cls``: each of its inputs ``reads`` a
+    """The entry of ``measurements`` that measures with ``cls``: each of its inputs ``reads`` a
     sample or several (:data:`Read`), it is ``given`` these settings and collections, and draws
     with ``random``. An input of a class with events reads the events of its stage
     (:data:`STAGES`), any other the results of other bindings."""
@@ -67,8 +67,8 @@ def entry(
                 point = {"place": place, "of": of, "sample": of, "at": at}
             else:
                 metric, unit = at.pop("metric"), at.pop("unit", "1")
-                if {"evaluator": of} not in inputs[name]:
-                    inputs[name].append({"evaluator": of})
+                if {"measurement": of} not in inputs[name]:
+                    inputs[name].append({"measurement": of})
                 point = {"place": place, "of": of, "sample": of, "metric": metric}
                 point |= {"entry": 0, "unit": unit, "at": at}
             points[name].append(point)
@@ -81,7 +81,7 @@ def entry(
 
 
 def result_of(found: RunOutcome | CandidateRecord, binding: str, run: Path | None = None) -> Any:
-    """What the evaluation ``binding`` of a candidate wrote into its result: ``metrics`` and
+    """What the measurement ``binding`` of a candidate wrote into its result: ``metrics`` and
     ``files``. A record's paths are relative to its ``run`` directory."""
     candidate = found.candidate if isinstance(found, RunOutcome) else found
     path = candidate.record(binding).result.artifacts[RESULT]
@@ -92,7 +92,7 @@ def result_of(found: RunOutcome | CandidateRecord, binding: str, run: Path | Non
 
 
 def measured(found: RunOutcome | CandidateRecord, binding: str, run: Path | None = None) -> Any:
-    """The value of each metric the evaluation ``binding`` measured (the first of a curve), or why
+    """The value of each metric the measurement ``binding`` measured (the first of a curve), or why
     there is none."""
     metrics = result_of(found, binding, run)["metrics"]
     return {

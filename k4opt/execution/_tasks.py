@@ -3,9 +3,9 @@
 Whatever runs a task (:func:`~k4opt.execution._work.execute_task`) gets it in three parts:
 
 * a :class:`SessionContext`, the same for every task of a session: the problem, the stage
-  conditions of each sample and what each evaluation must measure;
+  conditions of each sample and what each measurement must measure;
 * a :class:`TaskSpec`, the task itself, plain data: the planned task, the files it reads by
-  their place in the candidate's workspace, and the request of an evaluation;
+  their place in the candidate's workspace, and the request of a measurement;
 * the root of the candidate's workspace (:class:`Workspace`) on the machine that runs it, and
   the :class:`Observations` taken of the files its reads made.
 
@@ -38,11 +38,11 @@ from k4opt.execution._conditions import StageContext
 from k4opt.execution.results import (
     Artifact,
     Declaration,
-    EvaluationRequest,
-    EvaluationResult,
+    MeasurementRequest,
+    MeasurementResult,
     RoleInput,
 )
-from k4opt.execution.spec import EvaluatorSpec, ProblemSpec, Stage
+from k4opt.execution.spec import MeasurementSpec, ProblemSpec, Stage
 from k4opt.execution.tasks import Task, TaskId, attempt_directory
 from k4opt.frozen import FrozenMap, Json
 from k4opt.geometry import Catalog, GeometrySource, Override
@@ -52,14 +52,14 @@ from k4opt.record.results import PeakMemory
 from k4opt.software import Local
 
 type Output = Callable[[Path], AbstractContextManager[object]]
-"""Where an evaluator's output goes while it is called, given its own directory."""
+"""Where a measurement's output goes while it is called, given its own directory."""
 
 
 GEOMETRY_TIMEOUT = 600.0
 """How many seconds the task that makes a candidate's geometry may run in a worker process. It is
 k4opt's own work on files (seconds, normally), which no physics makes long: only a stalled
 filesystem would, and then the attempt is lost rather than hold its worker forever. The
-problem's ``timeout`` limits its stages and evaluations, not this."""
+problem's ``timeout`` limits its stages and measurements, not this."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,11 +75,11 @@ class Workspace:
 
 @dataclass(frozen=True, slots=True)
 class Measuring:
-    """What the work of an evaluation needs besides its request: the ``entry`` that binds it,
+    """What the work of a measurement needs besides its request: the ``entry`` that binds it,
     and what its implementation declared when bound (``declaration``: its results are checked
     against that, which the record holds, not against what it declares now)."""
 
-    entry: EvaluatorSpec
+    entry: MeasurementSpec
     declaration: Declaration
 
 
@@ -87,8 +87,8 @@ class Measuring:
 class SessionContext:
     """What every task of a session needs: the problem ``spec``, the stage conditions of each
     sample (``contexts``, without stages: those of a task are its candidate's, in its
-    :class:`TaskSpec`, as its time limit is), what each evaluation must measure
-    (``evaluations``), what the external references of the session's geometry read
+    :class:`TaskSpec`, as its time limit is), what each measurement must measure
+    (``measurement_tasks``), what the external references of the session's geometry read
     (``externals``), which a candidate's own references are compared with, and the geometry
     candidates start from (``source``, discovered as ``catalog``; none where every candidate is
     given its geometry). ``observe`` is how closely the programs of stages are observed, as the
@@ -98,7 +98,7 @@ class SessionContext:
 
     spec: ProblemSpec
     contexts: Mapping[str, StageContext]
-    evaluations: Mapping[TaskId, Measuring]
+    measurement_tasks: Mapping[TaskId, Measuring]
     externals: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
     source: GeometrySource | None = None
     # what discovering ``source`` gives, kept to discover it once: not compared
@@ -130,11 +130,11 @@ class TaskSpec:
     reads none made in the workspace): what it checks before and after it runs. ``stages`` are
     the stages of its sample as its candidate configures them, for a stage. ``geometry`` says
     how the geometry task works (``None``: there is no geometry), and ``request`` and ``roles`` are
-    what an evaluation is asked, its request without inputs or a directory, and ``declined`` why its
-    evaluator's ``check`` rejected the candidate, for a diagnostic, which is then not run. ``cpus``
-    is how many processors the task keeps busy,
+    what a measurement is asked, its request without inputs or a directory, and ``declined`` why its
+    measurement's ``check`` rejected the candidate, for a diagnostic, which is then not run.
+    ``cpus`` is how many processors the task keeps busy,
     and ``timeout`` how many seconds it may run, ``None`` for no limit (the problem's
-    ``timeout`` of a stage or an evaluation, :data:`GEOMETRY_TIMEOUT` for the geometry):
+    ``timeout`` of a stage or a measurement, :data:`GEOMETRY_TIMEOUT` for the geometry):
     whatever runs the task stops it then, and a stage passes it on to the program it runs.
     ``attempt`` names the attempt this description runs as (:mod:`k4opt.execution._attempts`),
     for a task that writes files: they go into the attempt's own directory, never the task's
@@ -148,7 +148,7 @@ class TaskSpec:
     tree: Path | None = None
     stages: Mapping[str, Stage] = field(default_factory=lambda: FrozenMap({}))
     geometry: GeometryWork | None = None
-    request: EvaluationRequest | None = None
+    request: MeasurementRequest | None = None
     roles: Mapping[str, tuple[RoleInput, ...]] = field(default_factory=lambda: FrozenMap({}))
     cpus: int = 1
     timeout: float | None = None
@@ -181,12 +181,11 @@ class TaskOutcome:
     """What a task left behind, each file in it named relative to its workspace (or by its
     absolute path, for an input from outside).
 
-    As :class:`~k4opt.record.TaskResult` describes it, without the record of an
-    evaluation, whose request the coordinator made: ``result`` is what the evaluator returned (its
-    artifacts relative to the workspace), ``workdir`` the evaluation's own directory if it was
-    called, and ``call_seconds`` the time of its call. ``own_refs`` says whether the geometry a
-    geometry task made has ``ref`` attributes the candidate changed. ``memory`` is its peak memory
-    where it ran.
+    As :class:`~k4opt.record.TaskResult` describes it, without the record of a measurement, whose
+    request the coordinator made: ``result`` is what the measurement returned (its artifacts
+    relative to the workspace), ``workdir`` the measurement's own directory if it was called, and
+    ``call_seconds`` the time of its call. ``own_refs`` says whether the geometry a geometry task
+    made has ``ref`` attributes the candidate changed. ``memory`` is its peak memory where it ran.
 
     Only the files are named so that they hold wherever the workspace is. ``provenance`` says how
     the task ran where it ran (the command of a stage, with the absolute paths it was given) and
@@ -201,7 +200,7 @@ class TaskOutcome:
     provenance: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
     elapsed_seconds: float | None = None
     made: Mapping[str, Artifact] = field(default_factory=lambda: FrozenMap({}))
-    result: EvaluationResult | None = None
+    result: MeasurementResult | None = None
     workdir: Path | None = None
     call_seconds: float | None = None
     own_refs: bool = False

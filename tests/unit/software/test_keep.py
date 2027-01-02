@@ -315,16 +315,16 @@ def test_a_path_read_as_another_file_is_another_input(tmp_path: Path) -> None:
     ]
 
 
-def test_an_evaluator_module_that_cannot_be_kept_is_listed_as_not_kept(tmp_path: Path) -> None:
-    evaluator = tmp_path / "ev.py"
-    evaluator.write_text("from helper import f\n")
-    sha256 = hashlib.sha256(evaluator.read_bytes()).hexdigest()
+def test_a_measurement_module_that_cannot_be_kept_is_listed_as_not_kept(tmp_path: Path) -> None:
+    measurement = tmp_path / "ev.py"
+    measurement.write_text("from helper import f\n")
+    sha256 = hashlib.sha256(measurement.read_bytes()).hexdigest()
     identity = {
         "inputs": {},
         "implementations": {
             "e": {
                 "source": {
-                    "path": str(evaluator),
+                    "path": str(measurement),
                     "sha256": sha256,
                     "helpers": {"helper.py": "0" * 64},
                 }
@@ -332,7 +332,7 @@ def test_an_evaluator_module_that_cannot_be_kept_is_listed_as_not_kept(tmp_path:
         },
     }
     taken = take(tmp_path / "kept", Software.now({}, site=[]), identity)
-    files = json.loads(taken.path.read_text())["evaluators"]["e"]["files"]
+    files = json.loads(taken.path.read_text())["measurements"]["e"]["files"]
     assert files["ev.py"]["kept"] == sha256 and files["helper.py"]["kept"] is None
     assert any("helper.py not found" in problem for problem in taken.problems)
 
@@ -365,8 +365,8 @@ def test_only_a_reconstructions_job_directory_is_steering_whatever_data_is_calle
     data = {"path": str(calibration), "sha256": hashlib.sha256(b"2.0").hexdigest()}
     identity = identity_of(job)
     identity["inputs"] |= {
-        "evaluators.test.calibrated.data.directory/calibration.txt": data,
-        "evaluators.samples.a.reconstruction.directory/x.txt": data,
+        "measurements.test.calibrated.data.directory/calibration.txt": data,
+        "measurements.samples.a.reconstruction.directory/x.txt": data,
         "samples.pi0.reconstruction.directory.more/calibration.txt": data,
     }
     taken = take(tmp_path / "kept", Software.now({}, site=[]), identity, {})
@@ -374,7 +374,7 @@ def test_only_a_reconstructions_job_directory_is_steering_whatever_data_is_calle
     assert steering["stage"] == "pi0/reconstruction" and set(steering["added"]) == {"run.py"}
     (kept,) = keep.kept_inputs(tmp_path / "kept")  # data, approved as an input is
     assert kept["path"] == str(calibration)
-    assert "evaluators.test.calibrated.data.directory/calibration.txt" in kept["stages"]
+    assert "measurements.test.calibrated.data.directory/calibration.txt" in kept["stages"]
     assert keep.steering_file("samples.pi0.reconstruction.directory/a/b.py") == (
         "samples.pi0.reconstruction",
         "a/b.py",

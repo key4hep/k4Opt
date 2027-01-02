@@ -55,13 +55,13 @@ CANDIDATE = '{\n  "schema": "k4opt.run/1",\n  "id": "2"\n}\n'
 
 
 def workspace(root: Path) -> Path:
-    """A small workspace: a study, a problem, an evaluator, and what is none of it."""
+    """A small workspace: a study, a problem, a measurement, and what is none of it."""
     for name, text in {
         ".k4opt-root": "",
         "studies/scan.yaml": "problem: problems/p.yaml\n",
         "problems/p.yaml": "name: p\n",
-        "evaluators/measure.py": "class Measure: ...\n",
-        "evaluators/__pycache__/measure.cpython-314.pyc": "cache",
+        "measurements/measure.py": "class Measure: ...\n",
+        "measurements/__pycache__/measure.cpython-314.pyc": "cache",
         "py-venv/pyvenv.cfg": "home = /usr/bin\n",
         "py-venv/lib/site.py": "",
         "runs/scan/study.json": STUDY,
@@ -76,7 +76,7 @@ def workspace(root: Path) -> Path:
     return root
 
 
-KEPT = [".k4opt-root", "evaluators/measure.py", "problems/p.yaml", "studies/scan.yaml"]
+KEPT = [".k4opt-root", "measurements/measure.py", "problems/p.yaml", "studies/scan.yaml"]
 
 
 # --- the copy
@@ -92,18 +92,18 @@ def test_a_workspace_is_copied_without_its_caches_environments_and_outputs(tmp_p
     assert part.name.startswith("workspace-") and len(part.name) == len("workspace-") + 16
     held = sorted(p.relative_to(copy).as_posix() for p in copy.rglob("*") if p.is_file())
     assert held == sorted([*KEPT, _snapshot.MANIFEST])
-    assert (copy / "evaluators/measure.py").read_text() == "class Measure: ...\n"
+    assert (copy / "measurements/measure.py").read_text() == "class Measure: ...\n"
     assert (part.files, set(part.hashes)) == (4, set(KEPT))
     # named by what it holds: the same files are the same part, made once
     stamp = (copy / _snapshot.MANIFEST).stat().st_mtime_ns
     assert _snapshot.make("workspace", files, tmp_path / "shared").name == part.name
     assert (copy / _snapshot.MANIFEST).stat().st_mtime_ns == stamp
     assert [p.name for p in (tmp_path / "shared").iterdir()] == [part.name]  # nothing left aside
-    (root / "evaluators/measure.py").write_text("class Measure:\n    scale = 2\n")
+    (root / "measurements/measure.py").write_text("class Measure:\n    scale = 2\n")
     other = _snapshot.make("workspace", _snapshot.workspace_files(root), tmp_path / "shared")
     assert other.name != part.name
     assert len(_snapshot.changed(copy, root)) == 1
-    (root / "evaluators/new.py").write_text("")
+    (root / "measurements/new.py").write_text("")
     assert len(_snapshot.changed(copy, root)) == 2
 
 
@@ -130,7 +130,7 @@ def test_a_submodule_that_was_never_fetched_is_no_file_of_the_workspace(
 
 
 def test_the_copy_of_a_copy_is_the_same_part(tmp_path: Path) -> None:
-    """An evaluator that starts k4opt copies the workspace it runs from: a copy."""
+    """A measurement that starts k4opt copies the workspace it runs from: a copy."""
     root = workspace(tmp_path / "hub")
     (root / "snapshot.json").write_text("{}")  # the user's own, copied as any file
     copy = _placement.copied(root, tmp_path / "runs" / "scan", seen(), software=False)
@@ -193,7 +193,7 @@ def test_in_a_checkout_what_git_ignores_is_left_out_and_an_untracked_file_taken(
         ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first"],
     ):
         subprocess.run(["git", "-C", str(root), *command], check=True, env=env)
-    # the evaluator was never added: a study runs it all the same
+    # the measurement was never added: a study runs it all the same
     assert list(_snapshot.workspace_files(root)) == [".gitignore", *KEPT]
     # what k4opt wrote there, which git does not ignore: an output inside the workspace, with
     # the copies beside it, is never copied into the next copy (each start would hold the last)
@@ -221,7 +221,7 @@ def test_a_file_of_ones_own_named_as_k4opt_s_does_not_hide_its_directory(
         (root / name).parent.mkdir(exist_ok=True)
         (root / name).write_text('{"schema": "mine"}')
     if git:
-        committed(root, "studies", "problems", "evaluators/measure.py", ".k4opt-root", "calib")
+        committed(root, "studies", "problems", "measurements/measure.py", ".k4opt-root", "calib")
     assert list(_snapshot.workspace_files(root)) == sorted([*KEPT, *own])
 
 
@@ -347,11 +347,11 @@ def test_a_part_is_what_its_manifest_says_or_it_is_refused(
     part = _snapshot.make("workspace", files, tmp_path / "shared")
     copy = tmp_path / "shared" / part.name
     assert _snapshot.verified(copy) == part.hashes
-    (copy / "evaluators/__pycache__").mkdir()  # what Python writes as it imports: no change
-    (copy / "evaluators/__pycache__/measure.cpython-314.pyc").write_text("cache")
+    (copy / "measurements/__pycache__").mkdir()  # what Python writes as it imports: no change
+    (copy / "measurements/__pycache__/measure.cpython-314.pyc").write_text("cache")
     assert _snapshot.verified(copy) == part.hashes
-    (copy / "evaluators/cache.txt").write_text("")  # what an evaluator wrote beside its code
-    (copy / "evaluators/fit_C.so").write_text("")  # and ROOT, beside a macro
+    (copy / "measurements/cache.txt").write_text("")  # what a measurement wrote beside its code
+    (copy / "measurements/fit_C.so").write_text("")  # and ROOT, beside a macro
     assert _snapshot.verified(copy) == part.hashes
     (copy / "problems/p.yaml").write_text("name: edited\n")  # its manifest as it was
     for refused in (
@@ -363,18 +363,18 @@ def test_a_part_is_what_its_manifest_says_or_it_is_refused(
     (copy / "problems/p.yaml").write_text("name: p\n")
     compiled_ = f"measure{importlib.machinery.EXTENSION_SUFFIXES[0]}"
     for added in ("added.py", "measure.so", "added.pyc", compiled_):
-        (copy / "evaluators" / added).write_text("")  # may be imported in place of another
-        with pytest.raises(RunError, match=re.escape(f"(evaluators/{added})")):
+        (copy / "measurements" / added).write_text("")  # may be imported in place of another
+        with pytest.raises(RunError, match=re.escape(f"(measurements/{added})")):
             _snapshot.verified(copy)
-        (copy / "evaluators" / added).unlink()
+        (copy / "measurements" / added).unlink()
     (copy / "studies/scan.yaml").unlink()
     with pytest.raises(RunError, match=r"\(studies/scan.yaml\)"):
         _snapshot.verified(copy)
 
 
 def test_a_copy_keeps_a_private_file_private_and_a_link_a_link(tmp_path: Path) -> None:
-    # it used to write every file readable by all, and a file a link led to outside the
-    # workspace into it: a configuration file there was then taken as the workspace's own
+    # no file is written readable by all, and no file a link leads to outside the workspace is
+    # written into it, where a configuration file would be taken as the workspace's own
     from k4opt.workspace import WorkspaceError, check_belongs
 
     root = workspace(tmp_path / "hub")
@@ -593,7 +593,7 @@ def test_how_long_a_job_may_run_is_asked_at_a_terminal_and_required_without_one(
     assert err.getvalue() == (
         "\n"
         "  ? How long may one job run?\n"
-        "    A simulation or evaluation that needs longer is stopped,\n"
+        "    A simulation or measurement that needs longer is stopped,\n"
         "    and the study with it.\n"
         "\n"
         "      1   20 min   espresso\n"
@@ -874,8 +874,8 @@ def test_a_study_resumed_on_another_batch_system_keeps_how_long_a_job_may_run(
     tmp_path: Path, limit: dict[str, Any], seconds: int
 ) -> None:
     # an HTCondor study says it in its own settings (a flavour), which a Slurm profile has no
-    # place for: it used to be dropped, the Slurm profile's own runtime with it, and the
-    # resumed command failed as it started again
+    # place for: it is kept, the Slurm profile's own runtime with it, and the resumed command
+    # starts again
     before = Profile(
         "condor",
         "htcondor",

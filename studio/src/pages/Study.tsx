@@ -12,7 +12,7 @@ import { StudyView } from "../components/StudyView";
 import type { Theme } from "../figure/figure";
 import type { Comparison } from "../hub/compare";
 import { linkToHub } from "../hub/link";
-import { findComparison, findEvaluators, findRecipe } from "../hub/recipe";
+import { findComparison, findMeasurements, findRecipe } from "../hub/recipe";
 import { follow as followLink, isPlain } from "../links";
 import type { Shelf } from "../map/trials";
 import {
@@ -109,17 +109,17 @@ function useComparison(top: Results | null): Comparison | null {
   return found?.top === top ? found.comparison : null;
 }
 
-/** What k4OptHub holds of the evaluators, once it is known. */
+/** What k4OptHub holds of the measurements, once it is known. */
 function useShelf(onGo: Shelf["onGo"]): Shelf {
-  const [evaluators, setEvaluators] = useState<Shelf["evaluators"]>(new Map());
+  const [measurements, setMeasurements] = useState<Shelf["measurements"]>(new Map());
   useEffect(() => {
     let isWanted = true;
-    void findEvaluators().then((found) => isWanted && setEvaluators(found));
+    void findMeasurements().then((found) => isWanted && setMeasurements(found));
     return () => {
       isWanted = false;
     };
   }, []);
-  return { evaluators, onGo };
+  return { measurements, onGo };
 }
 
 /** What an entry of the history says beside its address, where the reader left no trial selected: the

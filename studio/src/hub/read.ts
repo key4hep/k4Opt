@@ -1,6 +1,6 @@
 // What k4OptHub holds (`hub.json`, which k4OptHub publishes): studies, problems, samples and
-// measurements to reuse, and how they are connected. Written by `k4opt hub export`; Studio calls a
-// class of measurements an evaluator, and its use in a problem a binding.
+// measurements to reuse, and how they are connected. Written by `k4opt hub export`. A measurement is
+// a class that measures, and its use in a problem a binding.
 //
 // What Studio needs is checked here, and what it does not know is ignored. `null` means that the
 // source does not say.
@@ -25,7 +25,7 @@ const LIMITS = new Map([
   ["max", "at most"],
 ]);
 
-export type Kind = "study" | "problem" | "samples" | "evaluator";
+export type Kind = "study" | "problem" | "samples" | "measurement";
 
 export interface Hub {
   repository: string;
@@ -37,11 +37,11 @@ export interface Hub {
   studies: Study[];
   problems: Problem[];
   samples: Samples[];
-  evaluators: Evaluator[];
+  measurements: Measurement[];
 }
 
 interface Item {
-  /** What it is found by: the file and class of an evaluator, the path of anything else. */
+  /** What it is found by: the file and class of a measurement, the path of anything else. */
   key: string;
   title: string;
   /** The day it was added, `YYYY-MM-DD`; `null` if the history does not say. */
@@ -95,7 +95,7 @@ export interface Problem extends Item {
   includes: string[];
   bindings: Binding[];
   map: Plan | null;
-  /** Every file it is made of, those of its evaluators, too. */
+  /** Every file it is made of, those of its measurements, too. */
   files: string[];
 }
 
@@ -117,7 +117,7 @@ export interface Metric {
 export interface Binding {
   binding: string;
   /** The key of its class; `null` for one that is not in k4OptHub. */
-  evaluator: string | null;
+  measurement: string | null;
   /** The class as the problem names it, `FILE.py:Class`. */
   implementation: string;
   samples: string[];
@@ -156,8 +156,8 @@ export interface GunSetting {
 }
 
 /** A class of measurements. */
-export interface Evaluator extends Item {
-  kind: "evaluator";
+export interface Measurement extends Item {
+  kind: "measurement";
   /** What a study may call it. */
   name: string;
   file: string;
@@ -186,7 +186,7 @@ export interface Evaluator extends Item {
   artifacts: Described[];
 }
 
-/** Something an evaluator names, in words. */
+/** Something a measurement names, in words. */
 export interface Described {
   name: string;
   about: string | null;
@@ -204,7 +204,7 @@ export interface Setting {
   default: string | null;
 }
 
-export type Entry = Study | Problem | Samples | Evaluator;
+export type Entry = Study | Problem | Samples | Measurement;
 
 /** The list `name` of `held`, each item read by `read`. */
 function each<T>(
@@ -342,7 +342,7 @@ function binding(value: unknown, where: string): Binding {
   const held = fields(value, where);
   return {
     binding: text(held.name, `${where}'s name`),
-    evaluator: optional(held.measurement, `${where}'s measurement`, text),
+    measurement: optional(held.measurement, `${where}'s measurement`, text),
     implementation: text(held.use, `${where}'s class`),
     samples: each(held, "samples", where, text),
     metrics: each(held, "metrics", where, metric),
@@ -398,11 +398,11 @@ function metric(value: unknown, where: string): Metric {
   };
 }
 
-function evaluator(value: unknown, where: string): Evaluator {
+function measurement(value: unknown, where: string): Measurement {
   const held = fields(value, where);
   const maybe = (name: string) => optional(held[name], `${where}'s ${name}`, text);
   return {
-    kind: "evaluator",
+    kind: "measurement",
     ...item(held, where),
     name: text(held.name, `${where}'s name`),
     file: text(held.file, `${where}'s file`),
@@ -478,7 +478,7 @@ export function readHub(data: unknown): Hub {
     studies: each(held, "studies", "k4OptHub", study),
     problems: each(held, "problems", "k4OptHub", problem),
     samples: each(held, "samples", "k4OptHub", samples),
-    evaluators: each(held, "measurements", "k4OptHub", evaluator),
+    measurements: each(held, "measurements", "k4OptHub", measurement),
   };
   if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(found.repository))
     throw new ReadError("the catalog of k4OptHub names a repository Studio does not know");
@@ -491,7 +491,7 @@ export const entriesOf = (hub: Hub): Entry[] => [
   ...hub.studies,
   ...hub.problems,
   ...hub.samples,
-  ...hub.evaluators,
+  ...hub.measurements,
 ];
 
 /** The page of `file` on GitHub, as the catalog describes it. */

@@ -173,39 +173,39 @@ describe("the details of an objective", () => {
   });
 });
 
-describe("what an evaluator says of itself", () => {
+describe("what a measurement says of itself", () => {
   const grid = read("grid");
   const told = structuredClone(grid);
   const held = told.map.measurements.pi0;
   held.about = "Uses the pions <b>that</b> decayed into two photons.";
   held.metrics.find((m: { metric: string }) => m.metric === "pi0.resolved").about =
     "Share of these pions with both photons found.";
-  const evaluator = "0/pi0_50gev/pi0";
+  const measurement = "0/pi0_50gev/pi0";
   const objective = [...keysOf(told)].find((key) => key.startsWith("0/objective")) ?? "";
 
-  it("stands with the evaluator and with what its metric decides, as plain text", () => {
-    const { html, text } = pageOf(told, evaluator);
+  it("stands with the measurement and with what its metric decides, as plain text", () => {
+    const { html, text } = pageOf(told, measurement);
     expect(html).toContain("Uses the pions &lt;b&gt;that&lt;/b&gt; decayed");
     expect(text).toContain("pi0.resolved Share of these pions with both photons found.");
     expect(pageOf(told, objective).text).toContain("Share of these pions with both photons found.");
   });
 
   it("is left out where it says nothing", () => {
-    expect(pageOf(grid, evaluator).html).not.toContain('class="about"');
+    expect(pageOf(grid, measurement).html).not.toContain('class="about"');
     expect(pageOf(grid, objective).html).not.toContain('class="about"');
   });
 
   it("leads to k4OptHub only for the same code", () => {
     const { sha256 } = held;
     const shelf = (code: string) => ({
-      evaluators: new Map([[code, "evaluators/pfo_pi0.py:PfoPi0"]]),
+      measurements: new Map([[code, "measurements/pfo_pi0.py:PfoPi0"]]),
       onGo: () => {},
     });
     const link = "View in k4OptHub";
-    expect(pageOf(grid, evaluator, [], shelf(codeOf(sha256, "PfoPi0"))).text).toContain(link);
-    expect(pageOf(grid, evaluator, [], shelf(codeOf("0".repeat(64), "PfoPi0"))).text).not.toContain(
-      link,
-    );
-    expect(pageOf(grid, evaluator).text).not.toContain(link);
+    expect(pageOf(grid, measurement, [], shelf(codeOf(sha256, "PfoPi0"))).text).toContain(link);
+    expect(
+      pageOf(grid, measurement, [], shelf(codeOf("0".repeat(64), "PfoPi0"))).text,
+    ).not.toContain(link);
+    expect(pageOf(grid, measurement).text).not.toContain(link);
   });
 });

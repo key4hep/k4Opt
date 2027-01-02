@@ -18,9 +18,16 @@ from k4opt import __version__
 from k4opt.errors import realpath
 from k4opt.execution.candidate import Configuration
 from k4opt.execution.results import Artifact, Scalar
-from k4opt.execution.spec import EvaluatorSpec, ProblemSpec, Stage
+from k4opt.execution.spec import MeasurementSpec, ProblemSpec, Stage
 from k4opt.execution.statistics import Statistics
-from k4opt.execution.tasks import GEOMETRY, Judging, Kind, Task, attempt_directory, evaluations
+from k4opt.execution.tasks import (
+    GEOMETRY,
+    Judging,
+    Kind,
+    Task,
+    attempt_directory,
+    measurement_tasks,
+)
 from k4opt.frozen import Json, thaw
 from k4opt.record.results import DONE, CandidateRecord, TaskResult
 from k4opt.software import Software
@@ -111,15 +118,15 @@ def _identity(identity: Mapping[str, Json] | None) -> dict[str, object]:
 def _data(
     binding: str, data: Mapping[str, Path], identified: Mapping[str, Mapping[str, Json] | None]
 ) -> dict[str, object]:
-    """What the evaluator of ``binding`` read beyond the stages (``data``, its request's), by
+    """What the measurement of ``binding`` read beyond the stages (``data``, its request's), by
     name, as the session identified it when it opened (``identified``, by where each file is
-    named: ``evaluators.<binding>.settings.<name>``, each file of a directory as
+    named: ``measurements.<binding>.settings.<name>``, each file of a directory as
     ``.../<name>/<file>``) and found it unchanged when the candidate was recorded: a file by its
     path, size and SHA-256; a directory by its path and the size and SHA-256 of each file in it, by
     its path in it."""
     found: dict[str, object] = {}
     for name, path in data.items():
-        label = f"evaluators.{binding}.settings.{name}"
+        label = f"measurements.{binding}.settings.{name}"
         if label in identified:
             found[name] = {"path": str(path)} | _identity(identified[label])
             continue
@@ -135,14 +142,14 @@ def _data(
     return found
 
 
-def _evaluation(
+def _measurement(
     task: Task,
     result: TaskResult,
-    entry: EvaluatorSpec,
+    entry: MeasurementSpec,
     run_dir: Path,
     identified: Mapping[str, Mapping[str, Json] | None],
 ) -> dict[str, object]:
-    """One evaluation's own part of the summary: nothing of the stages it shares, nor of its
+    """One measurement's own part of the summary: nothing of the stages it shares, nor of its
     implementation, which ``implementations`` records by binding, nor of what its roles read,
     which is recorded by the tasks that made it; what it read beyond them (its ``data``,
     identified as :func:`_data` says) if it was called, nothing if it was not."""
@@ -157,14 +164,14 @@ def _evaluation(
     return {
         **_fragment(result),
         # as the problem writes them for this candidate (with what its parameters set), and as
-        # the evaluator received them (defaults filled in, quantities in the declared unit)
+        # the measurement received them (defaults filled in, quantities in the declared unit)
         "settings": {"declared": thaw(entry.settings), "used": thaw(request.settings)},
         "roles": roles,
         **_reads(task, result),
         "artifacts": {name: _artifact(made, run_dir) for name, made in result.made.items()},
         # the files it read beyond the stages, as the session identified them; none unless called
         "data": {} if request.workdir is None else _data(entry.binding, request.data, identified),
-        # those it read without the problem naming them, as its evaluator's Python opened them
+        # those it read without the problem naming them, as its measurement's Python opened them
         "observed": thaw(result.provenance.get("observed")) or {"undeclared": {}},
         # the attempt it ran as, and its own directory there, made just before it was called;
         # none if it was not; where it ran, and the attempts lost before it
@@ -197,30 +204,30 @@ def assemble(
 ) -> dict[str, object]:
     """The summary of a candidate, made from its task results and nothing else that ran.
 
-    Each task's part (``geometry``; each sample's ``stages``; the ``evaluations`` of the
+    Each task's part (``geometry``; each sample's ``stages``; the ``measurements`` of the
     candidate) is made from that task's result alone; the candidate's
     ``status``, ``message``, ``required`` and ``diagnostics`` derive from them and the plan.
     ``record_id`` is the record's identity; the rest is what the session holds: the problem,
     what it recorded of each implementation (``taken``: its class, source and what it declares)
     and of the process (``process``), the candidate's ``configuration`` (each stage and each
-    evaluator's settings as its parameters set them) and how it executed the tasks
+    measurement's settings as its parameters set them) and how it executed the tasks
     (``execution``: provenance, which no identity or comparison of records reads), the
     ``statistics`` it was evaluated with (the events of each sample and the seed every stage's
     derives from, :func:`k4opt.execution.candidate.configure`); what it is evaluated for
     (``judging``, the problem's own by default) decides which tasks are required, as the plan was
-    made for its criteria, and whether the problem's other evaluations ran as diagnostics
+    made for its criteria, and whether the problem's other measurements ran as diagnostics
     (:func:`~k4opt.execution.tasks.judged_plan`). The record holds both (``criteria``,
     ``diagnosed``), so that it is read back without knowing what it was evaluated for.
-    ``identified`` holds the identity of each file the evaluators read beyond the stages, by where
-    it is named (``evaluators.<binding>.settings.<name>``), as the session identified it; each
-    evaluation that was called records those of its binding. It is required: a record without
+    ``identified`` holds the identity of each file the measurements read beyond the stages, by where
+    it is named (``measurements.<binding>.settings.<name>``), as the session identified it; each
+    measurement that was called records those of its binding. It is required: a record without
     them, of a binding with data, does not hold up.
     """
     judged, diagnosed = judging or Judging()
     plan, results = candidate.plan, candidate.results
     environment = thaw(process["environment"])
     assert isinstance(environment, dict)
-    entries = dict(evaluations(configuration.evaluators))
+    entries = dict(measurement_tasks(configuration.measurements))
     geometry = results[GEOMETRY]
 
     made = thaw(geometry.provenance)
@@ -237,13 +244,13 @@ def assemble(
         # the events of each sample and the seed it was asked to be evaluated with (a study's):
         # each stage's definition holds what it ran with, derived from them
         "statistics": statistics.to_dict(),
-        # what it is judged by (none for a standalone evaluation: every evaluation required), and
-        # whether the problem's other evaluations ran as diagnostics
+        # what it is judged by (none for a standalone evaluation: every measurement required), and
+        # whether the problem's other measurements ran as diagnostics
         "criteria": None if judged is None else judged.to_dict(),
         "diagnosed": diagnosed,
         "status": candidate.status,
         "message": candidate.message,
-        # the tasks the status is decided by: what the evaluators marked required read; the others
+        # the tasks the status is decided by: what the measurements marked required read; the others
         # are diagnostics
         "required": [task.id.label for task in plan.tasks if task.required],
         # each diagnostic that did not succeed, which the status leaves out
@@ -270,10 +277,12 @@ def assemble(
             }
             for sample in spec.samples
         },
-        # the evaluations of the candidate
-        "evaluations": {
-            task.id.name: _evaluation(task, results[task.id], entries[task.id], run_dir, identified)
-            for task in plan.of(Kind.EVALUATOR)
+        # the measurements of the candidate
+        "measurements": {
+            task.id.name: _measurement(
+                task, results[task.id], entries[task.id], run_dir, identified
+            )
+            for task in plan.of(Kind.MEASUREMENT)
         },
         "elapsed_seconds": candidate.elapsed_seconds,
         # what a geometry that was made changed and reads; one that was not, why
@@ -312,7 +321,7 @@ def observed_stages(summary: Mapping[str, object]) -> dict[str, Mapping[str, obj
 
 
 def recorded_inputs(summary: Mapping[str, object]) -> dict[str, tuple[str, tuple[str, ...]]]:
-    """The undeclared inputs the stages and evaluators of a ``summary.json`` read, by path: the
+    """The undeclared inputs the stages and measurements of a ``summary.json`` read, by path: the
     identity each was read as and the tasks that read it as that (by label), as each that ran
     says (``observed``) or the stage whose output it reused (``reused``); none that could not be
     identified. Two tasks that read one as different files keep the first."""
@@ -321,7 +330,7 @@ def recorded_inputs(summary: Mapping[str, object]) -> dict[str, tuple[str, tuple
         for sample in within(summary, "samples")
         for name in within(summary, "samples", sample, "stages")
     ]
-    tasks += [(name, ("evaluations", name)) for name in within(summary, "evaluations")]
+    tasks += [(name, ("measurements", name)) for name in within(summary, "measurements")]
     found: dict[str, tuple[str, tuple[str, ...]]] = {}
     for label, where in tasks:
         for key in ("observed", "reused"):

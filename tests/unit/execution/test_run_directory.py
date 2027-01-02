@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.errors import EvaluationContractError, K4OptError
+from k4opt.errors import ContractError, K4OptError
 from k4opt.execution import EvaluationSession, RunError, RunOutcome, RunRequest, _work
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec
@@ -79,8 +79,8 @@ def attempts_of(summary: dict[str, Any]) -> dict[str, str]:
     for sample, held in summary["samples"].items():
         for stage, part in held["stages"].items():
             named[f"samples/{sample}/{stage}"] = part.get("attempt")
-    for binding, entry in summary["evaluations"].items():
-        named[f"evaluators/{binding}"] = entry.get("attempt")
+    for binding, entry in summary["measurements"].items():
+        named[f"measurements/{binding}"] = entry.get("attempt")
     return {directory: attempt for directory, attempt in named.items() if attempt is not None}
 
 
@@ -193,16 +193,16 @@ def test_an_evaluation_again_names_none_of_what_an_interrupted_one_accepted(
     monkeypatch.undo()
     monkeypatch.setenv("K4GEO", str(MINI_GEO))
     earlier = acceptances(output)
-    assert "evaluators/p" in earlier and not (output / SUMMARY_NAME).exists()
+    assert "measurements/p" in earlier and not (output / SUMMARY_NAME).exists()
     left = tree_digest(output)
-    # evaluated again, its simulation now fails: the evaluations that read it are blocked
+    # evaluated again, its simulation now fails: the measurements that read it are blocked
     stack.install(monkeypatch, gamma={"exit": 1})
     ran = again(opened(problem, sessions), {RADIUS: 450.0}, output)
     assert isinstance(ran, RunOutcome) and ran.candidate.status == "failed"
     summary = verified(ran)
-    assert summary["evaluations"]["p"]["status"] == "blocked"
+    assert summary["measurements"]["p"]["status"] == "blocked"
     named = attempts_of(summary)
-    assert "evaluators/p" not in named
+    assert "measurements/p" not in named
     # each acceptance is of this evaluation and names what its record names; none is left of
     # the earlier one, whose attempts all stay
     assert acceptances(output) == named
@@ -262,21 +262,21 @@ def test_a_run_directory_below_a_symlinked_directory_is_evaluated(
     assert acceptances(tmp_path / "real" / "run") == attempts_of(summary)
 
 
-def test_an_error_an_inline_evaluation_raised_is_its_attempt_s_outcome(
+def test_an_error_an_inline_measurement_raised_is_its_attempt_s_outcome(
     tmp_path: Path, problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stack.install(monkeypatch)
 
     def breaking(*args: Any) -> Any:
-        raise EvaluationContractError("the probe breaks its contract")
+        raise ContractError("the probe breaks its contract")
 
     monkeypatch.setattr(_work, "measure", breaking)
     session = open_spec(problem, judgings=[GAMMA_CELLS], workers="inline", observe="none")
-    with session, pytest.raises(EvaluationContractError, match="breaks its contract"):
+    with session, pytest.raises(ContractError, match="breaks its contract"):
         evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
     # on disk as a worker's would be: claimed, and the outcome holds the error
-    attempts = tmp_path / "a" / "evaluators"
+    attempts = tmp_path / "a" / "measurements"
     (claimed,) = attempts.glob("*/attempts/*.claim")
     held = json.loads(claimed.with_name(claimed.stem + ".outcome.json").read_text())
-    assert held["error"]["type"] == "k4opt.errors.EvaluationContractError"
+    assert held["error"]["type"] == "k4opt.errors.ContractError"
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()

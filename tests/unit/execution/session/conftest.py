@@ -55,7 +55,7 @@ def problem_file(tmp_path: Path, doc: dict[str, Any]) -> Path:
             "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
         }
     }
-    doc["evaluators"] = {"test.cell_count": entry("CellCount", {"events": "gamma"})}
+    doc["measurements"] = {"test.cell_count": entry("CellCount", {"events": "gamma"})}
     path = tmp_path / "problem.yaml"
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
     return path
@@ -67,7 +67,7 @@ succeed."""
 
 
 def requiring(*bindings: str) -> Judging:
-    """:data:`BY_CELLS`, where these evaluators have to succeed as well."""
+    """:data:`BY_CELLS`, where these measurements have to succeed as well."""
     return Judging(Criteria(("test.cell_count", *bindings)))
 
 
@@ -109,11 +109,11 @@ OWNERS = {CELLS: "test.cell_count", ENERGY: "test.hit_energy", ECHO: "test.param
 
 
 def declare(problem_file: Path, names: list[str], metrics: list[str]) -> Judging:
-    """Make the problem bind the test evaluators ``names``, each as its name; what a study
-    judges by that minimizes these ``metrics``, each of the evaluator that measures it
+    """Make the problem bind the test measurements ``names``, each as its name; what a study
+    judges by that minimizes these ``metrics``, each of the measurement that measures it
     (:data:`OWNERS`)."""
     doc = yaml.safe_load(problem_file.read_text())
-    doc["evaluators"] = {
+    doc["measurements"] = {
         name: entry(CLASSES[name], None if name == "test.parameter_echo" else {"events": "gamma"})
         for name in names
     }
@@ -143,7 +143,7 @@ def two_samples(problem_file: Path, **pion: Any) -> dict[str, Any]:
         pion["generation"]["particle"] = "pi-"
         pion["generation"]["momentum"] = pion["generation"].pop("energy")
     doc["samples"]["pion"] = pion
-    doc["evaluators"][PION_CELLS] = entry("CellCount", {"events": "pion"})
+    doc["measurements"][PION_CELLS] = entry("CellCount", {"events": "pion"})
     problem_file.write_text(yaml.safe_dump(doc))
     return doc
 
@@ -175,7 +175,7 @@ def combined(problem_file: Path, **changes: Any) -> dict[str, Any]:
         stages["generation"]["particle"] = particle
         stages["generation"]["momentum"] = stages["generation"].pop("energy")
         doc["samples"][name] = stages
-    doc["evaluators"] = {f"yields.{name}": entry("Yields", {"events": name}) for name in YIELDS}
+    doc["measurements"] = {f"yields.{name}": entry("Yields", {"events": name}) for name in YIELDS}
 
     def read(metric: str) -> list[Any]:
         return [
@@ -183,7 +183,7 @@ def combined(problem_file: Path, **changes: Any) -> dict[str, Any]:
             for name, fb in YIELDS.items()
         ]
 
-    doc["evaluators"]["significance"] = entry(
+    doc["measurements"]["significance"] = entry(
         "ToySignificance", {"selected": read("selected"), "generated": read("generated")}
     )
     doc |= changes

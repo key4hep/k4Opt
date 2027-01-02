@@ -179,8 +179,8 @@ function groupsOf(hub: Hub, entry: Entry): Group[] {
     const samples = all.flatMap(({ samples }) =>
       samples.map((each) => rowOf(each, each.entry?.about ?? false, ...each.physics)),
     );
-    const evaluators = all.flatMap(({ evaluators, others }) => [
-      ...evaluators.map((each) =>
+    const measurements = all.flatMap(({ measurements, others }) => [
+      ...measurements.map((each) =>
         rowOf(
           each,
           each.bindings.length > 1 && `as ${listed(each.bindings)}`,
@@ -191,7 +191,7 @@ function groupsOf(hub: Hub, entry: Entry): Group[] {
     ]);
     return [
       { kind: "samples" as const, name: "Samples", rows: once(samples) },
-      { kind: "evaluator" as const, name: "Measurements", rows: once(evaluators) },
+      { kind: "measurement" as const, name: "Measurements", rows: once(measurements) },
     ].filter(({ rows }) => rows.length > 0);
   };
   if (kind === "study") {

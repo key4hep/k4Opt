@@ -34,7 +34,7 @@ _BASE: dict[str, object] = {
             "simulation": {"executor": "ddsim", "physics.list": "FTFP_BERT"},
         },
     },
-    "evaluators": {
+    "measurements": {
         "calo.single_particle_shower": {
             "inputs": {"events": {"stage": "simulation"}},
             "settings": {"collection": "ECalBarrelCollection"},
@@ -55,7 +55,8 @@ def optimization() -> dict[str, Any]:
 
 
 def judging(*required: str, diagnostics: bool = True) -> Judging:
-    """What a study that requires the evaluators ``required`` (by binding) judges a candidate by."""
+    """What a study that requires the measurements ``required`` (by binding) judges a candidate
+    by."""
     return Judging(Criteria(required), diagnostics)
 
 
@@ -153,12 +154,12 @@ PION = spec_of(two_samples(description())).samples["pion"]
 
 
 def add_targets(parameter: dict[str, Any], **kinds: Any) -> dict[str, Any]:
-    """``parameter`` (of a description) whose ``targets`` also have ``kinds``: ``evaluators``
+    """``parameter`` (of a description) whose ``targets`` also have ``kinds``: ``measurements``
     merged by binding, a geometry or stage target added to those of its kind (a list, then)."""
     targets = parameter.setdefault("targets", {})
     for kind, value in kinds.items():
-        if kind == "evaluators":
-            bindings = targets.setdefault("evaluators", {})
+        if kind == "measurements":
+            bindings = targets.setdefault("measurements", {})
             for binding, setting in value.items():
                 given = bindings.get(binding)
                 if given is None:

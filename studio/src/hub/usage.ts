@@ -1,7 +1,7 @@
 // How a study names a class of measurements: YAML made of what the class declares, with a blank,
 // `<...>`, for each thing that only the study can say.
 
-import type { Evaluator } from "./read";
+import type { Measurement } from "./read";
 
 const TYPES: Record<string, string> = {
   int: "whole number",
@@ -40,9 +40,9 @@ const nameInYaml = (name: string) =>
 
 const capital = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
-/** `evaluator` among the `measurements` of a study. */
-export function usageOf(evaluator: Evaluator): Usage {
-  const { key, name, inputs, collections, settings } = evaluator;
+/** `measurement` among the `measurements` of a study. */
+export function usageOf(measurement: Measurement): Usage {
+  const { key, name, inputs, collections, settings } = measurement;
   const blanks: Blank[] = [];
   const blank = (
     of: string,

@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.errors import EvaluationContractError
+from k4opt.errors import ContractError
 from k4opt.execution import ProvenanceError, RunError
 from k4opt.execution._attempts import (
     ClaimedError,
@@ -40,7 +40,7 @@ from k4opt.execution._attempts import (
 from k4opt.execution._tasks import GeometryWork, Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RemoteTraceback, TaskError
 from k4opt.execution.errors import InfrastructureLossError, LostError, UnfencedLossError
-from k4opt.execution.results import Artifact, EvaluationResult, Status
+from k4opt.execution.results import Artifact, MeasurementResult, Status
 from k4opt.execution.tasks import (
     ATTEMPT_ID,
     GEOMETRY,
@@ -54,13 +54,13 @@ from k4opt.frozen import FrozenMap, same_json
 from k4opt.record.results import PeakMemory
 
 STAGE = TaskId(Kind.STAGE, "simulation", "gamma")
-EVALUATION = TaskId(Kind.EVALUATOR, "test.cell_count", "gamma")
+MEASUREMENT = TaskId(Kind.MEASUREMENT, "test.cell_count", "gamma")
 DIRECTORY = "samples/gamma/simulation"
-EVALUATED = "evaluators/test.cell_count"
+MEASURED = "measurements/test.cell_count"
 SHA = "0" * 64
 WORKSPACE = "c0ffee"
 STAGE_SPEC = TaskSpec(WORKSPACE, Task(STAGE, (GEOMETRY,), DIRECTORY), attempt="a" * 16)
-EVALUATION_SPEC = TaskSpec(WORKSPACE, Task(EVALUATION, (STAGE,), EVALUATED), attempt="b" * 16)
+MEASUREMENT_SPEC = TaskSpec(WORKSPACE, Task(MEASUREMENT, (STAGE,), MEASURED), attempt="b" * 16)
 
 
 def stage_outcome() -> TaskOutcome:
@@ -84,14 +84,14 @@ def stage_outcome() -> TaskOutcome:
     )
 
 
-def evaluation_outcome() -> TaskOutcome:
-    workdir = Path(f"evaluators/test.cell_count/attempts/{'b' * 16}")
-    result = EvaluationResult.invalid(
+def measurement_outcome() -> TaskOutcome:
+    workdir = Path(f"measurements/test.cell_count/attempts/{'b' * 16}")
+    result = MeasurementResult.invalid(
         "too few cells",
         artifacts={"histogram": workdir / "h.json"},
     )
     return TaskOutcome(
-        EVALUATION,
+        MEASUREMENT,
         Status.INVALID,
         "too few cells",
         made=FrozenMap(
@@ -114,7 +114,7 @@ def observed_of(ended: object) -> Observations:
 
 
 @pytest.mark.parametrize(
-    ("spec", "outcome"), [(STAGE_SPEC, stage_outcome()), (EVALUATION_SPEC, evaluation_outcome())]
+    ("spec", "outcome"), [(STAGE_SPEC, stage_outcome()), (MEASUREMENT_SPEC, measurement_outcome())]
 )
 def test_an_outcome_reads_back_as_it_was_written(
     tmp_path: Path, spec: TaskSpec, outcome: TaskOutcome
@@ -154,9 +154,9 @@ def test_an_outcome_is_plain_json_and_written_once(tmp_path: Path) -> None:
     ("error", "kind"),
     [
         (ProvenanceError("k4opt's code changed"), ProvenanceError),
-        (EvaluationContractError("no metric"), EvaluationContractError),
+        (ContractError("no metric"), ContractError),
         (RunError("a worker refused"), RunError),
-        (ZeroDivisionError("an evaluator's own"), TaskError),
+        (ZeroDivisionError("a measurement's own"), TaskError),
     ],
 )
 def test_an_exception_is_raised_again_as_the_k4opt_error_it_was(
@@ -226,7 +226,7 @@ def test_reading_an_outcome_imports_no_module_not_even_one_of_k4opt() -> None:
     [
         replace(STAGE_SPEC, workspace="another"),  # another candidate's
         replace(STAGE_SPEC, attempt="c" * 16),  # another attempt of the task
-        TaskSpec(WORKSPACE, Task(EVALUATION, (STAGE,), DIRECTORY), attempt="a" * 16),
+        TaskSpec(WORKSPACE, Task(MEASUREMENT, (STAGE,), DIRECTORY), attempt="a" * 16),
     ],
 )
 def test_an_outcome_of_another_attempt_is_refused_before_it_is_read(other: TaskSpec) -> None:
@@ -281,8 +281,7 @@ def test_an_outcome_that_does_not_name_its_attempt_whole_is_a_loss_not_another_a
 
 def test_an_outcome_without_what_was_observed_of_its_files_is_a_loss() -> None:
     # the coordinator watches each file a task made from the stat taken where it was made: an
-    # outcome that names a file and no observation of it is not whole, and is never taken (it
-    # used to be, and failed later, as a KeyError where its result was made)
+    # outcome that names a file and no observation of it is not whole, and is never taken
     made = stage_outcome()
     with pytest.raises(InfrastructureLossError, match="nothing observed of gamma/simulation#"):
         decode(encode(STAGE_SPEC, made, Observations()), STAGE_SPEC)
@@ -319,26 +318,25 @@ def test_an_outcome_with_a_part_of_another_kind_is_a_loss(part: str, value: obje
 
 def test_an_outcome_that_breaks_the_contract_of_its_task_is_a_loss() -> None:
     # what ran checked it before it wrote it: a coordinator that reads what no task could have
-    # returned reads a file that is not what was written, which says nothing of the candidate.
-    # An artifact name the contract refuses used to stop the candidate as its error, and an
-    # evaluation without a result passed, to fail later
-    evaluated = encode(EVALUATION_SPEC, evaluation_outcome(), observed_of(evaluation_outcome()))
+    # returned reads a file that is not what was written, which says nothing of the candidate:
+    # an artifact name the contract refuses, or a measurement without a result, is such a loss
+    measured = encode(MEASUREMENT_SPEC, measurement_outcome(), observed_of(measurement_outcome()))
     made = encode(STAGE_SPEC, stage_outcome(), observed_of(stage_outcome()))
-    result = evaluated["outcome"]["result"]
+    result = measured["outcome"]["result"]
     negative = dict(result, artifacts={"no name!": "h.json"})
     for broken, spec in (
-        (evaluated["outcome"] | {"result": negative}, EVALUATION_SPEC),
-        (evaluated["outcome"] | {"result": None}, EVALUATION_SPEC),
-        (evaluated["outcome"] | {"status": "valid"}, EVALUATION_SPEC),  # its result is invalid
+        (measured["outcome"] | {"result": negative}, MEASUREMENT_SPEC),
+        (measured["outcome"] | {"result": None}, MEASUREMENT_SPEC),
+        (measured["outcome"] | {"status": "valid"}, MEASUREMENT_SPEC),  # its result is invalid
         (
-            evaluated["outcome"] | {"status": "blocked", "result": result | {"status": "blocked"}},
-            EVALUATION_SPEC,
+            measured["outcome"] | {"status": "blocked", "result": result | {"status": "blocked"}},
+            MEASUREMENT_SPEC,
         ),
         (made["outcome"] | {"result": result}, STAGE_SPEC),
         (made["outcome"] | {"status": "valid"}, STAGE_SPEC),
         (made["outcome"] | {"status": "failed", "message": None}, STAGE_SPEC),
     ):
-        held = (evaluated if spec is EVALUATION_SPEC else made) | {"outcome": broken}
+        held = (measured if spec is MEASUREMENT_SPEC else made) | {"outcome": broken}
         with pytest.raises(InfrastructureLossError, match="is incomplete"):
             decode(held, spec)
     taken, _ = decode(
@@ -385,16 +383,16 @@ def test_an_outcome_whose_files_are_not_its_attempt_s_is_refused(where: Path) ->
     ):
         with pytest.raises(RunError, match="not in its attempt's directory"):
             decode(encode(STAGE_SPEC, bad, observed_of(bad)), STAGE_SPEC)
-    evaluated = evaluation_outcome()
-    assert evaluated.result is not None
-    stale = replace(evaluated, workdir=Path(f"{EVALUATED}/attempts/{'c' * 16}"))
+    measured = measurement_outcome()
+    assert measured.result is not None
+    stale = replace(measured, workdir=Path(f"{MEASURED}/attempts/{'c' * 16}"))
     with pytest.raises(RunError, match="is not its attempt's"):
-        decode(encode(EVALUATION_SPEC, stale, observed_of(stale)), EVALUATION_SPEC)
-    returned = replace(evaluated.result, artifacts={"histogram": where})
-    held = encode(EVALUATION_SPEC, replace(evaluated, result=returned), observed_of(evaluated))
+        decode(encode(MEASUREMENT_SPEC, stale, observed_of(stale)), MEASUREMENT_SPEC)
+    returned = replace(measured.result, artifacts={"histogram": where})
+    held = encode(MEASUREMENT_SPEC, replace(measured, result=returned), observed_of(measured))
     with pytest.raises(RunError, match="not in its attempt's directory"):
-        decode(held, EVALUATION_SPEC)
-    assert decode(encode(EVALUATION_SPEC, evaluated, observed_of(evaluated)), EVALUATION_SPEC)
+        decode(held, MEASUREMENT_SPEC)
+    assert decode(encode(MEASUREMENT_SPEC, measured, observed_of(measured)), MEASUREMENT_SPEC)
 
 
 def test_an_output_from_outside_is_taken_only_as_the_file_the_task_was_given() -> None:

@@ -3,13 +3,13 @@
 :class:`EvaluationSession` resolves the problem once, binds the measurement classes by what they
 declare (:mod:`k4opt.execution._binding`) and takes what it evaluates with, the identity of every
 file the problem names included (:mod:`k4opt.execution._baseline`). For each candidate it then
-validates the candidate, makes the request of each evaluation and asks each evaluator class's
+validates the candidate, makes the request of each measurement and asks each measurement class's
 ``check`` about it (:mod:`k4opt.execution._preflight`), which may reject the candidate
 (:class:`~k4opt.execution.Rejected`), and checks that none of what it evaluates with changed;
 nothing is created before this succeeds. It then admits the candidate into a new run directory of
 its own and runs its tasks there (:mod:`k4opt.execution._drive`): the geometry task materializes
 the candidate's geometry into it, each pipeline stage of each sample runs once and each
-evaluation measures its sample, or the candidate, with a new instance of its evaluator created
+measurement measures its sample, or the candidate, with a new instance of its measurement created
 where it runs. Its record is then checked and published (:mod:`k4opt.execution._publish`).
 """
 
@@ -119,7 +119,7 @@ def _named(binding: _Binding) -> dict[str, Place]:
 
 
 def _try_reconstructions(problem: ResolvedProblem, binding: _Binding, runs: DryRuns) -> None:
-    """Raise :class:`~k4opt.errors.EvaluationContractError` if the job of a reconstruction
+    """Raise :class:`~k4opt.errors.ContractError` if the job of a reconstruction
     that runs does not take its arguments
     (:func:`~k4opt.execution._reconstruction.try_reconstruction`): before anything is simulated,
     so that a misspelt argument costs a second, not a simulation."""
@@ -431,10 +431,10 @@ def _observation(asked: Observation) -> tuple[Observation, str | None]:
 
 
 class EvaluationSession:
-    """Candidates of one problem, evaluated with the same evaluators: one task after another in
+    """Candidates of one problem, evaluated with the same measurements: one task after another in
     the caller's thread, or as many at once as it has worker processes (:meth:`open`).
 
-    :meth:`open` resolves the problem once, binds each entry of its ``evaluators`` to the
+    :meth:`open` resolves the problem once, binds each entry of its ``measurements`` to the
     measurement class it names, without creating it, and checks what does not depend on a
     candidate. It also records the identity (size and SHA-256) of every file the stages read: a
     stage given as a ``file``, a file a ddsim option names, and what the geometry's external
@@ -499,7 +499,7 @@ class EvaluationSession:
             environment = baseline.process["environment"]
             assert isinstance(environment, Mapping)
             described = session_spec(
-                self._context, binding.evaluations, environment, baseline.software
+                self._context, binding.measurement_tasks, environment, baseline.software
             )
             # before anything is written for them: what its jobs would not see, where they run
             roots = [problem.root, problem.source.root]
@@ -528,18 +528,18 @@ class EvaluationSession:
         """Open ``spec`` to evaluate its candidates; every relative path it names is read from the
         workspace ``root`` (:mod:`k4opt.workspace`).
 
-        Each binding of the problem's ``evaluators`` is measured by the class the study's
-        measurement names (``use:``); each is bound without creating it, and every evaluation of
+        Each binding of the problem's ``measurements`` is measured by the class the study's
+        measurement names (``use:``); each is bound without creating it, and every measurement of
         every candidate creates one new instance where it runs. ``judgings`` are what the candidates
         are evaluated for (a study's levels: the first is the default of a request); without them
-        each is a standalone evaluation, every evaluation required. A reconstruction that no
+        each is a standalone evaluation, every measurement required. A reconstruction that no
         parameter reaches is dry-run when the session opens; one a parameter reaches, with each
         candidate's values instead. ``event_files`` are the files each sample read from ``files``
         takes its events of (:func:`k4opt.event_files.find`), by sample: enough for every candidate;
-        they are refused if they were simulated with another detector. A stage or an evaluation that
+        they are refused if they were simulated with another detector. A stage or a measurement that
         runs longer than the problem's ``timeout`` for it is stopped and fails, its candidate with
         it, and its logs are kept. ``workers`` says where the tasks (geometries, simulations,
-        evaluations) run: ``"inline"``, in this process, one after another; or a number of worker
+        measurements) run: ``"inline"``, in this process, one after another; or a number of worker
         processes, each running one task at a time, of one candidate and of several
         (:meth:`evaluate_each`), so that a crash or an OOM kill of a measurement fails its task, not
         the session. Workers load the classes again by their references (a
@@ -552,18 +552,18 @@ class EvaluationSession:
         (``numberOfThreads``) holds as many workers while it runs. The ``check`` of each measurement
         is still called in this process, without a time limit, before anything of its candidate is
         created. Inline, nothing stops the Python of a task, so a problem that limits its
-        evaluations (its ``timeout``) needs workers to evaluate candidates, though not to check them
-        (:meth:`check_limits`); a stage's limit stops the program the stage runs. Close a session
-        (:meth:`close`, or ``with``) to stop its workers. ``observe`` says how closely the program
-        of each stage is observed while it runs (:data:`k4opt.program.Observation`): ``files``,
-        under ``strace``, records each file it read (its footprint, :mod:`k4opt.software.observe`),
-        which a later study needs to reuse its output; ``libraries`` only the libraries it loaded;
-        ``none`` nothing. Where programs cannot be observed as asked (no ``strace``, or tracing
-        forbidden), the session observes them at the next level that works, and says so in
-        :attr:`warnings`. Observation never changes what a stage makes, nor which stages of the
-        session share an output. Raises a :class:`~k4opt.errors.K4OptError` for an invalid problem,
-        measurement, stage or input (an :class:`~k4opt.errors.EvaluationContractError` for a class
-        that is no measurement or an entry that does not fit it), and
+        measurements (its ``timeout``) needs workers to evaluate candidates, though not to check
+        them (:meth:`check_limits`); a stage's limit stops the program the stage runs. Close a
+        session (:meth:`close`, or ``with``) to stop its workers. ``observe`` says how closely the
+        program of each stage is observed while it runs (:data:`k4opt.program.Observation`):
+        ``files``, under ``strace``, records each file it read (its footprint,
+        :mod:`k4opt.software.observe`), which a later study needs to reuse its output; ``libraries``
+        only the libraries it loaded; ``none`` nothing. Where programs cannot be observed as asked
+        (no ``strace``, or tracing forbidden), the session observes them at the next level that
+        works, and says so in :attr:`warnings`. Observation never changes what a stage makes, nor
+        which stages of the session share an output. Raises a :class:`~k4opt.errors.K4OptError` for
+        an invalid problem, measurement, stage or input (a :class:`~k4opt.errors.ContractError` for
+        a class that is no measurement or an entry that does not fit it), and
         :class:`~k4opt.execution.ProvenanceError` if k4opt's own files changed since this process
         first identified them (:func:`k4opt.revision.code_unchanged`).
         """
@@ -660,7 +660,7 @@ class EvaluationSession:
         return self._warnings
 
     def diagnostics(self, judging: Judging | None = None) -> tuple[str, ...]:
-        """The evaluations that no required evaluator of ``judging``
+        """The measurements that no required measurement of ``judging``
         (the problem's own by default) reads, by label (``zz/calo.occupancy``), in plan order:
         each is run and recorded, but whatever its result, the status of a candidate evaluated
         for it does not depend on it. Raises :class:`ValueError` for a judging the session was
@@ -668,7 +668,7 @@ class EvaluationSession:
         binding = self._binding
         return tuple(
             task.id.label
-            for task in binding.plans[binding.judged(judging)].of(Kind.EVALUATOR)
+            for task in binding.plans[binding.judged(judging)].of(Kind.MEASUREMENT)
             if not task.required
         )
 
@@ -831,16 +831,18 @@ class EvaluationSession:
 
     def check_limits(self) -> None:
         """Raise :class:`~k4opt.execution.RunError` if this session could not keep the time
-        limits of the problem's evaluations: inline, nothing stops an evaluation that runs in
+        limits of the problem's measurements: inline, nothing stops a measurement that runs in
         this process when its time runs out, and no limit is claimed that is not kept:
         :meth:`evaluate_each` refuses such a session before it creates anything."""
         if self._backend is not None:
             return
         spec = self.spec
-        limited = [f"evaluators[{i}].timeout" for i, e in enumerate(spec.evaluators) if e.timeout]
+        limited = [
+            f"measurements[{i}].timeout" for i, e in enumerate(spec.measurements) if e.timeout
+        ]
         if limited:
             raise RunError(
-                f"{', '.join(limited)}: an evaluation that runs in the session's own "
+                f"{', '.join(limited)}: a measurement that runs in the session's own "
                 "process cannot be stopped when its time runs out; evaluate with worker processes "
                 "(--workers 1, or more)"
             )
@@ -862,7 +864,7 @@ class EvaluationSession:
     ) -> Evaluations:
         """Evaluate the candidate of each of ``requests`` into the new directory its ``output``
         names, and give each ``(request, outcome)`` as its candidate ends: its :class:`RunOutcome`,
-        with its summary written there, the :class:`Rejected` of a candidate an evaluator's
+        with its summary written there, the :class:`Rejected` of a candidate a measurement's
         ``check`` rejected (nothing of it was created), or the exception that stopped it, if one
         did (nothing else is then written for it).
 
@@ -877,8 +879,8 @@ class EvaluationSession:
         and an existing ``output``, an unusable location or a file the stages or the geometry read,
         the environment or k4opt's code that changed since the session opened a
         :class:`~k4opt.errors.K4OptError`. Execution problems are
-        ``failed`` or ``invalid`` results in the outcome; a result that breaks the evaluation
-        contract raises an :class:`~k4opt.errors.EvaluationContractError` after the stages
+        ``failed`` or ``invalid`` results in the outcome; a result that breaks the
+        contract raises an :class:`~k4opt.errors.ContractError` after the stages
         ran, and no summary is written. Nor is one written if what was checked changed while the
         candidate ran: that raises a :class:`~k4opt.execution.RunError`, since the record could
         not say which files or code the candidate was evaluated with.
@@ -1039,7 +1041,7 @@ class EvaluationSession:
     ) -> Generator[tuple[RunRequest, RunOutcome | Rejected | Exception]]:
         runs: dict[str, _Run] = {}
         backend: Backend = self._backend or InlineBackend(
-            self._context, dict(self._binding.evaluations)
+            self._context, dict(self._binding.measurement_tasks)
         )
         # the owner of the run directory of each candidate under way, until it was published or
         # its error given: no other coordinator works there meanwhile
@@ -1145,7 +1147,7 @@ class EvaluationSession:
 
     def _start(self, request: RunRequest, under_way: Collection[Path | None] = ()) -> _Run:
         """A candidate checked and prepared (:meth:`_prepare`), with its own new run directory
-        (not yet created) as its workspace (:func:`_check_output`); one an evaluator rejected,
+        (not yet created) as its workspace (:func:`_check_output`); one a measurement rejected,
         with no workspace."""
         reference = _run_reference(request.run)
         started = time.perf_counter()
@@ -1316,7 +1318,7 @@ class EvaluationSession:
         judging: Judging | None = None,
     ) -> tuple[dict[str, Scalar], CandidateKey, _Prepared | Rejected, list[Override]]:
         """The checked candidate, its key, what its preflight prepared (its configuration and
-        the requests made for it, or why an evaluator rejected it) and its overrides; with the
+        the requests made for it, or why a measurement rejected it) and its overrides; with the
         events and seeds of ``statistics``, judged by ``judging``."""
         spec = self._baseline.spec
         values, key = validate_candidate(spec, candidate)

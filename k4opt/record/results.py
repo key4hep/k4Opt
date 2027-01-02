@@ -16,21 +16,22 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from k4opt.errors import EvaluationContractError
-from k4opt.execution.results import Artifact, CandidateKey, EvaluationRecord, Status
+from k4opt.errors import ContractError
+from k4opt.execution.results import Artifact, CandidateKey, MeasurementRecord, Status
 from k4opt.execution.tasks import Kind, Plan, Task, TaskId, stage_task
 from k4opt.frozen import FrozenMap, Json, freeze
 
 DONE = "done"
-"""The status of a geometry or a stage that is available; an evaluator's is ``valid`` instead."""
+"""The status of a geometry or a stage that is available; a measurement's is ``valid`` instead."""
 
 
 _SUCCEEDED = frozenset({DONE, Status.VALID})
 
 DECLINED = "not run: its check() rejected the candidate"
-"""How the ``invalid`` result of a diagnostic whose evaluator's ``check()`` rejected the candidate
+"""How the ``invalid`` result of a diagnostic whose measurement's ``check()`` rejected the candidate
 begins, followed by the rejection in parentheses: it was never called, so it measured, made and
-printed nothing. (A required evaluation that rejects rejects the candidate, which has no record.)"""
+printed nothing. (A required measurement that rejects rejects the candidate, which has no
+record.)"""
 
 
 def declined(reason: str) -> str:
@@ -59,14 +60,14 @@ class TaskResult:
     """What one task left behind.
 
     ``status`` is ``done``, ``failed`` or ``blocked`` for the geometry and a stage, and the
-    status of its result (``valid``, ``invalid``, ``failed``) or ``blocked`` for an evaluator;
+    status of its result (``valid``, ``invalid``, ``failed``) or ``blocked`` for a measurement;
     ``message`` says why one did not succeed. ``output`` is what the tasks that read it are given,
     by its name (the compact file of the geometry, the events of a stage), ``None`` if it gives
     nothing (a particle gun); ``artifacts`` are its other files (logs) and ``provenance`` how it
     ran. ``made`` holds, by name, the files it made that its record identifies: the output of a
-    stage that ran, the artifacts of an evaluator (the geometry it made is identified by its
+    stage that ran, the artifacts of a measurement (the geometry it made is identified by its
     fingerprint, in ``provenance``). ``blocked_by`` holds the tasks that did not
-    succeed and kept a ``blocked`` one from running; ``record`` the evaluator's record, blocked
+    succeed and kept a ``blocked`` one from running; ``record`` the measurement's record, blocked
     ones included. ``elapsed_seconds`` is
     the wall time k4opt spent on it, ``None`` if it did not run; ``memory`` its peak memory,
     ``None`` if it did not run.
@@ -80,14 +81,14 @@ class TaskResult:
     provenance: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
     elapsed_seconds: float | None = None
     blocked_by: tuple[TaskId, ...] = ()
-    record: EvaluationRecord | None = None
+    record: MeasurementRecord | None = None
     made: Mapping[str, Artifact] = field(default_factory=lambda: FrozenMap({}))
     memory: PeakMemory | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "artifacts", FrozenMap(self.artifacts))
         object.__setattr__(self, "made", FrozenMap(self.made))
-        provenance = freeze(self.provenance, f"{self.id.label} provenance", EvaluationContractError)
+        provenance = freeze(self.provenance, f"{self.id.label} provenance", ContractError)
         object.__setattr__(self, "provenance", provenance)
         object.__setattr__(self, "blocked_by", tuple(self.blocked_by))
 
@@ -161,11 +162,11 @@ def _message(results: Sequence[TaskResult]) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class CandidateRecord:
-    """One candidate, measured by every evaluator of its problem.
+    """One candidate, measured by every measurement of its problem.
 
     ``plan`` holds its tasks, and ``results`` the result of each, in plan order: its geometry,
-    the pipeline stages of each sample that its evaluators read, each recorded once, and every
-    evaluation, with only its own work. ``elapsed_seconds`` is the wall time of the whole
+    the pipeline stages of each sample that its measurements read, each recorded once, and every
+    measurement, with only its own work. ``elapsed_seconds`` is the wall time of the whole
     evaluation: the tasks and k4opt's checks. Its mappings are read-only copies.
     ``warnings`` are the session's: constants the problem sets that nothing in the geometry
     uses.
@@ -180,28 +181,28 @@ class CandidateRecord:
     def __post_init__(self) -> None:
         missing = [task.id.label for task in self.plan.tasks if task.id not in self.results]
         if missing or len(self.results) != len(self.plan.tasks):
-            raise EvaluationContractError(
+            raise ContractError(
                 f"the results do not match the plan's tasks (missing: {', '.join(missing)})"
             )
         results = {task.id: self.results[task.id] for task in self.plan.tasks}
         object.__setattr__(self, "results", FrozenMap(results))
 
     @property
-    def evaluations(self) -> Mapping[str, EvaluationRecord]:
-        """The record of each evaluation, by its label (``gamma/calo.photon``, ``readout``), in
-        plan order; a blocked one's evaluator was never called."""
+    def measurements(self) -> Mapping[str, MeasurementRecord]:
+        """The record of each measurement, by its label (``gamma/calo.photon``, ``readout``), in
+        plan order; a blocked one's measurement was never called."""
         return FrozenMap(
             {
                 task.id.label: record
-                for task in self.plan.of(Kind.EVALUATOR)
+                for task in self.plan.of(Kind.MEASUREMENT)
                 if (record := self.results[task.id].record) is not None
             }
         )
 
     @property
-    def records(self) -> tuple[EvaluationRecord, ...]:
-        """The record of each evaluation, in plan order."""
-        return tuple(self.evaluations.values())
+    def records(self) -> tuple[MeasurementRecord, ...]:
+        """The record of each measurement, in plan order."""
+        return tuple(self.measurements.values())
 
     def stage(self, name: str, sample: str) -> TaskResult | None:
         """The result of the stage ``name`` of ``sample``, ``None`` if it was not planned."""
@@ -210,7 +211,7 @@ class CandidateRecord:
     @property
     def status(self) -> Status:
         """From the required tasks alone: ``failed`` if one failed (the evaluation is
-        incomplete), otherwise ``invalid`` if an evaluator found the result unusable (and the
+        incomplete), otherwise ``invalid`` if a measurement found the result unusable (and the
         tasks that read it were not run), otherwise ``valid``. A diagnostic changes nothing."""
         return candidate_status(self.plan, self.results)
 
@@ -225,7 +226,7 @@ class CandidateRecord:
         """The result of each task that is not required and did not succeed, in plan order."""
         return tuple(diagnostics(self.plan, self.results))
 
-    def record(self, label: str) -> EvaluationRecord:
-        """The record of the evaluation ``label`` (``gamma/calo.photon``, ``readout``);
+    def record(self, label: str) -> MeasurementRecord:
+        """The record of the measurement ``label`` (``gamma/calo.photon``, ``readout``);
         :class:`KeyError` if there is none."""
-        return self.evaluations[label]
+        return self.measurements[label]

@@ -1,10 +1,10 @@
-"""Internal: a :class:`~k4opt.measurement.Measurement` run as one evaluation of a candidate.
+"""Internal: a :class:`~k4opt.measurement.Measurement` run on a candidate.
 
 The engine's model binds each measurement of a study to its class (``implementation``,
 :func:`load_measurement`), with three settings that :mod:`k4opt.run.spec` writes: ``points``,
 which points each input receives, with their coordinates; ``given``, what the study gives the
 class; and ``random``, the seed of its random numbers. Each input of the class is a role of the
-evaluation, filled with the files of sample stages or the results of other measurements; a
+measurement, filled with the files of sample stages or the results of other measurements; a
 :class:`~k4opt.measurement.Geometry` input gets the candidate's compact file. What the class
 measured is the artifact ``result`` (:data:`RESULT`), a JSON file with the values of every metric in
 the order of their points and the files it wrote, which is also what a measurement of results reads.
@@ -24,15 +24,15 @@ from k4opt.errors import (
     MACHINE,
     CandidateRejected,
     CodeLoadError,
-    EvaluationContractError,
-    EvaluationFailed,
+    ContractError,
     FileUnread,
+    MeasurementFailed,
     Verdict,
     is_io_failure,
 )
 from k4opt.execution._files import unless_read_lost
 from k4opt.execution.errors import InfrastructureLossError
-from k4opt.execution.results import Declaration, EvaluationRequest, EvaluationResult, Role
+from k4opt.execution.results import Declaration, MeasurementRequest, MeasurementResult, Role
 from k4opt.frozen import Json
 from k4opt.measurement import Events, InconclusiveError, InvalidError, Measurement, Results, Value
 from k4opt.measurement.base import entries_of, measured
@@ -43,26 +43,24 @@ RESULT = "result"
 """The artifact that holds what was measured."""
 
 READS = (RESULT,)
-"""What an evaluation reads of another."""
+"""What a measurement reads of another."""
 
 SETTINGS: Mapping[str, type] = {"points": str, "given": str, "random": int}
-"""The settings of an evaluation, each with the type of its value."""
+"""The settings of a measurement, each with the type of its value."""
 
 
 def load_measurement(reference: str) -> type[Measurement]:
     """The measurement class that ``reference`` names, ``FILE.py:Class`` or ``module:Class``,
     loaded and identified by :func:`~k4opt.usercode.load_class`. Raises
-    :class:`EvaluationContractError`."""
+    :class:`ContractError`."""
     try:
         cls = load_class(reference, "measurement")
     except CodeLoadError as exc:
-        raise EvaluationContractError(str(exc)) from exc
+        raise ContractError(str(exc)) from exc
     except Verdict as exc:  # a file it reads as it is imported, say
-        raise EvaluationContractError(
-            f"importing {reference} failed: {type(exc).__name__}: {exc}"
-        ) from exc
+        raise ContractError(f"importing {reference} failed: {type(exc).__name__}: {exc}") from exc
     if not issubclass(cls, Measurement):
-        raise EvaluationContractError(
+        raise ContractError(
             f"{reference} is no measurement: write class {cls.__name__}(Measurement), of "
             "k4opt.measurement"
         )
@@ -70,7 +68,7 @@ def load_measurement(reference: str) -> type[Measurement]:
 
 
 def declaration_of(cls: type[Measurement]) -> Declaration:
-    """What an evaluation of ``cls`` declares, as a record keeps it: a role for each input, which
+    """What a measurement of ``cls`` declares, as a record keeps it: a role for each input, which
     reads the files of a stage of samples or the results of other measurements, and the one
     artifact :data:`RESULT`."""
     roles = {
@@ -81,24 +79,22 @@ def declaration_of(cls: type[Measurement]) -> Declaration:
 
 
 def check_settings(settings: Mapping[str, Json]) -> None:
-    """Raise :class:`EvaluationContractError` unless ``settings`` are those of an evaluation
+    """Raise :class:`ContractError` unless ``settings`` are those of a measurement
     (:data:`SETTINGS`), each of its type."""
     if settings.keys() != SETTINGS.keys():
-        raise EvaluationContractError(
+        raise ContractError(
             f"settings: expected {', '.join(SETTINGS)}, got {', '.join(settings) or 'none'}"
         )
     for name, kind in SETTINGS.items():
         value = settings[name]
         if isinstance(value, bool) or not isinstance(value, kind):
-            raise EvaluationContractError(f"settings.{name} must be a {kind.__name__}")
+            raise ContractError(f"settings.{name} must be a {kind.__name__}")
 
 
 def check_setting(name: str) -> None:
-    """Raise :class:`EvaluationContractError` unless a parameter may set the setting ``name``."""
+    """Raise :class:`ContractError` unless a parameter may set the setting ``name``."""
     if name not in SETTINGS:
-        raise EvaluationContractError(
-            f"there is no setting {name!r}; the settings are {', '.join(SETTINGS)}"
-        )
+        raise ContractError(f"there is no setting {name!r}; the settings are {', '.join(SETTINGS)}")
 
 
 def prepare(cls: type[Measurement]) -> None:
@@ -131,14 +127,14 @@ def check(cls: type[Measurement], settings: Mapping[str, Json]) -> None:
 
 def measure(
     cls: type[Measurement],
-    request: EvaluationRequest,
+    request: MeasurementRequest,
     where: str,
     made_as: Mapping[Path, str | None],
-) -> EvaluationResult:
+) -> MeasurementResult:
     """What ``cls`` measures with ``request``, written into its ``workdir`` as the artifact
     :data:`RESULT`: a ``valid`` result, or an ``invalid`` one if the class says the detector is
     wrong. A measurement that cannot tell is ``valid``, each metric with why. Raises
-    :class:`~k4opt.errors.EvaluationFailed` for one that failed, from what it raised, whose
+    :class:`~k4opt.errors.MeasurementFailed` for one that failed, from what it raised, whose
     traceback goes to the log; a verdict of what read its files as it is (a result of another
     measurement that cannot be read, or is no JSON, a :class:`~k4opt.errors.FileUnread`), and the
     :class:`OSError` of a machine that failed it (:data:`~k4opt.errors.MACHINE`). An ``invalid``
@@ -146,8 +142,8 @@ def measure(
     of the filesystem first (:func:`~k4opt.execution._files.unless_read_lost`, ``where`` names the
     evaluation, ``made_as`` the files it was given); a :data:`RESULT` that cannot be written for
     the filesystem raises :class:`~k4opt.execution.errors.InfrastructureLossError`, one the class
-    took (it made a ``result.json``, or removed its ``workdir``) :class:`EvaluationContractError`.
-    Whatever its verdict, raises :class:`EvaluationContractError` if a list, dict or set of the
+    took (it made a ``result.json``, or removed its ``workdir``) :class:`ContractError`.
+    Whatever its verdict, raises :class:`ContractError` if a list, dict or set of the
     class changed: the next candidate in this process would find the values of this one there."""
     held = _held(cls)
     try:
@@ -176,7 +172,7 @@ def _check_kept_nothing(cls: type, before: Mapping[tuple[type, str], str]) -> No
         if now.get((owner, name)) != before.get((owner, name))
     ]
     if changed:
-        raise EvaluationContractError(
+        raise ContractError(
             f"{cls.__name__}: {', '.join(changed)} changed as it measured, so the values of one "
             "candidate would count for the next; keep nothing on the class, make it in measure()"
         )
@@ -184,10 +180,10 @@ def _check_kept_nothing(cls: type, before: Mapping[tuple[type, str], str]) -> No
 
 def _measure(
     cls: type[Measurement],
-    request: EvaluationRequest,
+    request: MeasurementRequest,
     where: str,
     made_as: Mapping[Path, str | None],
-) -> EvaluationResult:
+) -> MeasurementResult:
     workdir = request.workdir
     assert workdir is not None
     declared = cls.k4opt
@@ -218,7 +214,7 @@ def _measure(
             out["files"][name] = None if there is None else str(there)
     except InvalidError as exc:
         unless_read_lost(exc, where, made_as)  # a reader the filesystem failed: no verdict
-        return EvaluationResult.invalid(str(exc) or "invalid")
+        return MeasurementResult.invalid(str(exc) or "invalid")
     except InconclusiveError as exc:
         unless_read_lost(exc, where, made_as)
         out["metrics"] = dict.fromkeys(declared.metrics, str(exc) or "inconclusive")
@@ -226,13 +222,13 @@ def _measure(
         if isinstance(exc, OSError) and exc.errno in MACHINE:  # the machine's, not the class's
             raise
         traceback.print_exc()  # to the log
-        raise EvaluationFailed(raised(exc, cls)) from exc
+        raise MeasurementFailed(raised(exc, cls)) from exc
     path = workdir / f"{RESULT}.json"
     try:
         with path.open("x", encoding="utf-8") as file:  # made by k4opt alone
             file.write(json.dumps(out, indent=1) + "\n")
     except FileExistsError:
-        raise EvaluationContractError(
+        raise ContractError(
             f"{cls.__name__}: {path.name} is k4opt's own file in self.workdir: name yours otherwise"
         ) from None
     except OSError as exc:
@@ -240,11 +236,11 @@ def _measure(
             raise InfrastructureLossError(
                 f"{where}: {path} cannot be written: {exc.strerror or exc}"
             ) from None
-        raise EvaluationContractError(
+        raise ContractError(
             f"{cls.__name__}: {path} cannot be written: {exc.strerror or exc}; leave self.workdir "
             "as k4opt made it"
         ) from None
-    return EvaluationResult.valid(artifacts={RESULT: path})
+    return MeasurementResult.valid(artifacts={RESULT: path})
 
 
 def _result_of(label: str, path: Path) -> Mapping[str, Any]:

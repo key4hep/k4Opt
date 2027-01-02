@@ -10,9 +10,9 @@ const PARTS = ["ECAL barrel", "ECAL endcap", "HCAL barrel", "vertex detector", "
 
 export function manyOf(
   written: Any,
-  n = { problems: 100, studies: 90, samples: 40, evaluators: 69 },
+  n = { problems: 100, studies: 90, samples: 40, measurements: 69 },
 ): Any {
-  const [study, problem, samples, evaluator] = [
+  const [study, problem, samples, measurement] = [
     written.studies[0],
     written.problems[0],
     written.samples[0],
@@ -35,8 +35,8 @@ export function manyOf(
       ...dayOf(`samples/set_${i}`),
       title: `Photons of set ${i}, 1–${10 + i} GeV`,
     })),
-    measurements: list(n.evaluators, (i) => ({
-      ...evaluator,
+    measurements: list(n.measurements, (i) => ({
+      ...measurement,
       key: `made.up_${i}`,
       ...dayOf(`made.up_${i}`),
       title: `Measurement ${i} of the energy in isolated showers`,

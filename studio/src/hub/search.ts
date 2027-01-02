@@ -27,7 +27,7 @@ export interface Found extends Indexed {
   why: string | null;
 }
 
-/** How many of its metrics the row of an evaluator names. */
+/** How many of its metrics the row of a measurement names. */
 export const SHOWN_METRICS = 3;
 
 const IN_GEV: Record<string, number> = { "": 1e-9, k: 1e-6, m: 1e-3, g: 1, t: 1e3 };
@@ -88,11 +88,11 @@ export function indexHub(hub: Hub): Indexed[] {
     const samples =
       entry.kind === "samples"
         ? [entry]
-        : entry.kind === "evaluator"
+        : entry.kind === "measurement"
           ? distinctBy(
               problems.flatMap((problem) =>
                 problem.bindings
-                  .filter(({ evaluator }) => evaluator === entry.key)
+                  .filter(({ measurement }) => measurement === entry.key)
                   .flatMap((binding) => samplesOf(hub, problem, binding)),
               ),
               ({ key }) => key,
@@ -136,7 +136,7 @@ export function indexHub(hub: Hub): Indexed[] {
     const measured = (bindings: Binding[]) => [
       ...new Set(bindings.flatMap(({ metrics }) => metrics.map(({ name }) => name))),
     ];
-    if (entry.kind === "evaluator") {
+    if (entry.kind === "measurement") {
       add("Name", [entry.name], 6); // may be `file.Class`, which its key does not hold
       add("Measures", [entry.summary], 3);
       entry.metrics.forEach(({ name }, i) => {
@@ -146,7 +146,7 @@ export function indexHub(hub: Hub): Indexed[] {
       for (const { name, about } of entry.metrics)
         if (about !== null) add("Metric", [`${metricName(name)}: ${about}`]);
       for (const name of measured(
-        problems.flatMap(({ bindings }) => bindings.filter((b) => b.evaluator === entry.key)),
+        problems.flatMap(({ bindings }) => bindings.filter((b) => b.measurement === entry.key)),
       ))
         if (!entry.metrics.some((metric) => metric.name === name))
           add("Metric", [`${name} (${metricName(name)})`], 4);
@@ -159,7 +159,7 @@ export function indexHub(hub: Hub): Indexed[] {
       );
       add(
         "Measurement",
-        entry.bindings.map(({ evaluator }) => evaluator),
+        entry.bindings.map(({ measurement }) => measurement),
       );
       add(
         "Metric",
@@ -226,7 +226,7 @@ export function search(entries: Indexed[], query: string): Found[] {
   const found: { score: number; found: Found }[] = [];
   for (const each of entries) {
     const { entry } = each;
-    const names = entry.kind === "evaluator" ? [entry.key, entry.name, entry.class] : [entry.key];
+    const names = entry.kind === "measurement" ? [entry.key, entry.name, entry.class] : [entry.key];
     let score = names.some((name) => name.toLowerCase() === wanted) ? 1000 : 0;
     let why: string | null = null;
     let isFound = true;

@@ -97,12 +97,12 @@ def test_the_geometry_component_still_exports_git_info() -> None:
 
 @requires_git
 def test_a_file_tracked_by_a_checkout_has_its_revision(tmp_path: Path) -> None:
-    commit = git_checkout(tmp_path, {"study/evaluator.py": "", "study/helper.py": ""})
-    revision = tracked_revision(tmp_path / "study" / "evaluator.py")
+    commit = git_checkout(tmp_path, {"study/measurement.py": "", "study/helper.py": ""})
+    revision = tracked_revision(tmp_path / "study" / "measurement.py")
     assert revision is not None
     assert (revision.commit, revision.dirty) == (commit, False)
     (tmp_path / "study" / "helper.py").write_text("changed = True\n")  # another tracked file
-    revision = tracked_revision(tmp_path / "study" / "evaluator.py")
+    revision = tracked_revision(tmp_path / "study" / "measurement.py")
     assert revision is not None and revision.dirty
 
 

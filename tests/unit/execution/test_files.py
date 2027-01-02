@@ -13,7 +13,7 @@ from k4opt import hashing
 from k4opt.execution import _files
 from k4opt.execution._files import Made, Observed, Tree, file_looks, snapshot
 from k4opt.execution._reuse import Reuse, Source, reused
-from k4opt.execution.tasks import GEOMETRY, Task, evaluator_task, stage_task
+from k4opt.execution.tasks import GEOMETRY, Task, measurement_task, stage_task
 from k4opt.hashing import file_identity, stat_of
 
 SIMULATION = stage_task("simulation", "gamma")
@@ -29,7 +29,7 @@ def test_a_made_file_is_named_by_its_task_and_hashed_only_if_asked(tmp_path: Pat
     assert unhashed.artifact.ref == "gamma/simulation#events"
     assert (unhashed.artifact.path, unhashed.artifact.bytes) == (path, 6)
     assert unhashed.artifact.sha256 is None
-    hashed = Made.file(evaluator_task("plot"), "histogram", path, hashed=True)
+    hashed = Made.file(measurement_task("plot"), "histogram", path, hashed=True)
     assert hashed.artifact.ref == "plot#histogram"
     assert hashed.artifact.sha256 is not None and len(hashed.artifact.sha256) == 64
     with pytest.raises(OSError, match="is no file"):
@@ -52,7 +52,7 @@ def test_a_file_replaced_while_it_is_hashed_is_refused(
     monkeypatch.setattr(_files, "sha256_of", replaced)
     # the size of one version with the hash of another, which changed() would then trust
     with pytest.raises(OSError, match="changed while it was hashed"):
-        Made.file(evaluator_task("plot"), "histogram", path, hashed=True)
+        Made.file(measurement_task("plot"), "histogram", path, hashed=True)
 
 
 @pytest.mark.parametrize("hashed", [False, True])

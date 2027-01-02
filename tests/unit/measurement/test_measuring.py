@@ -233,14 +233,14 @@ def test_a_class_reads_the_files_written_with_a_value(tmp_path: Path) -> None:
 
 
 def test_a_measurement_fails_by_raising() -> None:
-    class Old(Measurement):
+    class Failing(Measurement):
         x = Metric("1")
 
         def measure(self) -> Any:
             self.fail("no tracks")  # type: ignore[attr-defined]
 
-    with pytest.raises(AttributeError, match=r"Old has no fail\(\): raise an exception, such as"):
-        Old()()
+    with pytest.raises(AttributeError, match=r"Failing has no fail\(\): raise an exception, such"):
+        Failing()()
 
 
 # --- the example classes -----------------------------------------------------------------------

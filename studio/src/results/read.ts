@@ -47,12 +47,12 @@ export interface ObjectiveValue {
   uncertainty: number | null;
 }
 
-/** What an evaluator measured, whether or not the study judges by it. */
+/** What a measurement measured, whether or not the study judges by it. */
 export interface Measurement extends ObjectiveValue {
   called: string;
-  /** What it is in words, from the evaluator's Markdown file. */
+  /** What it is in words, from the measurement's Markdown file. */
   about: string | null;
-  /** How the evaluation ended that measured it: one that is `invalid` may keep values too. */
+  /** How its measurement ended: one that is `invalid` may keep values too. */
   status: string;
 }
 
@@ -76,7 +76,7 @@ export interface Task {
   message: string | null;
   seconds: number | null;
   reused: boolean;
-  isEvaluation: boolean;
+  isMeasurement: boolean;
 }
 
 export interface Trial {
@@ -516,7 +516,7 @@ function trial(
             message: null,
             seconds: null,
             reused: false,
-            isEvaluation: true,
+            isMeasurement: true,
           }))
         : list(held.tasks, `${at}'s tasks`).map((each, i) => {
             const t = fields(each, `${at}'s tasks[${i}]`);
@@ -528,7 +528,7 @@ function trial(
               message: optional(t.message, `${at}'s ${label}'s message`, text),
               seconds: optional(t.seconds, `${at}'s ${label}'s seconds`, finite),
               reused: flag(t.reused, `${at}'s ${label}'s reused`),
-              isEvaluation: t.kind === "evaluation",
+              isMeasurement: t.kind === "measurement",
             };
           }),
     record: optional(held.record, `${at}'s record`, (value, where) => {
@@ -597,8 +597,8 @@ export function summary(results: Results): string {
 
 /** How long each stage of `trial` took, of those that ran for it: not one whose output it reused. */
 export function stagesOf(trial: Trial): { label: string; seconds: number }[] {
-  return trial.tasks.flatMap(({ label, seconds, isEvaluation, reused }) =>
-    isEvaluation || reused || label === "geometry" || seconds === null ? [] : [{ label, seconds }],
+  return trial.tasks.flatMap(({ label, seconds, isMeasurement, reused }) =>
+    isMeasurement || reused || label === "geometry" || seconds === null ? [] : [{ label, seconds }],
   );
 }
 

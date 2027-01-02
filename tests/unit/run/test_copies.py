@@ -103,7 +103,7 @@ class Scan:
 
     def ran(self) -> list[str]:
         """What each measurement said it ran on."""
-        logs = [path.read_text() for path in self.output.rglob("evaluator.log")]
+        logs = [path.read_text() for path in self.output.rglob("measurement.log")]
         return [line for text in logs for line in text.splitlines() if line.startswith("RAN")]
 
 

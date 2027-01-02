@@ -148,7 +148,7 @@
         },
         {
          "id": "0/hits",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 0,
          "name": "hits",
          "fresh": 0,
@@ -297,7 +297,7 @@
         },
         {
          "id": "0/hits",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 0,
          "name": "hits",
          "fresh": 0,
@@ -442,7 +442,7 @@
         },
         {
          "id": "0/readout",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 0,
          "name": "readout",
          "fresh": 0
@@ -506,7 +506,7 @@
         },
         {
          "id": "0/hits.1",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 0,
          "name": "hits",
          "fresh": 0,
@@ -514,7 +514,7 @@
         },
         {
          "id": "0/hits.2",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 0,
          "name": "hits",
          "fresh": 0,
@@ -522,7 +522,7 @@
         },
         {
          "id": "0/hits.3",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 0,
          "name": "hits",
          "fresh": 0,
@@ -530,7 +530,7 @@
         },
         {
          "id": "0/largest",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 0,
          "name": "largest",
          "fresh": 0
@@ -941,7 +941,7 @@
         },
         {
          "id": "0/readout",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 0,
          "name": "readout",
          "fresh": 0
@@ -1011,7 +1011,7 @@
         },
         {
          "id": "0/hits.1",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 0,
          "name": "hits",
          "required": false,
@@ -1020,7 +1020,7 @@
         },
         {
          "id": "0/hits.2",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 0,
          "name": "hits",
          "required": false,
@@ -1029,7 +1029,7 @@
         },
         {
          "id": "0/hits.3",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 0,
          "name": "hits",
          "required": false,
@@ -1038,7 +1038,7 @@
         },
         {
          "id": "0/largest",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 0,
          "name": "largest",
          "required": false,
@@ -1062,7 +1062,7 @@
         },
         {
          "id": "1/readout",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 1,
          "name": "readout",
          "fresh": 1
@@ -1126,7 +1126,7 @@
         },
         {
          "id": "1/hits.1",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 1,
          "name": "hits",
          "fresh": 1,
@@ -1134,7 +1134,7 @@
         },
         {
          "id": "1/hits.2",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 1,
          "name": "hits",
          "fresh": 1,
@@ -1142,7 +1142,7 @@
         },
         {
          "id": "1/hits.3",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 1,
          "name": "hits",
          "fresh": 1,
@@ -1150,7 +1150,7 @@
         },
         {
          "id": "1/largest",
-         "kind": "evaluator",
+         "kind": "measurement",
          "level": 1,
          "name": "largest",
          "fresh": 1
@@ -1711,7 +1711,7 @@
       },
       {
        "id": "0/hits",
-       "kind": "evaluator",
+       "kind": "measurement",
        "level": 0,
        "name": "hits",
        "fresh": 0,
@@ -1852,7 +1852,7 @@
       },
       {
        "id": "0/hits",
-       "kind": "evaluator",
+       "kind": "measurement",
        "level": 0,
        "name": "hits",
        "fresh": 0,
@@ -2065,7 +2065,7 @@
       },
       {
        "id": "0/readout",
-       "kind": "evaluator",
+       "kind": "measurement",
        "level": 0,
        "name": "readout",
        "fresh": 0
@@ -2129,7 +2129,7 @@
       },
       {
        "id": "0/hits.1",
-       "kind": "evaluator",
+       "kind": "measurement",
        "level": 0,
        "name": "hits",
        "fresh": 0,
@@ -2137,7 +2137,7 @@
       },
       {
        "id": "0/hits.2",
-       "kind": "evaluator",
+       "kind": "measurement",
        "level": 0,
        "name": "hits",
        "fresh": 0,
@@ -2145,7 +2145,7 @@
       },
       {
        "id": "0/hits.3",
-       "kind": "evaluator",
+       "kind": "measurement",
        "level": 0,
        "name": "hits",
        "fresh": 0,
@@ -2153,7 +2153,7 @@
       },
       {
        "id": "0/largest",
-       "kind": "evaluator",
+       "kind": "measurement",
        "level": 0,
        "name": "largest",
        "fresh": 0

@@ -1,6 +1,6 @@
 """What Python code of the user's reads of its own accord: the files it opens while it runs here.
 
-A problem names the files an evaluator reads besides its stage (settings of the type ``Path``), and
+A problem names the files a measurement reads besides its stage (settings of the type ``Path``), and
 k4opt identifies them. One it opens without saying so (a calibration beside its code, a model by its
 absolute path) would change its results unseen. :func:`reading` says which files the code run within
 it opened, as Python itself announces them (its ``open`` audit event: :func:`open`, NumPy, JSON,
@@ -134,7 +134,7 @@ def inputs(opened: Opened) -> dict[str, str | None]:
     """The files of ``opened`` that nothing else identifies, by path, each with what it is now: no
     file of the system or the stack, nothing of Python's packages or of k4opt, no settings or
     caches (what is hidden in the home directory, and ``__pycache__``). A Python module is one as
-    any file is: the caller leaves out those it identifies as the evaluator's code. ``None`` for
+    any file is: the caller leaves out those it identifies as the measurement's code. ``None`` for
     one that is another version of it now than when it was first opened, or went: what was read is
     not known. The two are compared with each other, never with the time: the clock of a
     filesystem is coarse, and that of a server another one. Raises the :class:`OSError` of a

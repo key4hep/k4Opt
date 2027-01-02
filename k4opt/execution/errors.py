@@ -31,14 +31,14 @@ class RunError(K4OptError):
 class ProvenanceError(RunError):
     """What a session evaluates with changed, so a record could not say what was evaluated: a
     file the stages read, what the geometry's external references read, the environment, k4opt's
-    code or an evaluator's, or a file a task made, changed since it was identified; or a
+    code or a measurement's, or a file a task made, changed since it was identified; or a
     candidate's geometry is not the one the session resolved. Nothing is recorded for the
     candidate, and an optimizer stops: no later record could be trusted either."""
 
 
 class ChangedError(ProvenanceError):
     """What every candidate of the session is evaluated with changed since the session opened: the
-    software, k4opt's or an evaluator's code, a program, a file the problem names or one that
+    software, k4opt's or a measurement's code, a program, a file the problem names or one that
     earlier candidates read. It says nothing about the candidate under way. A session that opens
     later finds the change before it evaluates anything."""
 

@@ -82,7 +82,7 @@ def test_the_working_directory_does_not_change_the_root(
 # --- check_reference -----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("value", ["evaluators/pfo_pi0.py", "a.yaml", "./a.yaml", "x/y/z.yaml"])
+@pytest.mark.parametrize("value", ["measurements/pfo_pi0.py", "a.yaml", "./a.yaml", "x/y/z.yaml"])
 def test_a_relative_reference_below_the_root_is_one_anywhere(value: str) -> None:
     assert check_reference(value, external=False) is None
     assert check_reference(value, external=True) is None
@@ -143,10 +143,10 @@ def test_a_link_to_a_file_outside_the_workspace_is_refused(tmp_path: Path) -> No
 
 def test_a_linked_directory_leading_outside_the_workspace_is_refused(tmp_path: Path) -> None:
     root = workspace(tmp_path / "space")
-    file(tmp_path / "outside" / "evaluators" / "mine.py", "class Mine: ...\n")
-    (root / "evaluators").symlink_to(tmp_path / "outside" / "evaluators")
+    file(tmp_path / "outside" / "measurements" / "mine.py", "class Mine: ...\n")
+    (root / "measurements").symlink_to(tmp_path / "outside" / "measurements")
     with pytest.raises(WorkspaceError, match="outside the workspace"):
-        check_belongs(root, root / "evaluators" / "mine.py", "evaluator 'mine'")
+        check_belongs(root, root / "measurements" / "mine.py", "measurement 'mine'")
 
 
 def test_a_file_of_a_workspace_nested_in_the_root_belongs_to_that_one(tmp_path: Path) -> None:

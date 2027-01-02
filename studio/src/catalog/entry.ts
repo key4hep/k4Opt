@@ -33,7 +33,7 @@ export interface Entry {
    * class of a strategy of one's own. */
   levels: { strategy: string; class: string | null }[];
   problem: string | null;
-  evaluators: { binding: string; class: string }[];
+  measurements: { binding: string; class: string }[];
   files: string[];
   /** `null` where fewer than two trials measured what it shows. */
   preview: Preview | null;
@@ -111,7 +111,7 @@ export function readEntry(value: unknown): Entry {
     })),
     levels: each("levels", (of) => ({ strategy: of.is("strategy"), class: of.may("class") })),
     problem: optional(held.problem, `${id}'s problem`, text),
-    evaluators: each("evaluators", (of) => ({
+    measurements: each("measurements", (of) => ({
       binding: of.is("binding"),
       class: of.is("class"),
     })),

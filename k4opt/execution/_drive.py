@@ -1,15 +1,15 @@
 """Internal: the tasks of candidates, run through a scheduler and a backend.
 
 :func:`_drive` runs the tasks of candidates prepared by :mod:`k4opt.execution._binding` (their
-geometry, every stage of each sample that their evaluators read, each once, and each evaluation
-once: an evaluator on one of its samples, or on the candidate, with the outputs of the tasks it
+geometry, every stage of each sample that their measurements read, each once, and each measurement
+once: a measurement on one of its samples, or on the candidate, with the outputs of the tasks it
 reads). Each task that is ready, when the scheduler (:mod:`k4opt.execution._schedule`) gives it a
 slot, is described as plain data from the results of the tasks it reads
 (:mod:`k4opt.execution._describe`) and handed to a backend
 (:mod:`k4opt.execution._backends`); what it left behind becomes its result. A task whose needs did
 not all succeed is ``blocked`` and not run. Each ``valid`` result must carry the metrics and
-the artifacts its evaluator declares; every artifact
-must be a file in the evaluation's own directory, and is hashed once, when the evaluation
+the artifacts its measurement declares; every artifact
+must be a file in the measurement's own directory, and is hashed once, when the measurement
 returns. A task whose input files changed since they were made fails. Once all its tasks ended,
 :func:`_finish_plan` makes the candidate's :class:`~k4opt.record.CandidateRecord`.
 
@@ -21,8 +21,8 @@ runs again as a new attempt, as many times as the backend's ``retries``; then th
 candidate, without a record, and whoever asked for it evaluates it again or not. A loss is never
 a result: the record of a task names the attempts lost before it (``lost``).
 
-Only the required tasks decide the candidate's status: the evaluations of the evaluators its
-criteria require, and what they read. Every other evaluation is a diagnostic: it runs, and its
+Only the required tasks decide the candidate's status: the measurements its
+criteria require, and what they read. Every other measurement is a diagnostic: it runs, and its
 record is kept, but it neither fails the candidate nor makes it invalid.
 """
 
@@ -74,7 +74,13 @@ from k4opt.execution.errors import (
     UnfencedLossError,
     as_loss,
 )
-from k4opt.execution.results import CandidateKey, EvaluationRecord, EvaluationResult, Scalar, Status
+from k4opt.execution.results import (
+    CandidateKey,
+    MeasurementRecord,
+    MeasurementResult,
+    Scalar,
+    Status,
+)
 from k4opt.execution.statistics import Statistics
 from k4opt.execution.tasks import ATTEMPTS, Judging, Kind, Task, TaskId
 from k4opt.frozen import FrozenMap, Json
@@ -92,7 +98,7 @@ class _Run:
     ``error`` what stopped it, if anything did. ``observed`` holds, by task, what is watched of
     the files each task that ran made, from when its result came until the candidate is
     published: what the tasks that read them check, and the candidate checks at its end; a task
-    that never ran (blocked) has none. ``rejected`` says why an evaluator rejected it, in which
+    that never ran (blocked) has none. ``rejected`` says why a measurement rejected it, in which
     case nothing of it was created and it has no ``prepared``. ``request``, ``values`` and
     ``reference`` (what its record says it was made for) are the caller's. ``signatures`` holds
     the signature of each stage handed out (:mod:`k4opt.record.signature`), which its result
@@ -143,7 +149,7 @@ LOST = "lost"
 
 def _result(run: _Run, task: Task, outcome: TaskOutcome, observed: Observations) -> TaskResult:
     """The coordinator's result of ``task`` of ``run`` from what it left behind, with what is
-    watched of the files it made kept in ``run.observed``; the record of an evaluation holds the
+    watched of the files it made kept in ``run.observed``; the record of a measurement holds the
     request it was asked, its files where the workspace is here."""
     assert run.prepared is not None
     root = run.workspace.root
@@ -157,13 +163,13 @@ def _result(run: _Run, task: Task, outcome: TaskOutcome, observed: Observations)
     if run.lost.get(task.id):
         provenance[LOST] = tuple(FrozenMap(each) for each in run.lost[task.id])
     result = replace(result, provenance=FrozenMap(provenance))
-    if task.id.kind is not Kind.EVALUATOR:
+    if task.id.kind is not Kind.MEASUREMENT:
         return result
     returned, workdir = local_result(outcome, root)
     request = asked(run.specs[task.id], root)
     if workdir is not None:  # it was called, in its own directory
         request = replace(request, workdir=workdir)
-    record = EvaluationRecord(request, returned, run.key, outcome.call_seconds)
+    record = MeasurementRecord(request, returned, run.key, outcome.call_seconds)
     return replace(result, record=record)
 
 
@@ -186,8 +192,8 @@ class Activity:
 
 @dataclass(frozen=True, slots=True)
 class StageCount:
-    """How far the tasks of one kind (the geometry, a stage such as ``simulation``, an
-    evaluator's binding) of the candidates taken so far have got: ``done`` of ``total``, and of
+    """How far the tasks of one kind (the geometry, a stage such as ``simulation``, a
+    measurement's binding) of the candidates taken so far have got: ``done`` of ``total``, and of
     the others, how many ``running`` and, on a batch system, ``queued`` (waiting to start)."""
 
     name: str
@@ -668,7 +674,7 @@ def _over(lost: ResourceLossError, taken: TaskOutcome | Exception) -> TaskOutcom
     * a success (made, valid, or invalid: computed in full) stands: what it measured is whole;
     * killed from outside (:class:`~k4opt.execution.errors.UnexplainedLossError`: the kernel
       killing a program at the job's memory limit): the limit is why;
-    * a stage or an evaluation that failed, or what the task's own work raised (no error of
+    * a stage or a measurement that failed, or what the task's own work raised (no error of
       k4opt's): no verdict on a run that went beyond its limit, which may be why; the limit, with
       what it ended with said;
     * any other loss (another environment, the infrastructure), or an error of k4opt's (a
@@ -794,7 +800,7 @@ another."""
 
 
 def _kind(task: TaskId) -> str:
-    """The kind of task ``task`` is, as progress counts it: the geometry, a stage, an evaluator's
+    """The kind of task ``task`` is, as progress counts it: the geometry, a stage, a measurement's
     binding."""
     return task.name
 
@@ -886,18 +892,18 @@ def _where(outcome: Mapping[str, object]) -> dict[str, Json]:
 
 
 def _finish_plan(run: _Run) -> CandidateRecord:
-    """The record of a candidate whose tasks all ended. A blocked evaluator's record holds what it
+    """The record of a candidate whose tasks all ended. A blocked measurement's record holds what it
     would have been asked."""
     prepared = run.prepared
     assert prepared is not None
     plan, results = prepared.plan, dict(run.results)
-    for task in plan.of(Kind.EVALUATOR):
+    for task in plan.of(Kind.MEASUREMENT):
         held = results[task.id]
         if held.status == Status.BLOCKED:
             assert held.message is not None
-            outcome = EvaluationResult(Status.BLOCKED, message=held.message)
+            outcome = MeasurementResult(Status.BLOCKED, message=held.message)
             request = prepared.requests[task.id]
-            record = EvaluationRecord(request, outcome, run.key, None)
+            record = MeasurementRecord(request, outcome, run.key, None)
             results[task.id] = replace(held, record=record)
     return CandidateRecord(
         run.key,
@@ -922,8 +928,8 @@ def to_result(
     """The coordinator's :class:`~k4opt.record.TaskResult` of ``outcome``, its files
     where the workspace ``root`` is here, and what it watches of the files the task made: each
     with the stat ``observed`` where it was made, and the geometry it made in its own directory
-    ``own`` (its attempt's, relative to ``root``; the task's directory without one). An
-    evaluation's record is the coordinator's to add: it made the request."""
+    ``own`` (its attempt's, relative to ``root``; the task's directory without one). A
+    measurement's record is the coordinator's to add: it made the request."""
     made = {name: local_artifact(artifact, root) for name, artifact in outcome.made.items()}
     tree = None
     if observed.tree is not None:
@@ -949,8 +955,8 @@ def to_result(
     return result, watched
 
 
-def local_result(outcome: TaskOutcome, root: Path | None) -> tuple[EvaluationResult, Path | None]:
-    """What an evaluation returned and its own directory (``None`` if it was not called), its
+def local_result(outcome: TaskOutcome, root: Path | None) -> tuple[MeasurementResult, Path | None]:
+    """What a measurement returned and its own directory (``None`` if it was not called), its
     files where the workspace ``root`` is here."""
     assert outcome.result is not None
     returned = {name: local(path, root) for name, path in outcome.result.artifacts.items()}

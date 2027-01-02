@@ -112,8 +112,8 @@ def test_a_recipe_is_named_by_its_hash_and_holds_no_secret(tmp_path: Path) -> No
 
 def test_a_sourced_script_sees_no_argument_of_the_launcher(tmp_path: Path) -> None:
     # a setup script that parses its options (the Key4hep one reads -r RELEASE from "$@") must
-    # see what it sees when a person sources it: nothing. It used to see the recipe's file, the
-    # working directory and the job's command
+    # see what it sees when a person sources it: nothing, not the recipe's file, the working
+    # directory or the job's command
     strict = script(
         tmp_path,
         "options.sh",
@@ -200,7 +200,7 @@ def test_the_launcher_s_file_is_looked_at_once_by_a_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # every job's command names it: no write, link or read of it on the shared filesystem for
-    # each, which a busy one may fail. It used to be published again for every job
+    # each, which a busy one may fail: it is published once, not again for every job
     from k4opt.software import recipe as module
 
     recipe = Recipe(("true",)).write(tmp_path / "batch")

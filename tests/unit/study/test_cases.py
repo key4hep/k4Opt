@@ -236,7 +236,7 @@ CHANGED = [
         ),
     ),
     Changed(
-        "events in old form",
+        "events as a key of the study",
         "02_scan",
         [("events_per_point: 2000", "events: 2000")],
         expected=Refused("key-unknown", "studies/case.yaml:18:1", "unknown key events"),

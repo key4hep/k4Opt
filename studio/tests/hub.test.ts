@@ -5,13 +5,13 @@ import { partsOf, problemsNamed, studiesOf, usesOf } from "../src/hub/connection
 import { codeOf, type HubLink, linkToHub, readHubLink } from "../src/hub/link";
 import {
   type Entry,
-  type Evaluator,
   entriesOf,
+  type Measurement,
   readHub,
   type Study,
   sourceOf,
 } from "../src/hub/read";
-import { evaluatorsByCode, recipeOf } from "../src/hub/recipe";
+import { measurementsByCode, recipeOf } from "../src/hub/recipe";
 import { indexHub, marked, search } from "../src/hub/search";
 import { usageOf } from "../src/hub/usage";
 import {
@@ -51,8 +51,8 @@ const CHANNELS = "measurements/detector/channels.py:Channels";
 const sample = (particle: string) =>
   written.samples.find(({ particles }) => particles.includes(particle))?.key ?? "";
 const [PI0, PHOTONS] = [sample("pi0"), sample("gamma")];
-const evaluator = (key: string, in_ = hub) => {
-  const found = in_.evaluators.find((each) => each.key === key);
+const measurement = (key: string, in_ = hub) => {
+  const found = in_.measurements.find((each) => each.key === key);
   if (!found) throw new Error(`no ${key}`);
   return found;
 };
@@ -70,7 +70,7 @@ describe("the catalog k4Opt writes of a k4OptHub", () => {
     const entry = hub.samples.find(({ key }) => key === pions?.key);
     expect(entry).toMatchObject({ title: "Neutral pions, 5 GeV", particles: ["pi0"] });
     expect(entry?.settings).toContainEqual({ name: "momentum", unit: "GeV", values: [5] });
-    expect(evaluator(LARGEST).inputs).toEqual([
+    expect(measurement(LARGEST).inputs).toEqual([
       { name: "values", reads: "results", along: "energy", collections: [] },
     ]);
     expect(problem(P).bindings.map(({ binding, upstream }) => [binding, upstream])).toEqual([
@@ -179,9 +179,9 @@ describe("the connections of the Hub", () => {
     expect(studies.map(({ key }) => key).toSorted()).toEqual([PIONS, RADIUS]);
   });
 
-  it("say what an evaluator reads in one problem only, and count it once", () => {
-    const [first, second, third] = hub.evaluators as [Evaluator, Evaluator, Evaluator];
-    const bind = (name: string, { key }: Evaluator, reads: string[] = []) => ({
+  it("say what a measurement reads in one problem only, and count it once", () => {
+    const [first, second, third] = hub.measurements as [Measurement, Measurement, Measurement];
+    const bind = (name: string, { key }: Measurement, reads: string[] = []) => ({
       ...written.problems[0]?.measurements[0],
       name,
       measurement: key,
@@ -199,7 +199,7 @@ describe("the connections of the Hub", () => {
       }),
     );
     const read = (key: string) =>
-      partsOf(chained, key).evaluators.map((each) => [each.key, each.bindings, each.reads]);
+      partsOf(chained, key).measurements.map((each) => [each.key, each.bindings, each.reads]);
     expect(read(P)).toEqual([
       [first.key, ["a"], [`${second.title} (b)`]], // not the one called "again"
       [second.key, ["b", "again"], [first.title]],
@@ -215,13 +215,13 @@ describe("the connections of the Hub", () => {
     expect(usedIn(third.key)).not.toContain(P);
   });
 
-  it("tell which of two uses of an evaluator is read", () => {
-    const [shape, separation] = [evaluator(HITS), evaluator(LARGEST)];
+  it("tell which of two uses of a measurement is read", () => {
+    const [shape, separation] = [measurement(HITS), measurement(LARGEST)];
     const reads = (upstream: string[]) => {
       const twice = readHub(
         changed((catalog) => {
           const { measurements } = catalog.problems[0];
-          const bind = (name: string, { key }: Evaluator, from: string[] = []) => ({
+          const bind = (name: string, { key }: Measurement, from: string[] = []) => ({
             ...measurements[0],
             name,
             measurement: key,
@@ -234,7 +234,7 @@ describe("the connections of the Hub", () => {
           ];
         }),
       );
-      return partsOf(twice, twice.problems[0]?.key ?? "").evaluators.map((each) => each.reads);
+      return partsOf(twice, twice.problems[0]?.key ?? "").measurements.map((each) => each.reads);
     };
     const [barrel, endcap] = [`${shape.title} (barrel)`, `${shape.title} (endcap)`];
     expect(reads(["barrel"])).toEqual([[barrel], [barrel]]);
@@ -263,7 +263,7 @@ describe("the connections of the Hub", () => {
     expect(partsOf(without, P).samples).toEqual([
       { key: PHOTONS, entry: null, physics: ["FTFP_BERT"] },
     ]);
-    const named = without.problems.flatMap(({ key }) => partsOf(without, key).evaluators);
+    const named = without.problems.flatMap(({ key }) => partsOf(without, key).measurements);
     expect(named.filter(({ key }) => key === CHANNELS).every(({ entry }) => entry === null)).toBe(
       true,
     );
@@ -276,7 +276,7 @@ describe("the connections of the Hub", () => {
 });
 
 describe("what the section on the connections is called", () => {
-  const said = (change: (hub: Any) => void, kind: "samples" | "evaluators" | "studies") => {
+  const said = (change: (hub: Any) => void, kind: "samples" | "measurements" | "studies") => {
     const catalog = structuredClone(written) as Any;
     change(catalog);
     const hub = readHub(catalog);
@@ -316,12 +316,15 @@ describe("an address of the Hub", () => {
     ["?hub&kind=other", { query: "", kind: "study" }],
     ["?hub&q=photon+energy", { query: "photon energy", kind: null }],
     ["?hub&q=photon&kind=study", { query: "photon", kind: "study" }],
-    ["?hub=evaluators/calo_photon.py:CaloPhoton", { key: "evaluators/calo_photon.py:CaloPhoton" }],
+    [
+      "?hub=measurements/calo_photon.py:CaloPhoton",
+      { key: "measurements/calo_photon.py:CaloPhoton" },
+    ],
     ["?hub=studies%2Fcld%2Fpi0", { key: "studies/cld/pi0" }],
     ["?hub&view=groups", { view: "groups", focus: null, kind: null }],
     ["?hub&view=map&focus=a.b", { view: "map", focus: "a.b", kind: null }],
     ["?hub&view=other", { view: "map", focus: null, kind: null }],
-    ["?study=x&hub=evaluators/calo_photon.py:CaloPhoton", null], // links to results stay what they are
+    ["?study=x&hub=measurements/calo_photon.py:CaloPhoton", null], // links to results stay what they are
   ])("%s", (address, link) => {
     expect(readHubLink(address)).toEqual(link);
   });
@@ -329,7 +332,7 @@ describe("an address of the Hub", () => {
   it("is written as it is read", () => {
     const links: HubLink[] = [
       { query: "", kind: "study" },
-      { query: "", kind: "evaluator" },
+      { query: "", kind: "measurement" },
       { query: "γ & π⁰ 50%", kind: null },
       { query: "photon", kind: "study" },
       { key: "problems/a+b.yaml" },
@@ -384,7 +387,7 @@ describe("the search", () => {
     expect(keys(P)[0]).toBe(P);
   });
 
-  it("finds an evaluator by the particles it is used with, however they are written", () => {
+  it("finds a measurement by the particles it is used with, however they are written", () => {
     for (const query of ["pi0", "π⁰", "Pio"]) expect(keys(query)).toContain(HITS);
     expect(keys("photon")).toContain(LARGEST); // through what it reads
     expect(keys("e-")).toEqual([]);
@@ -455,8 +458,8 @@ describe("the search", () => {
     expect(keys("1-5 GeV")).toEqual(keys("1 GeV 5 GeV"));
   });
 
-  it("finds an evaluator by its class and file, and by one of several particles", () => {
-    const { key, class: name, file } = hub.evaluators[0] ?? { key: "", class: "", file: "" };
+  it("finds a measurement by its class and file, and by one of several particles", () => {
+    const { key, class: name, file } = hub.measurements[0] ?? { key: "", class: "", file: "" };
     for (const query of [name, file, file.split("/").at(-1) ?? ""])
       expect(keys(query)).toContain(key);
     for (const query of ["γ/π⁰", "gamma/pi0"])
@@ -485,7 +488,7 @@ describe("what is said of an entry", () => {
     expect(detectorOf(null)).toBeNull();
   });
 
-  it("follows an evaluator to those it reads from, and to their samples", () => {
+  it("follows a measurement to those it reads from, and to their samples", () => {
     const radius = problem(P);
     const binding = radius.bindings.find((each) => each.binding === "largest");
     if (!binding) throw new Error("no largest");
@@ -501,14 +504,14 @@ describe("what is said of an entry", () => {
     expect(problemsOf(mixed, study).map(({ key }) => key)).toEqual([P, Q]);
   });
 
-  it("ends for evaluators that read each other", () => {
+  it("ends for measurements that read each other", () => {
     const radius = structuredClone(problem(P));
     for (const each of radius.bindings)
       each.upstream = radius.bindings.map(({ binding }) => binding);
     for (const each of radius.bindings) expect(chainOf(radius, each)).toHaveLength(3);
   });
 
-  it("follows what several evaluators read only once", () => {
+  it("follows what several measurements read only once", () => {
     const radius = structuredClone(problem(P));
     const [first] = radius.bindings;
     if (!first) throw new Error("no bindings");
@@ -538,8 +541,8 @@ describe("what is said of an entry", () => {
     expect(closingQuestion("No question.")).toBe("No question.");
   });
 
-  it("writes how to use an evaluator, and what goes in the blanks", () => {
-    const of = (key: string, in_ = hub) => usageOf(evaluator(key, in_));
+  it("writes how to use a measurement, and what goes in the blanks", () => {
+    const of = (key: string, in_ = hub) => usageOf(measurement(key, in_));
     const { text, blanks } = of(HITS);
     expect(text).toBe(
       "  hits:\n    use: measurements/tracker/hits.py:Hits\n    with:\n" +
@@ -584,7 +587,7 @@ describe("what is said of an entry", () => {
         limits: {},
       };
       const catalog = readHub(changed((made) => (made.measurements[0].settings = [setting])));
-      return of(catalog.evaluators[0]?.key ?? "", catalog).text;
+      return of(catalog.measurements[0]?.key ?? "", catalog).text;
     };
     expect(wanted("int")).toContain("s: <whole number>\n");
     expect(wanted("list of float")).toContain("s: <list>\n");
@@ -738,19 +741,19 @@ describe("the maps", () => {
   });
 });
 
-describe("what evaluators and metrics are said to be", () => {
+describe("what measurements and metrics are said to be", () => {
   it("is read where the author says it, and may be missing", () => {
     const data = changed((catalog) => {
       catalog.measurements[0].metrics[0].about = "Mean share of the energy in one cell";
       delete catalog.measurements[1].metrics[0].about;
     });
-    const [first, second] = readHub(data).evaluators;
+    const [first, second] = readHub(data).measurements;
     expect(first?.metrics[0]?.about).toBe("Mean share of the energy in one cell");
     expect(second?.metrics[0]?.about).toBeNull();
   });
 });
 
-describe("an evaluator that a study ran", () => {
+describe("a measurement that a study ran", () => {
   it("is found by its file and class, never by its name", () => {
     const {
       key,
@@ -758,7 +761,7 @@ describe("an evaluator that a study ran", () => {
       class: name,
     } = written.measurements.find((each) => each.key === CHANNELS) as Any;
     const sha256 = (written.files as Any)[file].sha256;
-    const found = evaluatorsByCode(hub);
+    const found = measurementsByCode(hub);
     expect(found.get(codeOf(sha256, name))).toBe(key);
     expect(found.get(codeOf(sha256, "Another"))).toBeUndefined();
     expect(found.get(codeOf("0".repeat(64), name))).toBeUndefined();
@@ -773,12 +776,12 @@ describe("an evaluator that a study ran", () => {
     } = written.measurements.find((each) => each.key === HITS) as Any;
     const sha256 = (written.files as Any)[file].sha256;
     const helper = (written.files as Any)[helpers[0]].sha256;
-    expect(evaluatorsByCode(hub).get(codeOf(sha256, name, [helper]))).toBe(key);
+    expect(measurementsByCode(hub).get(codeOf(sha256, name, [helper]))).toBe(key);
     const data = changed((catalog) => {
       for (const each of catalog.measurements) if (each.key === HITS) each.helpers.push("far.py");
       catalog.files["far.py"] = { sha256: "a".repeat(64), text: "" };
     });
-    const found = evaluatorsByCode(readHub(data));
+    const found = measurementsByCode(readHub(data));
     expect(found.get(codeOf(sha256, name, [helper, "a".repeat(64)]))).toBe(key);
     expect(found.get(codeOf(sha256, name, [helper]))).toBeUndefined();
   });
@@ -787,8 +790,8 @@ describe("an evaluator that a study ran", () => {
     const at = written.measurements.findIndex((each) => each.key === CHANNELS);
     const read = (limits: Any) =>
       readHub(changed((catalog) => (catalog.measurements[at].settings[0].limits = limits)))
-        .evaluators[at]?.settings[0]?.limits;
-    expect(evaluator(CHANNELS).settings[0]?.limits).toBe("at least 0");
+        .measurements[at]?.settings[0]?.limits;
+    expect(measurement(CHANNELS).settings[0]?.limits).toBe("at least 0");
     expect(read({ max: 1, min: 0.5 })).toBe("at most 1, at least 0.5");
     expect(read({})).toBe("");
   });

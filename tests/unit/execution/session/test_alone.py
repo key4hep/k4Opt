@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 import yaml
 
-from k4opt.errors import EvaluationContractError
+from k4opt.errors import ContractError
 from k4opt.execution import RunError
 from k4opt.execution.errors import UnfencedLossError
 from k4opt.geometry import GeometrySource
@@ -29,12 +29,12 @@ def test_a_value_a_setting_cannot_take_is_refused_before_anything_runs(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
-    add_targets(doc["parameters"][RADIUS], evaluators={"test.cell_count": "random"})
-    del doc["evaluators"]["test.cell_count"]["settings"]["random"]
+    add_targets(doc["parameters"][RADIUS], measurements={"test.cell_count": "random"})
+    del doc["measurements"]["test.cell_count"]["settings"]["random"]
     problem_file.write_text(yaml.safe_dump(doc))
-    with pytest.raises(EvaluationContractError) as info:
+    with pytest.raises(ContractError) as info:
         run_candidate(problem_file, {RADIUS: 450.5}, tmp_path / "a")
-    assert str(info.value) == "evaluator 'test.cell_count': settings.random must be a int"
+    assert str(info.value) == "measurement 'test.cell_count': settings.random must be a int"
     assert fake.calls == []
 
 
@@ -64,7 +64,7 @@ def test_a_missing_generation_file_is_a_clean_error_before_any_side_effect(
     doc["samples"]["gamma"]["generation"] = {"file": "gone.hepmc"}
     problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
     output = tmp_path / "runs" / "s"
-    with pytest.raises(EvaluationContractError, match=r"samples\.gamma\.generation\.file"):
+    with pytest.raises(ContractError, match=r"samples\.gamma\.generation\.file"):
         run_candidate(problem_file, {RADIUS: 450.0}, output)
     assert not output.exists() and fake.calls == []
 
@@ -79,7 +79,7 @@ def test_a_missing_generation_file_is_a_clean_error_before_any_side_effect(
         ({"given": None}, "settings.given must be a str"),
     ],
 )
-def test_the_settings_of_an_evaluation_are_checked_before_materialization(
+def test_the_settings_of_a_measurement_are_checked_before_materialization(
     tmp_path: Path,
     problem_file: Path,
     fake: simulation.FakeDdsim,
@@ -87,21 +87,21 @@ def test_the_settings_of_an_evaluation_are_checked_before_materialization(
     message: str,
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
-    doc["evaluators"]["test.cell_count"]["settings"] |= settings
+    doc["measurements"]["test.cell_count"]["settings"] |= settings
     problem_file.write_text(yaml.safe_dump(doc))
-    with pytest.raises(EvaluationContractError, match=message):
+    with pytest.raises(ContractError, match=message):
         run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert not (tmp_path / "a").exists() and fake.calls == []
 
 
-def test_an_evaluation_gets_exactly_its_settings(
+def test_a_measurement_gets_exactly_its_settings(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
-    del doc["evaluators"]["test.cell_count"]["settings"]["random"]
-    doc["evaluators"]["test.cell_count"]["settings"]["threshold"] = 1
+    del doc["measurements"]["test.cell_count"]["settings"]["random"]
+    doc["measurements"]["test.cell_count"]["settings"]["threshold"] = 1
     problem_file.write_text(yaml.safe_dump(doc))
-    with pytest.raises(EvaluationContractError, match="its settings are points, given, random"):
+    with pytest.raises(ContractError, match="its settings are points, given, random"):
         run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
 
 
@@ -180,7 +180,7 @@ def test_the_candidate_time_counts_the_checks_and_every_task_the_geometry_too(
     assert outcome.summary["geometry"]["elapsed_seconds"] == 100.0  # type: ignore[index]
 
 
-def test_an_unwritable_evaluator_directory_is_no_failure_of_the_candidate(
+def test_an_unwritable_measurement_directory_is_no_failure_of_the_candidate(
     tmp_path: Path,
     problem_file: Path,
     fake: simulation.FakeDdsim,
@@ -189,14 +189,14 @@ def test_an_unwritable_evaluator_directory_is_no_failure_of_the_candidate(
     mkdir = Path.mkdir
 
     def denied(self: Path, *args: Any, **kwargs: Any) -> None:
-        # the evaluator's own directory: that of the attempt it runs as
+        # the measurement's own directory: that of the attempt it runs as
         if self.parent.name == "attempts" and self.parent.parent.name == "test.cell_count":
-            raise PermissionError("evaluator directory is not writable")
+            raise PermissionError("measurement directory is not writable")
         mkdir(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "mkdir", denied)
-    # the evaluator was never called: where it was to write cannot be written, which is the run
+    # the measurement was never called: where it was to write cannot be written, which is the run
     # directory's failure. No record says the candidate failed
-    with pytest.raises(UnfencedLossError, match="cannot create evaluator directory"):
+    with pytest.raises(UnfencedLossError, match="cannot create measurement directory"):
         run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert not (tmp_path / "a" / "summary.json").exists()

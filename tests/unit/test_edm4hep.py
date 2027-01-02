@@ -1,4 +1,4 @@
-"""Reading EDM4hep files for evaluators, with fake podio events."""
+"""Reading EDM4hep files for measurements, with fake podio events."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import pytest
 
 from k4opt import edm4hep
 from k4opt.edm4hep import count_events, read_events
-from k4opt.errors import EvaluationFailed, ReaderUnavailable
+from k4opt.errors import MeasurementFailed, ReaderUnavailable
 from k4opt.event_files import type_name
 from tests.support import simulation
 from tests.support.simulation import (
@@ -66,7 +66,7 @@ def test_a_short_name_does_not_match_a_type_of_another_namespace(
     simulation.install_events(
         monkeypatch, [Event(**{COLLECTION: Hits([1], "other::SimCalorimeterHit")})]
     )
-    with pytest.raises(EvaluationFailed, match="expected 'edm4hep::SimCalorimeterHit'"):
+    with pytest.raises(MeasurementFailed, match="expected 'edm4hep::SimCalorimeterHit'"):
         list(read_collection(PATH, COLLECTION, "SimCalorimeterHit"))
 
 
@@ -99,7 +99,7 @@ def test_a_missing_or_mistyped_collection_fails_never_reads_as_empty(
     monkeypatch: pytest.MonkeyPatch, events: list[Event], message: str
 ) -> None:
     simulation.install_events(monkeypatch, events)
-    with pytest.raises(EvaluationFailed, match=message):
+    with pytest.raises(MeasurementFailed, match=message):
         list(read_collection(PATH, COLLECTION, HIT_TYPE))
 
 
@@ -114,7 +114,7 @@ def test_c_plus_plus_exceptions_of_the_reader_are_failures(
             raise CppException("unsupported schema version")
 
     simulation.install_events(monkeypatch, [*events_with([1]), Broken()])
-    with pytest.raises(EvaluationFailed, match="CppException: unsupported schema version"):
+    with pytest.raises(MeasurementFailed, match="CppException: unsupported schema version"):
         list(read_collection(PATH, COLLECTION, HIT_TYPE))
 
 
@@ -143,7 +143,7 @@ def test_a_file_that_ends_before_its_recorded_events_fails(
     assert count_events(PATH) == 3  # what the metadata says
     reading = read_collection(PATH, COLLECTION, HIT_TYPE)
     assert len(next(reading)) == 1 and len(next(reading)) == 1  # the events that exist
-    with pytest.raises(EvaluationFailed, match="records 3 events, but 2 were read"):
+    with pytest.raises(MeasurementFailed, match="records 3 events, but 2 were read"):
         next(reading)
 
 
@@ -158,7 +158,7 @@ def test_c_plus_plus_exceptions_while_iterating_a_collection_are_failures(
             raise CppException("corrupt buffer")
 
     simulation.install_events(monkeypatch, [Event(**{COLLECTION: Elements()})])
-    with pytest.raises(EvaluationFailed, match="CppException: corrupt buffer"):
+    with pytest.raises(MeasurementFailed, match="CppException: corrupt buffer"):
         list(read_collection(PATH, COLLECTION, HIT_TYPE))
 
 
@@ -169,7 +169,7 @@ def test_c_plus_plus_exceptions_when_opening_are_failures(
         raise CppException("incompatible file")
 
     monkeypatch.setattr(edm4hep, "_frames", opening)
-    with pytest.raises(EvaluationFailed, match=r"cannot read events\.edm4hep\.root.*incompatible"):
+    with pytest.raises(MeasurementFailed, match=r"cannot read events\.edm4hep\.root.*incompatible"):
         count_events(PATH)
 
 
@@ -186,14 +186,14 @@ def test_a_podio_type_name_may_be_a_string_view() -> None:
 
 
 def test_without_podio_reading_fails_with_a_hint(monkeypatch: pytest.MonkeyPatch) -> None:
-    # of a kind of its own, which k4opt takes for the environment's failure: an evaluator that
-    # catches EvaluationFailed still catches it
+    # of a kind of its own, which k4opt takes for the environment's failure: a measurement that
+    # catches MeasurementFailed still catches it
     modules = __import__("sys").modules
     monkeypatch.setitem(modules, "podio", None)
     monkeypatch.setitem(modules, "podio.reading", None)  # imported already by an engine test
     with pytest.raises(ReaderUnavailable, match="podio is not available") as raised:
         count_events(PATH)
-    assert isinstance(raised.value, EvaluationFailed)
+    assert isinstance(raised.value, MeasurementFailed)
 
 
 def test_the_collections_of_an_event_come_from_that_one_event(

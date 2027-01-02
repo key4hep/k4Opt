@@ -279,7 +279,7 @@ def _record(top: Path, directory: str, found: dict[str, Any]) -> None:
                     else f"{directory}/{os.path.dirname(logs[0])}",
                 }
             )
-    for binding, part in (summary.get("evaluations") or {}).items():
+    for binding, part in (summary.get("measurements") or {}).items():
         log = part.get("log") or part.get("workdir")
         tasks.append(
             {

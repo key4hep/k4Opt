@@ -2,7 +2,7 @@
 
 A session checks each binding of the problem against the
 :class:`~k4opt.execution.results.Declaration` of the implementation it is given, once
-(:func:`check_entries`, :func:`check_bindings`), and each result of an evaluation as it comes
+(:func:`check_entries`, :func:`check_bindings`), and each result of a measurement as it comes
 (:func:`check_result`). Each caller passes its own error.
 """
 
@@ -21,31 +21,32 @@ def check_entries(
 ) -> None:
     """Each binding of the problem (``declarations``: what its class declares, by binding) is given
     roles exactly if its class declares inputs. Raises ``error``."""
-    for entry in spec.evaluators:
+    for entry in spec.measurements:
         declaration, name = declarations[entry.binding], entry.binding
         if entry.roles and not declaration.roles:
             raise error(
-                f"evaluator {name!r} has no inputs the problem names; remove inputs: from its entry"
+                f"measurement {name!r} has no inputs the problem names; "
+                "remove inputs: from its entry"
             )
         if declaration.roles and not entry.roles:
             raise error(
-                f"evaluator {name!r} has the inputs {', '.join(declaration.roles)}; say what each "
-                "reads under inputs: in its entry"
+                f"measurement {name!r} has the inputs {', '.join(declaration.roles)}; "
+                "say what each reads under inputs: in its entry"
             )
 
 
 def check_bindings(
     spec: ProblemSpec, declarations: Mapping[str, Declaration], error: type[K4OptError]
 ) -> None:
-    """Each evaluator gets for its roles what its implementation declares: every role and no
-    other, one item unless the role reads ``many``, evaluations where the role reads them (of
-    evaluators that declare the artifacts it reads) and the files of its stage otherwise. Raises
+    """Each measurement gets for its roles what its implementation declares: every role and no
+    other, one item unless the role reads ``many``, measurements where the role reads them (of
+    measurements that declare the artifacts it reads) and the files of its stage otherwise. Raises
     ``error``."""
-    for entry in spec.evaluators:
+    for entry in spec.measurements:
         declared = declarations[entry.binding].roles
         if not entry.roles or declared is None:
-            continue  # check_entries: roles exactly for an evaluator that declares them
-        where = f"evaluator {entry.binding!r}"
+            continue  # check_entries: roles exactly for a measurement that declares them
+        where = f"measurement {entry.binding!r}"
         unknown = [role for role in entry.roles if role not in declared]
         missing = [role for role in declared if role not in entry.roles]
         if unknown or missing:
@@ -69,16 +70,18 @@ def check_bindings(
                             f"{{sample: ..., stage: {role.stage}}}; got {item.label}"
                         )
                     continue
-                if item.evaluator is None:
+                if item.measurement is None:
                     raise error(
-                        f"{at} reads evaluations, as {{evaluator: ...}}; got the stage {item.label}"
+                        f"{at} reads measurements, as {{measurement: ...}}; "
+                        f"got the stage {item.label}"
                     )
-                upstream = declarations[item.evaluator]
+                upstream = declarations[item.measurement]
                 absent = [name for name in role.artifacts if name not in (upstream.artifacts or ())]
                 if absent:
                     raise error(
                         f"{at} reads the artifact(s) {', '.join(absent)} of {item.label}, but "
-                        f"{item.evaluator} does not declare {'it' if len(absent) == 1 else 'them'}"
+                        f"{item.measurement} does not declare "
+                        f"{'it' if len(absent) == 1 else 'them'}"
                     )
 
 
@@ -89,12 +92,12 @@ def check_result(
     artifacts: Collection[str],
     error: type[K4OptError],
 ) -> None:
-    """The artifacts the evaluation ``task`` returned with ``status``, by name: none that
+    """The artifacts the measurement ``task`` returned with ``status``, by name: none that
     ``declaration`` does not declare, and for a ``valid`` one every one it declares. Raises
     ``error``."""
     names = declaration.artifacts
     if names is not None:
-        where = f"evaluator {task.label!r}"
+        where = f"measurement {task.label!r}"
         unknown = [name for name in artifacts if name not in names]
         if unknown:
             raise error(

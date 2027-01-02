@@ -273,7 +273,7 @@ def test_a_task_that_may_outlast_a_job_is_refused_and_one_without_a_limit_is_not
     with pytest.raises(RunError, match=said):
         on_batch(problem, jobs, sessions)
     jobs.runtime = 660.0
-    # the evaluators have no timeout: the run time the person chose for a job bounds them,
+    # the measurements have no timeout: the run time the person chose for a job bounds them,
     # nothing they could act on
     assert not [w for w in on_batch(problem, jobs, sessions).warnings if "timeout" in w]
 

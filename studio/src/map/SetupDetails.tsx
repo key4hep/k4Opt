@@ -75,7 +75,7 @@ export function SetupDetails({ model, thing }: { model: Model; thing: Thing }) {
     if (events !== null)
       plan.push(["Events", events.includes(" to ") ? `${events}, by sample` : events]);
   }
-  // of an evaluator alone, what stands for the reader's own says nothing
+  // of a measurement alone, what stands for the reader's own says nothing
   const said = rows.filter(
     ([, value]) => !(model.isSketch && typeof value === "string" && /\byours\b/.test(value)),
   );

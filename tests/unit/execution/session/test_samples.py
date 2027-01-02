@@ -53,17 +53,17 @@ def test_several_measurements_measure_on_one_simulation(
     assert outcome.candidate.status == "valid"
     assert len(fake.calls) == 1  # one simulation for both
     assert sorted(p.name for p in output.iterdir()) == [
-        "evaluators",
         "geometry",
+        "measurements",
         "samples",
         SUMMARY_NAME,
     ]
-    assert sorted(p.name for p in (output / "evaluators").iterdir()) == [
+    assert sorted(p.name for p in (output / "measurements").iterdir()) == [
         "test.cell_count",
         "test.hit_energy",
     ]
     summary = json.loads((output / SUMMARY_NAME).read_text())
-    assert list(summary["evaluations"]) == ["test.cell_count", "test.hit_energy"]
+    assert list(summary["measurements"]) == ["test.cell_count", "test.hit_energy"]
     assert measured(outcome, "test.hit_energy") == {"energy": pytest.approx(10 / 3)}  # 4, 2, 4 hits
     assert list(summary["samples"]["gamma"]["stages"]) == ["generation", "simulation"]
 
@@ -72,13 +72,13 @@ def test_two_bindings_of_one_class_are_recorded(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
-    doc["evaluators"]["cells_again"] = doc["evaluators"]["test.cell_count"]
+    doc["measurements"]["cells_again"] = doc["measurements"]["test.cell_count"]
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))  # in this order
     output = tmp_path / "a"
     run_candidate(problem_file, {RADIUS: 450}, output)
     assert len(fake.calls) == 1
     summary = json.loads((output / SUMMARY_NAME).read_text())
-    assert list(summary["evaluations"]) == ["test.cell_count", "cells_again"]
+    assert list(summary["measurements"]) == ["test.cell_count", "cells_again"]
     assert (
         summary["implementations"]["cells_again"] == summary["implementations"]["test.cell_count"]
     )
@@ -95,8 +95,8 @@ def test_a_failed_simulation_keeps_the_result_of_a_measurement_that_needs_none(
     summary = json.loads((output / SUMMARY_NAME).read_text())
     assert summary["status"] == "failed"
     cells, echo = (
-        summary["evaluations"]["test.cell_count"],
-        summary["evaluations"]["test.parameter_echo"],
+        summary["measurements"]["test.cell_count"],
+        summary["measurements"]["test.parameter_echo"],
     )
     assert (cells["status"], cells["elapsed_seconds"], cells["workdir"]) == ("blocked", None, None)
     assert echo["status"] == "valid"
@@ -128,14 +128,14 @@ def test_a_misspelled_collection_fails_the_measurement(
 ) -> None:
     doc = yaml.safe_load(problem_file.read_text())
     wrong = {"hits": "InnerTrackerBarelCollection"}
-    doc["evaluators"]["test.cell_count"] = entry("CellCount", {"events": "gamma"}, given=wrong)
+    doc["measurements"]["test.cell_count"] = entry("CellCount", {"events": "gamma"}, given=wrong)
     problem_file.write_text(yaml.safe_dump(doc))
     outcome = run_candidate(problem_file, {RADIUS: 450}, tmp_path / "a")
     assert outcome.candidate.status == "failed" and len(fake.calls) == 1
     summary = json.loads((tmp_path / "a" / SUMMARY_NAME).read_text())
-    (evaluation,) = summary["evaluations"].values()
-    assert evaluation["status"] == "failed"
-    assert "InnerTrackerBarelCollection" in evaluation["message"]
+    (part,) = summary["measurements"].values()
+    assert part["status"] == "failed"
+    assert "InnerTrackerBarelCollection" in part["message"]
 
 
 # --- several samples: each simulated once, on one geometry ---------------------------------
@@ -157,7 +157,7 @@ def test_each_sample_is_simulated_once_on_the_one_geometry_and_measured_on_its_o
         ]
     record = outcome.candidate
     assert record.status == "valid"
-    assert sorted(record.evaluations) == [PION_CELLS, "test.cell_count"]
+    assert sorted(record.measurements) == [PION_CELLS, "test.cell_count"]
     gamma, pion = record.record("test.cell_count"), record.record(PION_CELLS)
     assert gamma.request.roles["events"][0].label == "gamma/simulation"
     assert pion.request.roles["events"][0].label == "pion/simulation"
@@ -180,13 +180,13 @@ def test_a_sample_whose_simulation_fails_blocks_only_what_reads_it(
 ) -> None:
     pions_crash(monkeypatch)
     doc = two_samples(problem_file)
-    doc["evaluators"]["test.parameter_echo"] = entry("Echo")
+    doc["measurements"]["test.parameter_echo"] = entry("Echo")
     problem_file.write_text(yaml.safe_dump(doc))
     judging = Judging(Criteria(("test.cell_count", PION_CELLS, "test.parameter_echo")))
     session = open_spec(problem_file, judgings=[judging])
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
-    statuses = {label: r.result.status for label, r in record.evaluations.items()}
+    statuses = {label: r.result.status for label, r in record.measurements.items()}
     assert statuses == {
         "test.cell_count": "valid",
         PION_CELLS: "blocked",
@@ -198,7 +198,7 @@ def test_a_sample_whose_simulation_fails_blocks_only_what_reads_it(
     assert message.endswith(f"; blocked: {PION_CELLS}")
     assert measured(outcome, "test.cell_count") == {"cells": 3.0}
     written = json.loads(outcome.summary_path.read_text())
-    assert written["evaluations"][PION_CELLS]["blocked_by"] == ["pion/simulation"]
+    assert written["measurements"][PION_CELLS]["blocked_by"] == ["pion/simulation"]
     assert written["samples"]["gamma"]["stages"]["simulation"]["status"] == "done"
 
 
@@ -280,24 +280,24 @@ def test_a_measurement_reads_the_results_of_others_by_input(
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
     assert record.status == "valid", record.message
-    assert list(record.evaluations) == ["yields.sig", "yields.zz", "yields.ww", "significance"]
+    assert list(record.measurements) == ["yields.sig", "yields.zz", "yields.ww", "significance"]
     # every event is selected, so each sample is expected as often as its cross section says
     luminosity = 1e3 * 10.8
     expected = toy(*(fb * luminosity for fb in YIELDS.values()))
     assert measured(outcome, "significance") == {"significance": pytest.approx(expected)}
-    plan = record.plan[TaskId(Kind.EVALUATOR, "significance")]
+    plan = record.plan[TaskId(Kind.MEASUREMENT, "significance")]
     assert [need.label for need in plan.needs] == [
         "geometry",
         "yields.sig",
         "yields.zz",
         "yields.ww",
     ]
-    assert plan.directory == "evaluators/significance"
+    assert plan.directory == "measurements/significance"
     summary = json.loads(outcome.summary_path.read_text())
-    evaluation = summary["evaluations"]["significance"]
+    part = summary["measurements"]["significance"]
     names = ["yields.sig", "yields.zz", "yields.ww"]
-    assert evaluation["roles"] == {"selected": names, "generated": names}
-    assert evaluation["reads"] == [need.label for need in plan.needs]
+    assert part["roles"] == {"selected": names, "generated": names}
+    assert part["reads"] == [need.label for need in plan.needs]
     declared = summary["implementations"]["significance"]
     assert declared["class"] == "ToySignificance"
     read = {"many": True, "stage": None, "artifacts": ["result"]}
@@ -309,7 +309,7 @@ def sums(problem_file: Path) -> None:
     significance."""
     doc = combined(problem_file)
     read = [("significance", {"metric": "significance"})]
-    doc["evaluators"] |= {
+    doc["measurements"] |= {
         "half": entry("Sum", {"values": read}),
         "double": entry("Sum", {"values": read * 2}),
         "total": entry(
@@ -336,7 +336,7 @@ def test_measurements_read_measurements_of_the_candidate_to_any_depth(
     significance = measured(outcome, "significance")["significance"]
     assert measured(outcome, "total")["total"] == pytest.approx(3 * significance)
     summary = json.loads(outcome.summary_path.read_text())
-    assert summary["evaluations"]["total"]["roles"] == {"values": ["half", "double"]}
+    assert summary["measurements"]["total"]["roles"] == {"values": ["half", "double"]}
 
 
 def test_what_reads_a_blocked_measurement_of_the_candidate_is_blocked(
@@ -346,7 +346,7 @@ def test_what_reads_a_blocked_measurement_of_the_candidate_is_blocked(
     sums(problem_file)
     session = open_spec(problem_file)
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
-    results = outcome.candidate.evaluations
+    results = outcome.candidate.measurements
     assert {results[name].result.status for name in ("significance", "half", "total")} == {
         "blocked"
     }
@@ -357,13 +357,13 @@ def test_an_invalid_input_blocks_what_reads_it(
 ) -> None:
     pions_crash(monkeypatch, "pi+")  # the ww background
     doc = combined(problem_file)
-    doc["evaluators"]["test.parameter_echo"] = entry("Echo")
+    doc["measurements"]["test.parameter_echo"] = entry("Echo")
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
     judging = Judging(Criteria(("significance", "test.parameter_echo")))
     session = open_spec(problem_file, judgings=[judging])
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     record = outcome.candidate
-    statuses = {label: r.result.status for label, r in record.evaluations.items()}
+    statuses = {label: r.result.status for label, r in record.measurements.items()}
     assert statuses == {
         "yields.sig": "valid",
         "yields.zz": "valid",
@@ -371,16 +371,16 @@ def test_an_invalid_input_blocks_what_reads_it(
         "significance": "blocked",  # never called with a background missing
         "test.parameter_echo": "valid",  # reads neither, so keeps its result
     }
-    assert record.results[TaskId(Kind.EVALUATOR, "significance")].blocked_by == (
+    assert record.results[TaskId(Kind.MEASUREMENT, "significance")].blocked_by == (
         TaskId(Kind.STAGE, "simulation", "ww"),
     )
     assert record.status == "failed"
     assert (record.message or "").endswith("; blocked: yields.ww, significance")
     written = json.loads(outcome.summary_path.read_text())
-    blocked = written["evaluations"]["significance"]
+    blocked = written["measurements"]["significance"]
     assert blocked["message"] == "not run: ww/simulation failed"
     assert blocked["workdir"] is None
-    assert not (tmp_path / "a" / "evaluators" / "significance").exists()
+    assert not (tmp_path / "a" / "measurements" / "significance").exists()
 
 
 def test_an_empty_background_is_invalid(
@@ -389,7 +389,7 @@ def test_an_empty_background_is_invalid(
     doc = combined(problem_file)
     tight = {"min_energy": "1000 GeV"}  # nothing of the backgrounds is selected
     for name in ("zz", "ww"):
-        doc["evaluators"][f"yields.{name}"] = entry("Yields", {"events": name}, given=tight)
+        doc["measurements"][f"yields.{name}"] = entry("Yields", {"events": name}, given=tight)
     problem_file.write_text(yaml.safe_dump(doc, sort_keys=False))
     session = open_spec(problem_file, judgings=[SIGNIFICANT])
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
@@ -408,12 +408,12 @@ def test_a_threshold_alone_is_measured_on_events_that_exist_already(
     events_file.write_text(json.dumps({"events": [[1, 2], [3], [4]], "compact": MINI_COMPACT}))
     doc = yaml.safe_load(problem_file.read_text())
     doc["samples"]["gamma"] = {"simulation": {"files": events_file.name}}
-    doc["evaluators"] = {"test.yields": entry("Yields", {"events": "gamma"})}
-    del doc["evaluators"]["test.yields"]["settings"]["given"]
+    doc["measurements"] = {"test.yields": entry("Yields", {"events": "gamma"})}
+    del doc["measurements"]["test.yields"]["settings"]["given"]
     thresholds = [json.dumps({"min_energy": f"{each} GeV"}) for each in (1, 2)]
     doc["parameters"] = {
         "threshold": {
-            "targets": {"evaluators": {"test.yields": "given"}},
+            "targets": {"measurements": {"test.yields": "given"}},
         }
     }
     problem_file.write_text(yaml.safe_dump(doc))

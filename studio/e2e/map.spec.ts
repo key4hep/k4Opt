@@ -370,7 +370,7 @@ test("a phone shows the same cards one below the other", async ({ page }) => {
   await expect(views(page)).toBeInViewport();
 });
 
-test("a phone names what sets a stage or an evaluator: it has no arrows", async ({ page }) => {
+test("a phone names what sets a stage or a measurement: it has no arrows", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const study = read("../tests/fixtures/grid.json");
   await openFile(page, study);
@@ -380,7 +380,7 @@ test("a phone names what sets a stage or an evaluator: it has no arrows", async 
   await expect(stack.locator(".tile", { hasText: "reconstruction" })).toContainText(
     `uses ${threshold}`,
   );
-  await expect(stack.locator(".evaluator", { hasText: "readout" })).toContainText(`uses ${size}`);
+  await expect(stack.locator(".measurement", { hasText: "readout" })).toContainText(`uses ${size}`);
   expect(await stack.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
 });
 
@@ -503,19 +503,19 @@ function twinned() {
   return study;
 }
 
-test("an evaluator leads to what its metrics decide for the sample chosen alone", async ({
+test("a measurement leads to what its metrics decide for the sample chosen alone", async ({
   page,
 }) => {
   const study = twinned();
   await openFile(page, study);
   await openAll(page);
-  const evaluator = study.map.nodes.find(
-    (n: { kind: string; sample?: string }) => n.kind === "evaluator" && n.sample !== null,
+  const measurement = study.map.nodes.find(
+    (n: { kind: string; sample?: string }) => n.kind === "measurement" && n.sample !== null,
   );
-  await card(page, evaluator.id).click();
+  await card(page, measurement.id).click();
   const uses = details(page).locator("dd li small");
   const measured = study.map.edges.filter(
-    (e: { kind: string; source: string }) => e.kind === "measures" && e.source === evaluator.id,
+    (e: { kind: string; source: string }) => e.kind === "measures" && e.source === measurement.id,
   );
   await expect(uses).toHaveCount(measured.length);
   await expect(uses.filter({ hasText: "A second sample" })).toHaveCount(0);

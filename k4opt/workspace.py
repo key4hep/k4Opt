@@ -1,11 +1,11 @@
 """The workspace a configuration file belongs to: the root its local references are relative to.
 
 A workspace is a directory whose files reference one another by paths relative to it, from any
-of its subdirectories: ``evaluators/pfo_pi0.py``, never ``../evaluators/pfo_pi0.py``. Its root is
-marked by an empty file :data:`ROOT_MARKER`; :func:`find_root` finds it from an entry file (a
+of its subdirectories: ``measurements/pfo_pi0.py``, never ``../measurements/pfo_pi0.py``. Its root
+is marked by an empty file :data:`ROOT_MARKER`; :func:`find_root` finds it from an entry file (a
 problem or a study), once per load, and everything that file references is then resolved
 against that one root. A file without a marker above it is a workspace of its own directory, so a
-problem, a study and an evaluator side by side need no marker at all.
+problem, a study and a measurement side by side need no marker at all.
 
 Local references (:func:`check_reference`) are relative and have no ``..`` component; data that
 lies elsewhere (a stage's input file, a reconstruction's directory) may also be absolute, or start

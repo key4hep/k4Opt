@@ -6,7 +6,7 @@ for every job by :func:`write_session`) with its SHA-256, the task's description
 it runs as, the directory of its candidate's workspace and the stats of the files its reads made.
 :func:`run_job` runs it as the coordinator's own workers run a task, through a
 :class:`~k4opt.execution._process.ProcessBackend` of one worker: the worker refuses to start
-unless k4opt's code, the evaluators and the software are the session's, the task's time limit
+unless k4opt's code, the measurements and the software are the session's, the task's time limit
 holds, the programs it starts die with it, and its peak memory is measured. The attempt is claimed
 first, and its outcome is written beside its directory last
 (:mod:`k4opt.execution._attempts`), where the coordinator, or any process that reads the
@@ -21,7 +21,7 @@ says ``refused``, and the coordinator runs the task again elsewhere. A job sent 
 system that evicts, cancels or times it out) stops its worker and every process group its task
 started, writes no outcome and ends with :data:`TERMINATED`: the attempt stays without an outcome,
 which the coordinator takes for infrastructure. A process the task started in a session of its own
-(``setsid``, ``start_new_session=True``) is in none of those groups and is not stopped: evaluators
+(``setsid``, ``start_new_session=True``) is in none of those groups and is not stopped: measurements
 must not start one, and a batch backend contains a job's whole process tree itself.
 
 Run it as ``python -P -c ...`` the way :func:`job_command` writes it, so that the k4opt that

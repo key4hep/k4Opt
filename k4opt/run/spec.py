@@ -1,9 +1,10 @@
 """What a session evaluates for a plan: the engine's problem (:class:`ProblemSpec`), built of the
 checked plan.
 
-A session knows samples of one point, evaluators that read some of them, and parameters. So each
-point of a sample becomes a sample, each run of a measurement an evaluator, and each place that is
-not the same for all candidates a parameter whose values are what the candidates write there.
+A session knows samples of one point, measurements that read some of them, and parameters. So each
+point of a sample becomes a sample, each run of a measurement a binding (:class:`MeasurementSpec`),
+and each place that is not the same for all candidates a parameter whose values are what the
+candidates write there.
 """
 
 from __future__ import annotations
@@ -21,9 +22,9 @@ from k4opt.event_files import EventFile
 from k4opt.execution.spec import (
     Criteria,
     Destination,
-    EvaluatorSpec,
     FileDestination,
     GeometryDestination,
+    MeasurementSpec,
     Parameter,
     ProblemSpec,
     Reference,
@@ -68,12 +69,12 @@ NO_DETECTOR = "no-detector/none.xml"
 
 type Scalar = str | bool | int | float
 type Source = tuple[str, str, int]
-"""Who measures a value: which evaluator, as which entry of which metric."""
+"""Who measures a value: which binding, as which entry of which metric."""
 
 
 @dataclass(frozen=True, slots=True)
 class Task:
-    """One run of the measurement ``name``, the one with this ``number``: the evaluator
+    """One run of the measurement ``name``, the one with this ``number``: its
     ``binding``, and for each metric the points of its values, in their order."""
 
     name: str
@@ -90,7 +91,7 @@ class Task:
 @dataclass(slots=True)
 class Problem:
     """What a session needs: the problem (``spec``), the ``samples`` of the points and the
-    ``tasks`` of the measurements, who measures each of the ``values`` (which evaluator, as which
+    ``tasks`` of the measurements, who measures each of the ``values`` (which binding, as which
     entry of which metric), and the files of the samples that read some."""
 
     spec: ProblemSpec
@@ -175,8 +176,8 @@ def problem_of(checked: Checked, example: Candidate) -> Problem:
     for name in plan.measurements:
         bindings = [task.binding for task in tasks if task.name == name]
         given |= dict.fromkeys(bindings, made.fixed("given", name, bindings))
-    evaluators = tuple(
-        _evaluator(
+    measurements = tuple(
+        _binding(
             checked,
             task,
             samples,
@@ -191,7 +192,7 @@ def problem_of(checked: Checked, example: Candidate) -> Problem:
         geometry_set=fixed,
         parameters=tuple(made.parameters.values()),
         samples=entries,
-        evaluators=evaluators,
+        measurements=measurements,
     )
     return Problem(spec, samples, tasks, values, files, checked, made)
 
@@ -205,7 +206,7 @@ def _section(data: Raw, *keys: str) -> Map:
 
 class _Making:
     """What candidates write into places, of which there are four kinds: ``geometry``, by attribute;
-    ``simulation`` and ``reconstruction`` of a sample, by option; and what the evaluators of a
+    ``simulation`` and ``reconstruction`` of a sample, by option; and what the runs of a
     measurement are ``given``, and their ``random`` numbers. A place that some parameter of the
     study changes is a parameter of the problem; the others hold what the example has."""
 
@@ -451,14 +452,14 @@ def _needed(
     return {binding for binding, found in needs.items() if binding in deciding or found <= made}
 
 
-def _evaluator(
+def _binding(
     checked: Checked,
     task: Task,
     samples: Mapping[Point, str],
     values: Mapping[Point, Source],
     settings: Mapping[str, Json],
-) -> EvaluatorSpec:
-    """The evaluator that makes the ``task``: what it reads, and which points these are
+) -> MeasurementSpec:
+    """The binding that makes the ``task``: what it reads, and which points these are
     (:mod:`k4opt.execution._measure`)."""
     measured, run = checked.plan.measurements[task.name], task.run
     inputs: dict[str, tuple[Reference, ...]] = {}
@@ -477,7 +478,7 @@ def _evaluator(
                 there.append({"place": places[i], "of": name, "sample": point.sample, "at": at})
                 continue
             binding, metric, entry = values[point]
-            reads[binding] = Reference(evaluator=binding)
+            reads[binding] = Reference(measurement=binding)
             unit = checked.plan.outputs[point.sample].unit
             there.append(
                 {
@@ -493,7 +494,7 @@ def _evaluator(
         inputs[key] = tuple(reads.values())
         points[key] = there
     own = _section(checked.plan.document.data, "measurements", measured.name)
-    return EvaluatorSpec(
+    return MeasurementSpec(
         task.binding,
         settings={"points": json.dumps(points), **settings},
         roles=inputs,
