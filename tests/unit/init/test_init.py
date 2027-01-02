@@ -10,37 +10,19 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 import k4opt.init
-from k4opt import K4OptError
+from k4opt import Sample
 from k4opt.cli import main
-from k4opt.evaluation import (
-    Declaration,
-    EvaluationInvalid,
-    EvaluationRequest,
-    conclude,
-    given_settings,
-    load_evaluator,
-    metric_units,
-)
 from k4opt.init import FILES, GITIGNORE, InitError, create_workspace
 from k4opt.jsonio import publish
-from k4opt.optimization import load_study
-from k4opt.problem.contract import check_bindings
+from k4opt.measurement import InconclusiveError
+from k4opt.usercode import load_class
 from k4opt.workspace import ROOT_MARKER, find_root
-from tests.support.given import given
-from tests.support.simulation import (
-    COLLECTION,
-    Event,
-    Hit,
-    Hits,
-    Particle,
-    Particles,
-    install_events,
-)
 from tests.support.workspaces import replace
 
 MADE = {*FILES, ".gitignore", ROOT_MARKER}
@@ -75,21 +57,13 @@ def files(directory: Path) -> set[str]:
     return {name for name, content in tree(directory).items() if content is not None}
 
 
-def check_usable(root: Path, search: str = "grid of 2 points") -> None:
-    """The study of the workspace ``root`` loads, judges by metrics its evaluator declares, and
-    is explained as the ``search``."""
+def check_usable(root: Path, said: str = "scan of 2 candidates") -> None:
+    """The study of the workspace ``root`` is explained, and what is ``said`` of it."""
     path = root / "studies" / "example.yaml"
     assert find_root(path) == root.resolve()
-    study = load_study(path)
-    (entry,) = study.problem.evaluators
-    evaluator = load_evaluator(str(root / entry.implementation))
-    declared = {entry.binding: Declaration.of(evaluator, given_settings(evaluator, entry.settings))}
-    criteria = study.criteria()
-    assert criteria
-    check_bindings(study.problem, declared, K4OptError, [criteria])
     status, out, err = run("explain", path)
     assert status == 0, err
-    assert search in out
+    assert said in out
 
 
 # --- what it makes -------------------------------------------------------------------------------
@@ -183,8 +157,7 @@ def test_the_output_names_every_file_and_the_whole_first_workflow() -> None:
     commands = [line.strip() for line in out.splitlines() if line.startswith("    k4opt ")]
     assert commands == [
         "k4opt explain studies/example.yaml",
-        "k4opt optimize studies/example.yaml --workers 2 --output runs/example",
-        "k4opt study show runs/example",
+        "k4opt run studies/example.yaml --workers 2",
     ]
     assert "\x1b" not in out  # no colors outside a terminal
 
@@ -201,13 +174,13 @@ def test_a_terminal_gets_colors(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_other_files_and_a_gitignore_are_kept(tmp_path: Path) -> None:
     (tmp_path / ".gitignore").write_text("mine\n")
     (tmp_path / "notes.md").write_text("mine too\n")
-    (tmp_path / "problems").mkdir()
-    (tmp_path / "problems" / "other.yaml").write_text("x: 1\n")
+    (tmp_path / "measurements").mkdir()
+    (tmp_path / "measurements" / "other.yaml").write_text("x: 1\n")
     before = tree(tmp_path)
     assert run("init", ".")[0] == 0
     after = tree(tmp_path)
     assert {name: after[name] for name in before} == before
-    assert files(tmp_path) == MADE | {"notes.md", "problems/other.yaml"}
+    assert files(tmp_path) == MADE | {"notes.md", "measurements/other.yaml"}
 
 
 def test_the_gitignore_hides_runs_and_caches_only() -> None:
@@ -246,11 +219,11 @@ def test_a_second_init_is_refused(tmp_path: Path) -> None:
     [
         ("w", "file", "w is not a directory"),
         ("w", "dangling", "w is not a directory"),
-        ("w/problems", "file", "w/problems is a file"),
+        ("w/measurements", "file", "w/measurements is a file"),
         ("w/studies", "link", "w/studies is a link"),
-        ("w/evaluators", "dangling", "w/evaluators is a link"),
+        ("w/measurements", "dangling", "w/measurements is a link"),
         ("w/studies/example.yaml", "file", "w already has studies/example.yaml"),
-        ("w/evaluators/example.py", "dangling", "w already has evaluators/example.py"),
+        ("w/measurements/example.py", "dangling", "w already has measurements/example.py"),
         (f"w/{ROOT_MARKER}", "dangling", "already a k4opt workspace"),
     ],
 )
@@ -274,10 +247,10 @@ def test_a_path_through_a_directory_that_is_not_there_is_the_one_checked(tmp_pat
     # once new is made, new/../w is w: what is in w is seen before anything is written
     (tmp_path / "w").mkdir()
     (tmp_path / "outside").mkdir()
-    (tmp_path / "w" / "problems").symlink_to("../outside")
+    (tmp_path / "w" / "measurements").symlink_to("../outside")
     before = tree(tmp_path)
     status, _, err = run("init", "new/../w")
-    assert status == 1 and "w/problems is a link" in err
+    assert status == 1 and "w/measurements is a link" in err
     assert tree(tmp_path) == before
 
     status, out, _ = run("init", "new/../v")
@@ -303,7 +276,7 @@ def test_an_empty_name_is_not_the_current_directory(tmp_path: Path, name: str) -
     assert tree(tmp_path) == {}
 
 
-@pytest.mark.parametrize("name", ["problems", "studies", "evaluators"])
+@pytest.mark.parametrize("name", ["measurements", "studies"])
 def test_a_directory_that_is_a_workspace_of_its_own_is_refused(tmp_path: Path, name: str) -> None:
     (tmp_path / "w" / name).mkdir(parents=True)
     (tmp_path / "w" / name / ROOT_MARKER).touch()
@@ -389,14 +362,14 @@ def test_a_file_of_another_in_a_new_directory_survives(
 ) -> None:
     def write(path: Path, content: bytes) -> None:
         if path.name == ROOT_MARKER:
-            (tmp_path / "w" / "problems" / "theirs.yaml").write_text("theirs")
+            (tmp_path / "w" / "measurements" / "theirs.yaml").write_text("theirs")
             raise OSError(5, "Input/output error")
         publish(path, content)
 
     monkeypatch.setattr(k4opt.init, "publish", write)
     with pytest.raises(InitError, match="Input/output error"):
         create_workspace(tmp_path / "w")
-    assert files(tmp_path) == {"w/problems/theirs.yaml"}
+    assert files(tmp_path) == {"w/measurements/theirs.yaml"}
 
 
 def test_a_failed_cleanup_does_not_hide_why(
@@ -413,15 +386,22 @@ def test_a_failed_cleanup_does_not_hide_why(
 
 # --- the study, and the ideas for changing it ----------------------------------------------------
 
+STUDY, MEASUREMENT = Path("studies") / "example.yaml", Path("measurements") / "example.py"
 
-def uncomment(path: Path, first: str, lines: int = 1) -> None:
-    """Remove the ``# `` of ``lines`` lines of ``path``, from the one that says ``first``, as a
-    reader would."""
+
+def uncomment(path: Path, first: str) -> None:
+    """Remove the ``# `` of the line of ``path`` that says ``first``, as a reader would."""
     text = path.read_text(encoding="utf-8").splitlines()
-    (start,) = [number for number, line in enumerate(text) if line.strip() == f"# {first}"]
-    for number in range(start, start + lines):
-        text[number] = text[number].replace("# ", "", 1)
+    (at,) = [n for n, line in enumerate(text) if line.strip().startswith(f"# {first}")]
+    text[at] = text[at].replace("# ", "", 1)
     path.write_text("\n".join(text) + "\n", encoding="utf-8")
+
+
+def suggested(path: Path, idea: int) -> str:
+    """What an idea beside a value says to write in its place."""
+    (found,) = re.findall(rf"Idea {idea}: [^,]*, ([\[{{].*[\]}}])$", path.read_text(), re.MULTILINE)
+    assert isinstance(found, str)
+    return found
 
 
 @pytest.fixture
@@ -435,106 +415,87 @@ def test_every_idea_is_one_tested_here(root: Path) -> None:
     assert sorted(re.findall(r"Idea (\d)", text)) == ["1", "2", "3", "4", "5"]
 
 
-def test_the_study_names_its_author_once_there_is_one(root: Path) -> None:
-    path = root / "studies" / "example.yaml"
-    about = load_study(path).about
-    assert about is not None and about.authors == ()  # no placeholder is ever published
-    uncomment(path, "authors: [Your Name]")
-    check_usable(root)
-    about = load_study(path).about
-    assert about is not None and about.authors == ("Your Name",)
+def test_idea_1_several_energies(root: Path) -> None:
+    replace(root / STUDY, "energy: 10 GeV", f"energy: {suggested(root / STUDY, 1)}")
+    check_usable(root, "3 points, 50 events each")
 
 
-def test_idea_1_a_constraint(root: Path) -> None:
-    uncomment(root / "studies" / "example.yaml", "constraints:", 2)
-    check_usable(root)
-    (limit,) = load_study(root / "studies" / "example.yaml").criteria().constraints
-    assert limit.metric == "direction_error"
+def test_idea_2_a_setting_of_the_measurement(root: Path) -> None:
+    uncomment(root / STUDY, "core: {sets:")
+    uncomment(root / STUDY, "core: [5 mrad")
+    check_usable(root, "scan of 6 candidates")
+    assert "2 simulations (100 events)" in run("explain", root / STUDY)[1]
 
 
-def test_idea_2_an_optimizer(root: Path) -> None:
-    path = root / "studies" / "example.yaml"
-    replace(path, "  strategy: {name: grid}", "")
-    uncomment(path, "strategy: {name: optuna, seed: 1}", 2)
-    domain = re.search(r"by a range: (\{.*\})", path.read_text())
-    assert domain
-    replace(path, "ecal_cell_size: {values: [5.1, 20.0]}", f"ecal_cell_size: {domain[1]}")
-    check_usable(root, "20 trials")
+def test_idea_3_a_trend(root: Path) -> None:
+    replace(root / STUDY, "cell_size: [5.1 mm, 20 mm]", f"cell_size: {suggested(root / STUDY, 3)}")
+    check_usable(root, "scan of 4 candidates")
 
 
-def test_idea_3_a_parameter_of_the_simulation(root: Path) -> None:
-    uncomment(root / "problems" / "example.yaml", "range_cut:", 6)
-    check_usable(root)  # at its default
-    replace(
-        root / "studies" / "example.yaml",
-        "    ecal_cell_size: {values: [5.1, 20.0]}",
-        "    ecal_cell_size: {values: [5.1, 20.0]}\n    range_cut: {values: [0.1, 0.7]}",
-    )
-    check_usable(root, "grid of 4 points")
+def test_idea_5_a_search(root: Path) -> None:
+    path = root / STUDY
+    text = path.read_text(encoding="utf-8")
+    scan, search = text.index("scan:\n"), text.index("# optimize:")
+    lines = [line.removeprefix("# ") for line in text[search:].splitlines()]
+    path.write_text("\n".join([text[:scan], *lines, ""]), encoding="utf-8")
+    check_usable(root, "search, at most 15 candidates")
 
 
-def test_idea_4_another_energy(root: Path) -> None:
-    replace(root / "problems" / "example.yaml", "value: 10,", "value: 50,")
-    replace(root / "problems" / "example.yaml", "  gamma_10gev:", "  gamma_50gev:")
-    replace(root / "studies" / "example.yaml", "{gamma_10gev: 50}", "{gamma_50gev: 50}")
-    check_usable(root)
+def photon_shower(root: Path) -> Any:
+    return load_class(f"{root / MEASUREMENT}:PhotonShower", "measurement")
 
 
-def measure(root: Path, monkeypatch: pytest.MonkeyPatch, *events: Event) -> Any:
-    """What the workspace's evaluator makes of ``events``."""
-    install_events(monkeypatch, events)
-    evaluator = load_evaluator(f"{root / 'evaluators' / 'example.py'}:PhotonShower")()
-    file = root / "events.edm4hep.root"
-    file.write_bytes(b"fake")
-    request = EvaluationRequest(
-        collections={"hits": COLLECTION, "particles": "MCParticles"},
-        inputs={"simulation": file},
-    )
-    return conclude(given(evaluator, request).evaluate(), metric_units(evaluator) or {})
+def measure(root: Path, *photons: SimpleNamespace) -> dict[str, Any]:
+    """What the workspace's class makes of ``photons``."""
+    found = photon_shower(root)(photons=Sample(photons), hits="ECal")()
+    return {name: value.value for name, value in vars(found).items()}
 
 
-def event(*hits: tuple[float, float], converted: bool = False) -> Event:
+def xyz(x: float, y: float, z: float) -> SimpleNamespace:
+    return SimpleNamespace(x=x, y=y, z=z)
+
+
+def event(*hits: tuple[float, float], converted: bool = False) -> SimpleNamespace:
     """A photon along x, and a hit of an energy at 2 m, ``y`` mm beside its line, for each of
     ``hits`` (``y``, energy)."""
-    photon = Particle(momentum=(10.0, 0.0, 0.0), decayed_in_tracker=converted)
-    cells = [Hit(cell=0, energy=energy, position=(2000.0, y, 0.0)) for y, energy in hits]
-    return Event(**{COLLECTION: Hits(cells), "MCParticles": Particles([photon])})
+    photon = SimpleNamespace(
+        getGeneratorStatus=lambda: 1,
+        isDecayedInTracker=lambda: converted,
+        getMomentum=lambda: xyz(10, 0, 0),
+    )
+    cells = [
+        SimpleNamespace(
+            getEnergy=lambda energy=energy: energy, getPosition=lambda y=y: xyz(2000, y, 0)
+        )
+        for y, energy in hits
+    ]
+    return SimpleNamespace(hits=cells, particles=[photon])
 
 
-def test_the_evaluator_measures_the_direction_and_counts_cells(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    uncomment(root / "evaluators" / "example.py", '"energy_in_cells": "GeV",')  # idea 5
-    uncomment(root / "evaluators" / "example.py", 'values["energy_in_cells"].append(sum(energies))')
+def test_idea_4_a_metric_and_what_is_measured(root: Path) -> None:
+    for line in ("energy_in_cells = ", "energy.append(", '"energy_in_cells": '):
+        uncomment(root / MEASUREMENT, line)
     check_usable(root)
-    result = measure(
+    assert measure(
         root,
-        monkeypatch,
         event((0, 0.3), (4, 0.1)),  # its center 1 mm off the line
         event((0, 0.2)),
         event((500, 9.0), converted=True),  # left out, as is one that missed
         event(),
         event((500, 0.0)),  # or whose hits hold no energy
-    )
-    measured = {m.metric: m.value for m in result.measurements}
-    assert measured == {
+    ) == {
         "direction_error": pytest.approx(1000 * math.atan(1 / 2000) / 2),
         "cells_hit": pytest.approx(1.5),
         "energy_in_cells": pytest.approx(0.3),
     }
 
 
-def test_a_cell_far_from_the_shower_is_hit_but_does_not_move_its_center(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    result = measure(root, monkeypatch, event((0, 0.3), (4, 0.1), (30, 0.35)))
-    measured = {m.metric: m.value for m in result.measurements}
+def test_a_cell_far_from_the_shower_is_hit_but_does_not_move_its_center(root: Path) -> None:
+    measured = measure(root, event((0, 0.3), (4, 0.1), (30, 0.35)))
     assert measured["direction_error"] == pytest.approx(1000 * math.atan(1 / 2000))
     assert measured["cells_hit"] == 3
 
 
-def test_no_photon_in_the_calorimeter_is_invalid(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with pytest.raises(EvaluationInvalid, match="no photon reached the calorimeter"):
-        measure(root, monkeypatch, event(), event((0, 1.0), converted=True))
+def test_no_photon_in_the_calorimeter_says_nothing(root: Path) -> None:
+    with pytest.raises(InconclusiveError, match="no photon reached the calorimeter"):
+        measure(root, event(), event((0, 1.0), converted=True))

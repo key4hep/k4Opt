@@ -455,7 +455,7 @@ def test_a_container_that_drops_what_k4opt_passes_is_said_before_any_slurm_study
         _entry.check_relay(drops, recipe, tmp_path)
 
 
-def test_setup_says_that_a_container_without_strace_keeps_others_from_reusing(
+def test_setup_says_that_a_container_without_strace_hides_what_is_read(
     tmp_path: Path,
 ) -> None:
     from k4opt.software.recipe import Recipe
@@ -483,8 +483,7 @@ def test_setup_says_that_a_container_without_strace_keeps_others_from_reusing(
 
     none = said("none", None)
     assert none is not None and "strace is not installed" in none and _entry.IMAGE in none
-    assert "other studies cannot reuse the simulations" in none
-    assert "needs --observe libraries (or none)" in none  # refused otherwise: no promise it runs
+    assert "cannot see which files the simulations made there read" in none
     forbidden = said("forbidden", "echo not permitted >&2; exit 1")
     assert forbidden is not None and "not permitted" in forbidden and _entry.IMAGE not in forbidden
     # -o FILE is the directory the traces go to
@@ -760,7 +759,7 @@ def test_a_resume_in_a_container_leaves_the_tickets_to_the_host(
     monkeypatch.setattr(_restart, "restart", lambda *args: None)
     study = tmp_path / "study.yaml"
     study.write_text("a study\n")
-    args = argparse.Namespace(command="optimize", study=str(study), output=str(output), resume=True)
+    args = argparse.Namespace(command="run", study=str(study), output=str(output), resume=True)
     try:
         execution_cli._started_here(args, 2, sys.stderr, Steps(sys.stderr))
     finally:

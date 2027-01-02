@@ -12,7 +12,7 @@ import argparse
 import json
 from typing import TextIO
 
-from k4opt.geometry.render import render_parameters
+from k4opt.geometry.render import place_of, render_parameters
 from k4opt.geometry.source import GeometrySource
 from k4opt.terminal import color, width
 
@@ -30,10 +30,10 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
     inspect = actions.add_parser(
         "inspect",
-        help="list the addressable parameters of a geometry",
+        help="list what a study can change in a detector",
         description=(
             "List every attribute of a compact geometry and of the files it includes, each with "
-            "its current value and the target a problem sets it by (constants.NAME, ...)."
+            "its current value and the name a study sets it by (geometry.NAME)."
         ),
     )
     inspect.add_argument(
@@ -50,7 +50,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "--filter",
         metavar="TEXT",
         default=None,
-        help="case-insensitive substring over target, file and value",
+        help="show only what has TEXT in its name, file or value; case does not matter",
     )
     inspect.add_argument(
         "--format",
@@ -66,7 +66,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
 
 def cmd_inspect(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     catalog = GeometrySource(args.geometry, root=args.root).discover()
-    parameters = catalog.filter(args.filter) if args.filter else tuple(catalog)
+    sought = args.filter.removeprefix("geometry.") if args.filter else None
+    parameters = catalog.filter(sought) if sought else tuple(catalog)
 
     if args.format == "json":
         payload = {
@@ -78,7 +79,7 @@ def cmd_inspect(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                 {"file": e.file, "line": e.line, "ref": e.ref, "reason": e.reason}
                 for e in catalog.externals
             ],
-            "parameters": [p.to_dict() for p in parameters],
+            "parameters": [{"sets": place_of(p), **p.to_dict()} for p in parameters],
         }
         json.dump(payload, out, indent=2)
         out.write("\n")

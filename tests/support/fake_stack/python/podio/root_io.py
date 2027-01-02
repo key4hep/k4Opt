@@ -16,6 +16,8 @@ class Writer:
     def write_frame(self, frame: Any, category: str) -> None:
         if category == "events":
             self.data["events"].append([hit.cell for hit in frame.hits])
+            if len(frame.names) > 1:
+                self.data["others"] = list(frame.names[1:])
         else:
             self.data["compact"] = frame.compact
 

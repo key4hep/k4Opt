@@ -40,6 +40,7 @@ import k4opt
 from k4opt.execution import EvaluationSession, Rejected, RunOutcome
 from k4opt.execution.errors import LostError
 from tests.support import simulation, stack
+from tests.support.alone import evaluate_in
 from tests.support.evaluators import reco_cells
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import statistics
@@ -300,7 +301,7 @@ def _evaluate(session: EvaluationSession, run: Path) -> RunOutcome | Rejected:
         "cut": 1.0 + step * 0.001,
         "display": "display_alt.xml",
     }
-    return session.evaluate(candidate, run, statistics(session.spec))
+    return evaluate_in(session, candidate, run, statistics(session.spec))
 
 
 def _verdict(session: EvaluationSession, run: Path) -> str | None:
@@ -413,7 +414,7 @@ def test_a_dry_run_the_filesystem_failed_keeps_no_answer_for_the_candidate(
     with monkeypatch.context() as patched:
         patched.setattr(io, "open", failing)
         with pytest.raises(LostError, match="Input/output error"):
-            session.evaluate(candidate, tmp_path / "a", statistics(session.spec))
+            evaluate_in(session, candidate, tmp_path / "a", statistics(session.spec))
     assert failed
-    outcome = session.evaluate(candidate, tmp_path / "b", statistics(session.spec))
+    outcome = evaluate_in(session, candidate, tmp_path / "b", statistics(session.spec))
     assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "valid"

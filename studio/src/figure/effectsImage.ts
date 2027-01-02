@@ -41,7 +41,7 @@ export interface Key {
 
 const called = ({ group, trial }: Mark) =>
   group === "none"
-    ? ["invalid", "rejected"].includes(trial.outcome)
+    ? trial.outcome === "invalid"
       ? trial.outcome
       : GROUPS.none.called
     : group === "front"

@@ -33,7 +33,7 @@ from k4opt.problem import CandidateError, ProblemSpec, parse_problem
 from tests.support.evaluate import evaluate_candidate
 from tests.support.evaluators import Log, by_name, fresh
 from tests.support.given import request_of
-from tests.support.problems import judging, optimization
+from tests.support.problems import judging
 
 CELL = "ecal_cell_size"
 
@@ -58,19 +58,11 @@ class Toy(Evaluator):
 
 
 def evaluate_one(
-    spec: ProblemSpec,
-    candidate: Any,
-    evaluator: Any,
-    constraints: list[dict[str, Any]] | None = None,
-    **kwargs: Any,
+    spec: ProblemSpec, candidate: Any, evaluator: Any, **kwargs: Any
 ) -> EvaluationRecord:
-    """The record of ``evaluator``, the class of the problem's only evaluator, judged as the
-    study :func:`~tests.support.problems.optimization` says (``a.rms`` minimized, ``a.cells`` at
-    most 100), or with ``constraints`` of its own."""
-    study = optimization()
-    judged = judging(
-        spec, study["objectives"], study["constraints"] if constraints is None else constraints
-    )
+    """The record of ``evaluator``, the class of the problem's only evaluator, as a study that
+    requires it judges it."""
+    judged = judging(*spec.bindings)
     found = evaluate_candidate(spec, candidate, by_name(evaluator), judging=judged, **kwargs)
     (record,) = found.records
     return record
@@ -257,20 +249,18 @@ def test_valid_result_missing_metric_is_a_contract_error(spec: ProblemSpec) -> N
         evaluate_one(spec, {CELL: 5.0}, toy)
 
 
-def test_a_limited_metric_is_in_the_unit_its_evaluator_declares(doc: dict[str, Any]) -> None:
-    constraints = [{"metric": "a.cells", "max": 100, "unit": "1"}]
+def test_a_metric_is_in_the_unit_its_evaluator_declares(doc: dict[str, Any]) -> None:
     s = make(doc)
     with pytest.raises(EvaluationContractError, match=r"'a\.cells' is a metric.*leave out unit="):
         evaluate_one(
             s,
             {CELL: 5.0},
             fresh(Toy, returned={"a.rms": 1, "a.cells": Value(5, unit="mm")}),
-            constraints,
         )
-    evaluate_one(s, {CELL: 5.0}, Toy, constraints)
+    evaluate_one(s, {CELL: 5.0}, Toy)
 
 
-def test_constraint_value_is_not_judged(spec: ProblemSpec) -> None:
+def test_a_value_beyond_what_a_study_allows_is_measured_as_it_is(spec: ProblemSpec) -> None:
     record = evaluate_one(spec, {CELL: 5.0}, fresh(Toy, returned={"a.rms": 1.0, "a.cells": 1e9}))
     assert record.result.status == "valid"
 

@@ -338,7 +338,7 @@ def reads(spec: TaskSpec, root: Path | None, seen: Observations) -> tuple[list[s
     looks is never taken for one that changed. Where a task runs is not always where its files
     were made (a job of a batch system, on a filesystem its machine shares): a file that machine
     does not see, yet or at all, says nothing about the file, and nothing about the candidate.
-    The files it is given to read (``spec.inputs``: made by a task, or supplied) count too.
+    The files it is given to read (``spec.inputs``: made by a task) count too.
     Raises :class:`OSError` if the filesystem cannot say."""
     missing: list[str] = []
     changed: list[str] = []
@@ -363,7 +363,7 @@ def reads(spec: TaskSpec, root: Path | None, seen: Observations) -> tuple[list[s
 
 def _given(spec: TaskSpec, root: Path | None) -> list[tuple[str, Path]]:
     """What a task is given to read, each named as a message names it: its inputs (made by a
-    task, or supplied); for a combined evaluator, what every item of each of its roles reads
+    task); for a combined evaluator, what every item of each of its roles reads
     (several samples may fill one role); and the files the settings of an evaluator name
     (or directories of them). Each of them once, however many times it is given."""
     given = [(f"its input {name}", path) for name, path in _inputs(spec, root).items()]
@@ -473,9 +473,7 @@ def _stage(
     inputs = _inputs(spec, root)
     since = time.time_ns()  # what changed from now on need not be what it read
     try:
-        outcome, main = make_stage(
-            stages, task.name, inputs=inputs, workdir=own, supplied=spec.supplied
-        )
+        outcome, main = make_stage(stages, task.name, inputs=inputs, workdir=own)
     except LostError as exc:  # its file cannot be looked into here, for now
         raise type(exc)(f"{task.label}: {exc}") from None
     if outcome.infrastructure:
@@ -515,10 +513,7 @@ def _stage(
         unknown = _whatinputs(summary)
         if unknown and outcome.error is None:
             # another program wrote it meanwhile, whatever the candidate: no verdict on it
-            raise InfrastructureLossError(
-                f"{task.label}: {_changed_during(unknown)} (if it changes all the time and does "
-                "not matter to the result, --observe libraries leaves it out)"
-            )
+            raise InfrastructureLossError(f"{task.label}: {_changed_during(unknown)}")
     error = outcome.error
     made: dict[str, Artifact] = {}
     stats: dict[str, Stat] = {}
@@ -871,8 +866,8 @@ def _file_error(
             f"{path} cannot be looked at now: {exc.strerror or exc}"
         ) from None
     if status is None:
-        # its stage made it, or it was supplied and there when the session opened: not there
-        # where this evaluation runs says nothing of the file, and nothing of the candidate
+        # its stage made it, or the problem gave it and it was there when the session opened: not
+        # there where this evaluation runs says nothing of the file, and nothing of the candidate
         raise InfrastructureLossError(f"{path} is not there where it is read")
     available = listed.get((path, status))
     if available is None:

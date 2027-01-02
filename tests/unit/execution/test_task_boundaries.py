@@ -582,7 +582,7 @@ def test_an_evaluator_s_data_directory_the_filesystem_cannot_look_at_is_no_file_
     data.mkdir()
     (data / "table.txt").write_text("1\n")
     binding: Any = SimpleNamespace(contexts={}, targets={}, data={"cells": {"table": data}})
-    assert set(_session._named(binding, {})) == {"evaluators.cells.settings.table/table.txt"}
+    assert set(_session._named(binding)) == {"evaluators.cells.settings.table/table.txt"}
     stat = os.stat
 
     def failing(path: Any, *args: Any, **more: Any) -> Any:
@@ -592,7 +592,7 @@ def test_an_evaluator_s_data_directory_the_filesystem_cannot_look_at_is_no_file_
 
     monkeypatch.setattr(os, "stat", failing)
     with pytest.raises(OSError, match="Stale file handle"):
-        _session._named(binding, {})
+        _session._named(binding)
 
 
 def failing_twice(
@@ -666,7 +666,7 @@ def test_an_evaluator_whose_reader_cannot_be_loaded_is_lost_never_failed(
     def unavailable(path: Path) -> Any:
         raise ReaderUnavailable("podio is not available (is the Key4hep environment set up?)")
 
-    from k4opt.evaluation import edm4hep
+    from k4opt import edm4hep
 
     with EvaluationSession.open(
         problem, classes_of(problem), judgings=[GAMMA_CELLS], observe="none"
@@ -714,7 +714,7 @@ def reading(
     stack.install(monkeypatch)
     probe(monkeypatch)
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
-    from k4opt.evaluation import edm4hep
+    from k4opt import edm4hep
 
     with EvaluationSession.open(
         problem, classes_of(problem), judgings=[GAMMA_CELLS], observe="none"
