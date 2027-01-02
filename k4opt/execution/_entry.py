@@ -6,7 +6,7 @@ system on the machine it is started on. The k4opt a person starts (the *host*) r
 the software. It resolves the profile, makes the recipe that *enters*, and runs the same command
 again under it, in the container if the profile names one:
 
-* the recipe is the study's own on ``--resume`` of a study that keeps one (``launch.json``):
+* the recipe is the study's own when it goes on with one that keeps one (``launch.json``):
   what it ran is what it resumes on, whatever the build of today, and no setup is made again;
   else the profile's ``environment``, if it gives one; else the **bootstrap**: Key4hep's own
   setup of the build it names (:attr:`~k4opt.execution.profiles.Key4hep.setup`), then k4opt's
@@ -756,8 +756,7 @@ def unobserved(container: Sequence[str], recipe: Path, directory: Path) -> str |
     if not why:
         return None
     return (
-        f"in the container, {why}: other studies cannot reuse the simulations made there, and a "
-        "study whose parameters set values in files needs --observe libraries (or none)"
+        f"in the container, {why}: k4opt cannot see which files the simulations made there read"
         + (f" ({IMAGE} is an image with strace)" if "not installed" in why else "")
     )
 

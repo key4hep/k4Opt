@@ -12,6 +12,7 @@ import os
 import signal
 import subprocess
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +22,10 @@ import yaml
 from k4opt.evaluation import Status
 from k4opt.execution import EvaluationSession, RunError, RunOutcome, _describe, _process
 from k4opt.execution.errors import InfrastructureLossError
+from k4opt.problem.plan import Judging
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
+from tests.support.alone import evaluate_in
 from tests.support.common import accepted
 from tests.support.problems import statistics
 from tests.support.stack import alive, eventually
@@ -65,9 +68,7 @@ def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
             write_problem(tmp_path / "probe.yaml", doc, ("p",)), evaluator, simulation, default
         )
         opened.append(
-            EvaluationSession.open(
-                problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=workers
-            )
+            EvaluationSession.open(problem, classes_of(problem), judgings=[PROBED], workers=workers)
         )
         return opened[-1]
 
@@ -75,6 +76,11 @@ def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     for each in opened:
         each.close()
     assert stack.workers() == []  # no worker, nor any process of one, outlives its session
+
+
+assert GAMMA_CELLS.criteria is not None
+PROBED = Judging(replace(GAMMA_CELLS.criteria, required=("p",)))
+"""The probe ``p`` has to succeed as well."""
 
 
 def limited(
@@ -93,7 +99,7 @@ def limited(
 
 
 def evaluated(session: EvaluationSession, output: Path) -> RunOutcome:
-    outcome = session.evaluate({RADIUS: 450.0}, output, statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: 450.0}, output, statistics(session.spec))
     assert isinstance(outcome, RunOutcome)
     return outcome
 
@@ -216,7 +222,7 @@ def test_a_geometry_that_takes_too_long_is_lost_never_failed(
     opened = session()
     says = "geometry: k4opt's own work on its files had not ended after 1 s"
     with pytest.raises(InfrastructureLossError, match=says) as raised:
-        opened.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
+        evaluate_in(opened, {RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
     assert "attempt 3" in str(raised.value)  # tried again before
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()  # no record, no verdict
 
@@ -247,7 +253,7 @@ def test_a_stage_whose_own_work_hangs_after_its_program_is_stopped_by_its_worker
     opened = session(default=8.0, workers=2, marks=marks)
     says = r"simulation: k4opt's own work .* after its timeout of 8 s and 0.5 s more"
     with pytest.raises(InfrastructureLossError, match=says):
-        opened.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
+        evaluate_in(opened, {RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
     assert list(marks.glob("*.ended"))  # it was the reading that was stopped, not ddsim
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()  # so no verdict
 
@@ -267,14 +273,13 @@ def test_the_problem_s_timeout_limits_every_stage_and_evaluation_without_one_of_
 
 
 @pytest.mark.parametrize("limit", ["evaluator", "default"])
-def test_a_problem_that_limits_its_evaluations_is_checked_but_not_evaluated_inline(
+def test_a_problem_that_limits_its_evaluations_is_not_evaluated_inline(
     tmp_path: Path, session: Any, limit: str
 ) -> None:
     # nothing stops an evaluation in the session's own process: no limit is claimed that is not
-    # kept; a candidate is still checked (a dry run), and a stage's limit alone stops its program
+    # kept; a stage's limit alone stops its program
     opened = session(workers="inline", **{limit: 5.0})
-    opened.check({RADIUS: 450.0}, statistics(opened.spec))
     with pytest.raises(RunError, match=r"timeout: an evaluation .* cannot be stopped.*--workers"):
-        opened.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
+        evaluate_in(opened, {RADIUS: 450.0}, tmp_path / "a", statistics(opened.spec))
     assert not (tmp_path / "a").exists()
     session(workers="inline", simulation=5.0).check_limits()

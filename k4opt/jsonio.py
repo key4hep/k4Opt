@@ -8,7 +8,9 @@ import contextlib
 import errno
 import json
 import os
+import re
 import secrets
+from collections.abc import Iterable
 from pathlib import Path
 
 
@@ -31,9 +33,17 @@ PRIVATE = 0o600
 """The permissions of a file only its owner may read (``private``)."""
 
 
-def _staged(path: Path, text: str | bytes, private: bool = False) -> Path:
-    """``text`` (UTF-8, or the bytes as they are) in a new hidden sibling of ``path``, flushed to
-    disk and closed; readable by its owner alone if ``private``, from the moment it exists."""
+def staged_for(name: str) -> str | None:
+    """The file a staged one called ``name`` is to become (:func:`publish`, :func:`replace`), which
+    a killed process may leave behind; ``None`` for the name of any other file."""
+    found = re.fullmatch(r"\.(.+)\.[0-9a-f]{16}\.tmp", name)
+    return found and found[1]
+
+
+def _staged(path: Path, text: str | bytes | Iterable[bytes], private: bool = False) -> Path:
+    """``text`` (UTF-8, the bytes as they are, or bytes piece by piece) in a new hidden sibling of
+    ``path``, flushed to disk and closed; readable by its owner alone if ``private``, from the
+    moment it exists."""
     staged = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     # exclusive, so never another writer's file
     descriptor = os.open(
@@ -42,7 +52,9 @@ def _staged(path: Path, text: str | bytes, private: bool = False) -> Path:
     handle = os.fdopen(descriptor, "wb")
     try:
         with handle:
-            handle.write(text.encode() if isinstance(text, str) else text)
+            text = text.encode() if isinstance(text, str) else text
+            for piece in [text] if isinstance(text, bytes) else text:
+                handle.write(piece)
             handle.flush()
             os.fsync(handle.fileno())
     except BaseException:
@@ -104,9 +116,10 @@ def _linked(staged: Path, path: Path, error: OSError) -> bool:
     raise FileExistsError(errno.EEXIST, "published by another", str(path)) from error
 
 
-def replace(path: Path, text: str | bytes, private: bool = False) -> None:
-    """Write ``text`` (UTF-8, or the bytes as they are) as :func:`publish` does, then move it over
-    ``path``, which may exist.
+def replace(path: Path, text: str | bytes | Iterable[bytes], private: bool = False) -> None:
+    """Write ``text`` (UTF-8, the bytes as they are, or bytes piece by piece, whose reader may
+    raise to leave ``path`` as it was) as :func:`publish` does, then move it over ``path``, which
+    may exist.
 
     A reader of ``path`` sees the file before or after, whole, never a part of either: the rename
     is atomic within the directory (also on EOS and AFS), and the bytes are on disk before it. A
@@ -124,19 +137,3 @@ def replace(path: Path, text: str | bytes, private: bool = False) -> None:
 UNSUPPORTED = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS})
 """What ``fsync`` of a directory gives where the filesystem cannot sync one at all (POSIX:
 ``EINVAL`` for a file that does not support synchronization): nothing is lost by it."""
-
-
-def sync_directory(directory: Path) -> None:
-    """Make the entries just created, renamed or removed in ``directory`` durable: fsync of the
-    directory, which local filesystems, AFS and EOS all accept (measured on lxplus). A
-    filesystem that cannot sync a directory at all (:data:`UNSUPPORTED`) is no error; any other
-    failure, to open the directory or to sync it (``EIO``, ``ENOSPC``, ``EDQUOT``), means the
-    entries may not be durable, and raises :class:`OSError`, so that nothing is built on them."""
-    descriptor = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    except OSError as exc:
-        if exc.errno not in UNSUPPORTED:
-            raise
-    finally:
-        os.close(descriptor)

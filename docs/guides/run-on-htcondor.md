@@ -1,11 +1,10 @@
 # Run on HTCondor
 
-`k4opt optimize` and `k4opt evaluate` can run every simulation, reconstruction and evaluation as
-an HTCondor job. The study is still steered from the machine where you start it, and its records
-are the same as on one machine: where a task ran is noted, and nothing else changes.
+`k4opt run` can run every simulation, reconstruction and measurement as an HTCondor job. The study is
+still steered from the machine where you start it, and its results are the same as on one machine.
 
 ```bash
-k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
+k4opt run STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
 ```
 
 Nothing has to be set up first: start it from your checkout, in the shell you would run the
@@ -32,20 +31,18 @@ they are: put them on EOS or AFS, or install them without `-e`.
 
 ## Check your setup first
 
-Before a real study, run the small check study of k4Opt's example workspace, from a k4Opt
-checkout. It takes every step a study takes on HTCondor (the copy of the code, the job that
-checks where jobs run, the geometry and the simulations as jobs, the results back) on three CLD
-ECAL cell sizes with 50 photons each:
+Before a real study, run the small one that `k4opt init` makes. It takes every step of a large study, with 50 photons
+for each of two cell sizes:
 
 ```bash
 kinit
-k4opt optimize examples/workspace/studies/htcondor-check.yaml --on condor --runtime 20m --memory 4GB --output /eos/user/j/jdoe/k4opt-runs/htcondor-check
+k4opt init my-study && cd my-study
+k4opt run studies/example.yaml --on condor --runtime 20m --memory 4GB --output /eos/user/j/jdoe/runs/check
 ```
 
-Each job runs for about a minute and ddsim stays under 2 GB, so the check takes as long as
-HTCondor's queue makes it. It ends with three valid trials. To check that a stopped study goes
-on where it was, press Ctrl-C while its jobs run (`condor_q` then shows none of them left), and
-give the same command with `--resume`.
+Each job needs one or two minutes, so the check takes as long as HTCondor's queue makes it. To see that a stopped study
+goes on where it was, press Ctrl-C while its jobs run (`condor_q` then shows none of them left), and give the same
+command again.
 
 ## Start the study
 
@@ -56,7 +53,7 @@ The command has to keep running until the study ends, also after you log out. On
 k4opt auth setup                                   # once: keeps your Kerberos ticket valid
 loginctl enable-linger                             # once: what you start may outlive your login
 systemd-run --scope --user tmux -L k4opt new -s my-study
-k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
+k4opt run STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
 ```
 
 `-L k4opt` starts a `tmux` apart from one you may have running, which could end with your login.
@@ -72,7 +69,7 @@ k4opt asks two questions, because nothing in a study says them:
 
 ```
   ? How long may one job run?
-    A simulation or evaluation that needs longer is stopped,
+    A simulation or measurement that needs longer is stopped,
     and the study with it.
 
       1   20 min   espresso
@@ -93,8 +90,8 @@ or smaller limit usually starts sooner. `--runtime 8h --memory 8GB` answers both
 line, which a script needs.
 
 A job that needs more of either is stopped, and the study with it, with a message that says how
-much it used and what to give: resume with more, for example `--resume --memory 9GB`. Neither is
-part of the study, so a resume may change them; nothing is raised behind your back.
+much it used and what to give: the same command with more, for example `--memory 9GB`. Neither is
+part of the study, so they may change when it goes on; nothing is raised behind your back.
 
 It then prints what it will use, before anything is submitted:
 
@@ -115,7 +112,7 @@ Running on HTCondor (profile condor, built in)
 
 **Read the `software` lines.** Every job runs in the environment of the shell you started k4opt
 from: the same Key4hep build, your Python packages and their programs, and the variables you
-exported, such as `LD_LIBRARY_PATH` or a constant your evaluator reads.
+exported, such as `LD_LIBRARY_PATH` or a constant your class reads.
 
 - Your own builds of Key4hep packages (`k4_local_repo`), and your own k4geo and CLDConfig, are
   marked `(yours, copied)`: you can change and rebuild them while the study runs.
@@ -130,41 +127,22 @@ k4opt then submits one short job that checks, on a machine of the batch system, 
 can be set up there and that the study's directories can be read and written. The tasks follow, at
 most 100 at once (`--jobs N` to change).
 
-While it runs, the progress line shows the trials and the jobs:
-
-```
-⠹ ━━━━━━━━━━━━╺━━━━━━━  40%  2/5 trials  12:40 elapsed  3 trials running  jobs: 12 queued, 9 running
-```
-
+While it runs, the progress line shows how many candidates are finished, and how many jobs wait and run.
 Waiting in the queue is not a failure: a study waits as long as HTCondor takes to start its jobs.
 
-One candidate runs the same way, which is a good first test:
+## Stop and go on
 
-```bash
-k4opt evaluate STUDY --on condor --output /eos/user/j/jdoe/runs/one-candidate
-```
+Ctrl-C stops the study and removes its jobs before the command ends. The same command goes on with it.
 
-## Interrupt and resume
-
-Ctrl-C stops the study and removes its jobs before the command ends. Resume it with the same
-command and `--resume`:
-
-```bash
-k4opt optimize STUDY --on condor --resume --output /eos/user/j/jdoe/runs/my-study
-```
-
-A resumed study runs on what it was started with: the same environment and, if the code was
-copied, the same copy. The stack does not have to be set up in the shell you resume from. If you
-changed your checkout meanwhile, k4opt says how many files differ and does not use them; start a
-new study for changed code. The run time, the memory and the scratch disk are not part of the
-study: `--runtime`, `--memory` and the profile's `resources: disk` may be different on a resume. So
+It runs on what it was started with: the same environment and, if the code was copied, the same copy. If you changed the
+study or a class meanwhile, k4opt says so: give the changed study another `--output`. The run time, the memory and the
+scratch disk are not part of the study: `--runtime`, `--memory` and the profile's `resources: disk` may be different. So
 may the profile: `--on` another HTCondor profile submits the jobs where that profile says, and
 `--on local` runs the rest of the study on this machine, still with the environment and the copy
 the study was started with.
 
 If the command was killed or its machine went down, its jobs may still be in the queue. The next
-`--resume` removes them before it submits anything, also when you resume on another profile or
-without one. What a removed job had not finished is run again; nothing is counted twice.
+start removes them before it submits anything, also on another profile or without one. What a removed job had not finished is run again; nothing is counted twice.
 
 ## Write a profile
 
@@ -203,7 +181,7 @@ Every key can be left out, and all are listed in the
 ## When something goes wrong
 
 A job that is lost to the batch system (evicted, held, removed, a machine that failed) is run
-again, up to `retries` times, and says nothing about the candidate. The record of a trial lists
+again, up to `retries` times, and says nothing about the candidate. The record of a candidate lists
 every job that was lost for it, with the machine it ran on and its log.
 
 | Message | What to do |
@@ -212,15 +190,14 @@ every job that was lost for it, with the machine it ran on and its log.
 | `say how long one job may run: --runtime ...` | There is no terminal to ask at (a script): add `--runtime 8h`. |
 | `no Key4hep stack is set up in this shell` | Source the stack first, as for a local study. |
 | `the workspace holds ... GB, more than ... k4opt copies` | Keep data outside the workspace, on EOS, and name it by its absolute path. |
-| `... lies on ..., a disk of this machine that the batch system's machines do not see` | A file your problem names by absolute path is on a local disk: move it to EOS or AFS. |
+| `... lies on ..., a disk of this machine that the batch system's machines do not see` | A file your study names by absolute path is on a local disk: move it to EOS or AFS. |
 | `the environment of profile ... cannot be set up here: line N of the recipe failed` | Line N of `environment` fails in an empty shell. Try the lines in `env -i bash --noprofile --norc`. |
 | `... gives a python that cannot run k4opt` | Add the line that activates the Python environment k4opt is installed in. |
 | `jobs cannot run on HOST ...` | The check job found a problem on a batch machine: a path it cannot read or write, or other software. The message names it and the job's log. |
-| `... may run for N s (its timeout) ... but a job of the execution profile may run for M s` | Choose a longer `flavour`. |
-| `... ran longer than the batch system allows` | The same, for a task without a `timeout`. Resume after changing the profile. |
-| `... went beyond its memory (used 6.0 GB of 3.0 GB ...); give every job more: k4opt optimize --resume --memory 9GB` | Run the command it gives. |
-| `the study submitted jobs to ..., which cannot be reached from here` | Resume from a machine that reaches that scheduler, or remove the jobs with the `condor_rm` command the message prints. |
+| `... ran longer than the batch system allows` | Start again with a longer `--runtime`, or a longer `flavour` in the profile. |
+| `... went beyond its memory (used 6.0 GB of 3.0 GB ...); give every job more: run the same command with --memory 9GB` | Give the same command with this option. |
+| `the study submitted jobs to ..., which cannot be reached from here` | Go on from a machine that reaches that scheduler, or remove the jobs with the `condor_rm` command the message prints. |
 
-Each job writes its log beside its task, in the trial's directory
+Each job writes its log beside its task, in the candidate's directory
 (`.../attempts/<id>.log`); what HTCondor itself wrote about a job is in
 `<htcondor.directory>/jobs/`.

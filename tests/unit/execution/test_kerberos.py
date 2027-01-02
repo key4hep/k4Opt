@@ -269,13 +269,13 @@ def test_a_terminal_that_is_gone_does_not_end_what_k5start_is_listened_to_by() -
 # --- where it does not run under k5start
 
 
-def _kept(monkeypatch: pytest.MonkeyPatch, command: str = "optimize") -> tuple[bool, str]:
+def _kept(monkeypatch: pytest.MonkeyPatch) -> tuple[bool, str]:
     """Whether a command is run under ``k5start``, and what is said."""
     ran: list[Any] = []
     monkeypatch.setattr(_kerberos, "_run", lambda *given: ran.append(given) or 0)
     err = io.StringIO()
     try:
-        _kerberos.keep(argparse.Namespace(command=command, argv=[command, "s.yaml"]), err)
+        _kerberos.keep(argparse.Namespace(command="run", argv=["run", "s.yaml"]), err)
     except SystemExit:
         assert ran
     return bool(ran), err.getvalue()
@@ -322,23 +322,20 @@ def test_without_a_key_nothing_is_looked_for(monkeypatch: pytest.MonkeyPatch, ke
     assert _kept(monkeypatch) == (False, "")
 
 
-def test_where_there_is_no_k5start_a_study_does_not_start_and_one_candidate_does(
+def test_where_there_is_no_k5start_a_study_does_not_start(
     key: Key, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(_kerberos, "k5start", lambda: None)
     with pytest.raises(RunError, match=r"would stop when your ticket ends.*k4opt auth disable"):
         _kept(monkeypatch)
-    ran, said = _kept(monkeypatch, "evaluate")
-    assert not ran and "k5start" in said and "on the ticket you have" in said
 
 
 def test_a_key_others_may_have_read_is_not_used_and_left_as_it_is(
     key: Key, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     key.path.chmod(0o640)
-    for command in ("optimize", "evaluate"):
-        with pytest.raises(RunError, match=r"others may read .*change your password"):
-            _kept(monkeypatch, command)
+    with pytest.raises(RunError, match=r"others may read .*change your password"):
+        _kept(monkeypatch)
     assert key.path.stat().st_mode & 0o777 == 0o640
 
 
@@ -396,12 +393,12 @@ def test_once_k5start_is_gone_its_process_id_is_not_asked(
 
 
 def test_the_command_is_run_again_as_it_was_given(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "orig_argv", ["python", "-X", "dev", "/bin/k4opt", "optimize", "s"])
-    given = [sys.executable, "-X", "dev", "/bin/k4opt", "optimize", "s"]
-    assert _kerberos._command(["optimize", "s"]) == given
+    monkeypatch.setattr(sys, "orig_argv", ["python", "-X", "dev", "/bin/k4opt", "run", "s"])
+    given = [sys.executable, "-X", "dev", "/bin/k4opt", "run", "s"]
+    assert _kerberos._command(["run", "s"]) == given
     # k4opt's main() called with arguments of its own
-    again = [sys.executable, "-P", "-m", "k4opt", "evaluate", "p"]
-    assert _kerberos._command(["evaluate", "p"]) == again
+    again = [sys.executable, "-P", "-m", "k4opt", "check", "p"]
+    assert _kerberos._command(["check", "p"]) == again
 
 
 def test_a_k4opt_started_by_a_test_finds_no_key_of_the_user(

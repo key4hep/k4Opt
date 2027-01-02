@@ -121,13 +121,12 @@ def describe(
     results: Mapping[TaskId, TaskResult],
     observed: Mapping[TaskId, Observed],
     *,
-    supplied: Path | None = None,
     geometry: GeometryWork | None = None,
     attempt: str | None = None,
 ) -> TaskSpec:
     """The description of ``task`` of a candidate ``prepared`` to run in ``workspace``, from the
-    ``results`` of the tasks it reads and what is ``observed`` of the files they made; a stage
-    the caller ``supplied`` a file for, and how the ``geometry`` is made. It may run as long as
+    ``results`` of the tasks it reads and what is ``observed`` of the files they made, and how the
+    ``geometry`` is made. It may run as long as
     the problem says: the ``timeout`` of its stage or evaluator, or the problem's
     (:data:`~k4opt.execution._tasks.GEOMETRY_TIMEOUT` for the geometry). A task that writes
     files runs as ``attempt`` (:mod:`k4opt.execution._attempts`)."""
@@ -161,7 +160,6 @@ def describe(
             watched,
             tree,
             stages,
-            supplied=supplied,
             cpus=task_cpus(prepared.contexts, task),
             # a given file runs nothing, and copying events is no candidate's doing
             timeout=None

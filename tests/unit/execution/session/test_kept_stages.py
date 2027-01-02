@@ -27,6 +27,7 @@ from k4opt.program import Observation
 from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
 from k4opt.record.signature import digest
 from tests.support import simulation, stack
+from tests.support.alone import evaluate_in
 from tests.support.evaluators import by_name, cell_count, reco_cells
 from tests.support.problems import statistics
 from tests.support.tracing import needs_tracing
@@ -329,7 +330,7 @@ def test_an_output_that_is_not_what_was_accepted_is_made_again(
     assert stages(tmp_path / "b")["simulation"]["reused"]["path"].split("/")[4] == first.name[:16]
 
 
-@pytest.mark.parametrize("change", ["radius", "replicate", "events", "variable"])
+@pytest.mark.parametrize("change", ["radius", "seed", "events", "variable"])
 def test_a_stage_made_from_something_else_is_made_again(
     tmp_path: Path,
     problem_file: Path,
@@ -341,15 +342,17 @@ def test_a_stage_made_from_something_else_is_made_again(
     interrupt(problem_file, tmp_path / "a")
     if change == "variable":
         monkeypatch.setenv("DD4HEP_TEST_OPTION", "1")  # compared: part of the software
-    asked: dict[str, Any] = {"radius": {"radius": 500.0}, "replicate": {"replicate": 1}}.get(
-        change, {}
-    )
+    asked: dict[str, Any] = {"radius": {"radius": 500.0}}.get(change, {})
     with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         assert session.recover({tmp_path / "a": TRIAL}) == 1
-        if change == "events":
+        if change in ("events", "seed"):
             more = statistics(session.spec)
-            more = replace(more, events={name: n + 1 for name, n in more.events.items()})
-            session.evaluate({RADIUS: 450.0}, tmp_path / "b", more)
+            more = (
+                replace(more, events={name: n + 1 for name, n in more.events.items()})
+                if change == "events"
+                else replace(more, seed=(more.seed or 0) + 1)
+            )
+            evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", more)
         else:
             evaluated(session, tmp_path / "b", **asked)
     assert len(fake.calls) == 2 and "reused" not in stages(tmp_path / "b")["simulation"]

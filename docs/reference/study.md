@@ -1,129 +1,157 @@
 # Study file
 
-A study file (`schema_version: k4opt.study/v1alpha1`) names a [problem](problem.md) and says what
-to do with it: the events and seed every candidate is evaluated with, which parameters are
-searched and in which domain, by which criteria the candidates are judged, and by which strategy.
-
-```yaml title="examples/workspace/studies/cld-ecal-cell-size-scan.yaml"
---8<-- "examples/workspace/studies/cld-ecal-cell-size-scan.yaml:6:"
-```
-
-`k4opt explain STUDY` prints what a study will do and how many tasks it runs at most, without
-running anything and without the Key4hep stack.
+A study file is YAML and begins with `k4opt: 1`. [Write a study file](../guides/study-file.md) explains it with
+examples. Paths start at the [workspace](../guides/study-file.md#paths), and can be absolute for detectors and data.
 
 ## Top level
 
 | Key | Required | Meaning |
 | --- | --- | --- |
-| `schema_version` | yes | `k4opt.study/v1alpha1` |
-| `name` | no | A label; the file name when omitted. |
-| `title` | yes | The question or subject in one line, at most 200 characters. |
-| `description` | yes | One to three sentences on what the study asks. |
-| `topics` | yes | One or more keywords, such as `[calorimetry, particle flow]`. |
-| `authors` | no | A list of names, without e-mail addresses. |
-| `problem` | yes | The problem file, relative to the [workspace root](workspaces.md), or absolute. |
-| `fixed` | no | Parameter → value held for every candidate. |
-| `seed` | when a stage draws random numbers | The evaluation seed, a non-negative integer. Each stage's seed is derived from it, the sample's particle gun or file, and the stage. |
-| `events` | if samples are simulated | How many events every candidate is evaluated on: one number for every sample (`events: 2000`), or a number for each (`{photons: 2000, pions: 500}`). For a sample with [`values`](executors.md#several-values), its name stands for all of them, and you can give one its own number: `{photons: 2000, photons_100gev: 500}`. |
-| `optimization` | no | What to search ([below](#optimization)). Without it, the study is a single candidate, run with `k4opt evaluate`. |
-| `check` | no | Written by [`k4opt study check`](../guides/nested-optimization.md): the replicate to evaluate, and what it must be measured by. |
+| `k4opt` | yes | The version of the format: `1`. |
+| `title` | no | What the study is, in a few words. |
+| `description` | no | The question it answers. |
+| `topics` | no | Topics to find it by, a list. |
+| `authors` | no | Who made it, a list. |
+| `include` | no | Files whose content is taken over. What this file says wins. |
+| `problem` | no | One file whose content is taken over and cannot be changed. |
+| `geometry` | for events made here | The compact file, relative to `$K4GEO`. Or `{use: FILE, with: {CONSTANT: VALUE}}`, to change constants. |
+| `simulation` | no | `{with: {OPTION: VALUE}}`: [options of `ddsim`](../guides/simulation-and-reconstruction.md#options-of-ddsim). |
+| `reconstruction` | if a class reads it | The [`k4run` job](#reconstruction). |
+| `samples` | for events | The [events](#samples), by name. |
+| `parameters` | no | What can [change](#parameters), by name. |
+| `measurements` | yes | What is [measured](#measurements), by name. |
+| `seed` | for events made here | A whole number that decides all random numbers. |
+| `events_per_point` | for events made here | The number of events at each point. |
+| `scan` | no | The values to try: `{PARAMETER: [VALUES]}` or `{PARAMETER: {min: A, max: B, step: C}}`. Every combination is measured. |
+| `optimize` | no | A [search](#optimize) for the best values, instead of `scan`. |
 
-`title`, `description`, `topics` and `authors` are published with the study. They never change
-what a study is: one with another title resumes as before, and keeps the texts it was started with.
+A name is made of letters, digits and `_`. `null` removes what an included file says. Text, lists and quantities are
+YAML 1.2: only `true` and `false` are booleans, and a key given twice is an error.
 
-Every parameter of the problem is searched, held in `fixed`, or takes the problem's `default`.
+What several places share is written once, as an anchor `&NAME` before a value, and used with `*NAME`. In a mapping,
+`<<: *NAME` takes over the keys of another mapping, and what the mapping itself says wins:
 
-## `optimization`
+```yaml
+measurements:
+  fine:
+    use: measurements/readout.py:BarrelChannels
+    with: &barrel {radius: 2150 mm, length: 4420 mm, layers: 40, cell: 5 mm}
+  coarse:
+    use: measurements/readout.py:BarrelChannels
+    with: {<<: *barrel, cell: 10 mm}
+```
 
-| Key | Required | Meaning |
-| --- | --- | --- |
-| `parameters` | yes | Parameter → search domain ([below](#search-domains)). |
-| `objectives` | yes | One or more [objectives](#objectives). Several give a Pareto front. |
-| `constraints` | no | [Limits](#constraints) a feasible candidate must satisfy. |
-| `strategy` | no | What proposes candidates ([below](#strategy)). Default: Optuna. |
-| `trials` | for Optuna and custom strategies | How many trials a run goes to. `--trials` overrides it. A grid runs every point by default. Optuna stops earlier once it has tried every combination of finite domains. |
-| `inner` | no | A [nested level](#nested-levels). |
+An error in a shared value names the line where it is written, and the `<<` that took it over.
 
-### Search domains
+## `samples`
 
-| Domain | For | Meaning |
-| --- | --- | --- |
-| `{range: [low, high]}` | continuous, integer | Every value from `low` to `high`, both included. |
-| `{values: [a, b, ...]}` | any | These values only. Optuna searches numbers in order, so give a number with a few steps to a continuous or integer parameter, not a categorical one. |
-| `{}` | categorical | All choices. |
-
-A grid needs finite domains: give a continuous parameter `values`, not a `range`. Domains are
-checked against what each target accepts before anything runs.
-
-### Objectives
-
-| Key | Required | Meaning |
-| --- | --- | --- |
-| `metric` | yes | The metric, as the evaluator names it (`ecal_barrel.angular_residual`). |
-| `direction` | yes | `minimize` or `maximize`. |
-| `evaluator` | if ambiguous | The evaluator's name in the problem. |
-| `sample` | if ambiguous | The sample it is measured on. Omitted for evaluators that measure the whole candidate. |
-| `title` | no | What figures and Studio show. |
-
-The order of objectives is not a priority, and objectives are not weighted or combined.
-
-### Constraints
-
-The same keys as an objective except `direction`, plus:
+One of the first four keys is required.
 
 | Key | Meaning |
 | --- | --- |
-| `min`, `max` | Inclusive limits; at least one. |
-| `unit` | The unit of the limits, which must be the metric's: k4opt converts nothing. Always give it: limits without one are taken in the metric's unit. |
-| `scale` | A characteristic size of the metric, in the unit of its limits. Required for every constraint once two or more metrics are constrained: it sets how violations of different metrics are weighed against each other. |
+| `particle` | A gun fires this particle, by its Geant4 name. A list makes several points. |
+| `generated` | A file of generated events, to simulate. |
+| `simulated` | Files of simulated events, to reconstruct or measure. |
+| `reconstructed` | Files of reconstructed events, to measure. |
+| `energy` | The total energy, with the mass: a value, or a list, which makes several points. For photons and other particles without a mass also a range, `{min: ..., max: ...}`. |
+| `momentum` | The momentum, instead of `energy`: a value, a range, or a list of them. |
+| `theta` | The polar angle: a value, a range `{min: ..., max: ...}`, or a list of them. Required for a gun. |
+| `phi` | The azimuth, in the same way. The full circle if left out. |
+| `vertex` | Where the gun stands: `[x, y, z]`. The origin if left out. |
+| `distribution` | In what a range of theta is filled evenly: `uniform`, `cos(theta)` or `eta`. Required for a range. |
+| `stream` | A name for events of its own, where another sample has the same gun. |
+| `at` | For files: the conditions they were made at, such as `{sqrt_s: 240 GeV}`. |
+| `properties` | For files: other facts, such as `{cross_section: 0.2 pb}`. |
+| `skip` | For files: leave out the first events. |
+| `events_per_point` | Events at each point of this sample. |
+| `simulation` | `{with: {OPTION: VALUE}}`: options of `ddsim` for this sample, over those of the study. |
+| `reconstruction` | The reconstruction of this sample. |
 
-A constraint is judged on the measured central value; its uncertainty does not enter. A
-candidate that violates a limit is *infeasible* and never on the Pareto front.
+## `reconstruction`
 
-### Strategy
+A text alone is the options file.
 
-| Form | Meaning |
+| Key | Meaning |
 | --- | --- |
-| `{name: optuna, seed: N}` | Optuna's TPE sampler (the default). Without `seed`, one is drawn and recorded. |
-| `{name: grid}` | Every combination of the finite domains, in order. |
-| `{implementation: FILE.py:Class, settings: {...}, seed: N}` | A [strategy of your own](strategy-api.md). |
+| `use` | The options file of `k4run`, relative to `directory` if there is one. |
+| `with` | Options of the job, and properties as `Algorithm.Property` or `Algorithm.Property[key]`. |
+| `directory` | The directory the job must run in. |
+| `geometry_option` | The job's own option for the detector. |
+| `input_option` | The job's own option for its input files. |
 
-The strategy's seed decides which candidates are proposed; the study's `seed` decides which
-events they are evaluated on. Changing one never changes the other.
+## `parameters`
 
-### Nested levels
+| Key | Meaning |
+| --- | --- |
+| `title` | What it is, for people. |
+| `sets` | The place it changes, or a list: `geometry.NAME`, `simulation.OPTION`, `reconstruction.ALGORITHM.PROPERTY`, `measurements.NAME.SETTING`, or a value in an XML file of the reconstruction: `{reconstruction.file: FILE, xpath: EXPRESSION}`. |
+| `min` | The smallest value that can be built. |
+| `max` | The largest value that can be built. |
+| `value` | Its value where nothing varies it. |
+| `formula` | How it follows from other parameters: `+ - * / ( )` and `sqrt`. |
 
-`inner` defines a level that is run, as a study of its own, for every trial of the level above.
-See [Nested optimization](../guides/nested-optimization.md).
+A property of a reconstruction takes a bare number. If the parameter has a unit, name the one the property is in:
+`sets: {reconstruction.InnerPlanarDigiProcessor.ResolutionU: mm}`.
+
+A value in an XML file of the reconstruction, such as a setting of Pandora, is named by the file, relative to the
+job's `directory`, and an XPath expression that selects one element or one attribute:
+`sets: {reconstruction.file: PandoraSettingsCLD/PandoraSettingsDefault.xml, xpath: "//algorithm[@description='PhotonClusterFormation']/ConeApproachMaxSeparation"}`.
+Each candidate's job runs in its own copy of the directory, with the value written in. The value is written as a bare
+number; for a parameter with a unit, add `unit:`. `k4opt check` refuses a file that is not there or is no XML, and an
+expression that selects nothing or more than one value.
+
+One place can also be changed for a single sample: `samples.NAME.simulation.OPTION`, or
+`samples.NAME.reconstruction.file`.
+
+## `measurements`
+
+A text alone is the class.
+
+| Key | Meaning |
+| --- | --- |
+| `use` | The class: `FILE.py:Class`, or `package.module:Class` of an installed package. |
+| `with` | Its events, collections and settings, by the names in the class. |
+
+Under `with`, plain values are given to the class as they are. A mapping says where a value comes from:
+
+| Key | Meaning |
+| --- | --- |
+| `sample` | The events of a sample. The name of the sample alone means the same. |
+| `metric` | What another measurement found: `NAME.METRIC`. |
+| `geometry` | A constant of the detector. |
+| `file` | A file the class reads. It receives the path. |
+| `at` | Only the points with these values: `{energy: 10 GeV}`. |
+| `every` | The axes for all of whose values the same events are used. |
+
+## `optimize`
+
+[Search for the best design](../guides/search.md) explains it with an example.
 
 | Key | Required | Meaning |
 | --- | --- | --- |
-| `parameters` | yes | The parameters this level searches. Each searched parameter belongs to exactly one level. |
-| `objective` | with several objectives | What picks the best trial of each inner study: an objective's label or metric, or a full objective mapping. |
-| `trials` | except for a grid | Trials per inner study. |
-| `strategy` | no | The level's strategy; the level above's when omitted. |
-| `inner` | no | A further level. |
+| `parameters` | yes | What the search may change: `{PARAMETER: {min: A, max: B}}`, with `step:` for whole steps, or a list of values. |
+| `objectives` | yes | What to improve, a list: `{minimize: NAME.METRIC}` or `{maximize: NAME.METRIC}`, with `title:` to call it so in figures and Studio, a title of its own. |
+| `constraints` | no | What a design has to meet, a list: `{metric: NAME.METRIC, max: VALUE}`, or `min`, or both. |
+| `strategy` | yes | What proposes the candidates: `optuna`, `grid` for every combination, or [a class of your own](strategy-api.md), `strategies/FILE.py:CLASS`. With settings: `{use: ..., with: {NAME: VALUE}}`. `seed: N` gives it random numbers of its own, so that a search can be repeated differently on the same events, which are then reused; without it, the `seed` of the study decides them, and the same value gives the same candidates. |
+| `trials` | except with `grid` | At most so many candidates. |
+| `inner` | no | A search [inside each candidate](../guides/search.md#tune-each-design), with its own `parameters`, `objectives` (one), `constraints`, `strategy` and `trials`. |
+| `confirm` | with several objectives | How many of the best candidates are [measured again on new events](../guides/search.md#measure-the-best-again), `{candidates: 3}`, with `events_factor: 10` for ten times the events of every sample. Without it, the best one is measured again with as many events. `{candidates: 0}`: none. |
 
-The best trial of every inner study is evaluated again on independent events before it is reported up,
-so that the selection does not profit from the fluctuations it was selected on. Of a
-[generation file](executors.md#event-file-generation) or
-[existing events](executors.md#existing-events-simulation-reconstruction), these are the next ones, so
-the files must hold `events` for each level.
+A metric with several values needs `at`, such as `{minimize: shower.residual, at: {energy: 10 GeV}}`. A constraint can
+have `at: every`: each of the values has to meet it.
 
-## Single-candidate studies
+## Units
 
-A study without `optimization` evaluates one candidate, typically a result of a search checked on
-more or different events:
+| | |
+| --- | --- |
+| Energy, momentum, mass | `eV`, `keV`, `MeV`, `GeV`, `TeV` |
+| Length | `um`, `mm`, `cm`, `m` |
+| Time | `ps`, `ns`, `us`, `ms`, `s` |
+| Angle | `deg`, `rad`, `mrad`, `urad` |
+| Magnetic field | `T` |
+| Cross-section | `fb`, `pb`, `nb`, `ub`, `mb`, `b` |
+| Luminosity | `1/pb`, `1/fb`, `1/ab` |
+| Share | `%` |
 
-```yaml title="examples/workspace/studies/cld-pi0-check.yaml"
---8<-- "examples/workspace/studies/cld-pi0-check.yaml"
-```
-
-```bash
-k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --output runs/cld-pi0-8mm
-```
-
-## Composing files
-
-Study files support `!include` and `!join` like problem files ([Workspaces and
-includes](workspaces.md)).
+A number without a unit has none. A metric can have any other unit, such as `% sqrt(GeV)`: it is shown and never
+converted.

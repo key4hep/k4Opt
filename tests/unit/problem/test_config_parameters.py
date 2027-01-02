@@ -5,12 +5,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from k4opt.evaluation import check_bound
 from k4opt.problem import (
     CandidateError,
     GeometryDestination,
@@ -18,23 +16,17 @@ from k4opt.problem import (
     SettingDestination,
     StageDestination,
     parse_problem,
-    read_problem,
 )
 from k4opt.problem.candidate import configure, validate_candidate
-from k4opt.problem.domains import check_domains, domain_of
 from k4opt.problem.plan import (
     GEOMETRY,
     evaluator_task,
-    judged_plan,
-    represents_candidate,
     stage_task,
     varied,
 )
-from tests.support.evaluators import calo_photon
 from tests.support.problems import statistics, two_samples
 
 EVALUATOR = "calo.single_particle_shower"
-EXAMPLES = Path(__file__).parents[3] / "examples" / "workspace" / "problems"
 
 
 def reject(data: object, message: str) -> None:
@@ -48,19 +40,6 @@ def add(doc: dict[str, Any], name: str, targets: object, **fields: object) -> di
     targets are ``targets``."""
     doc["parameters"][name] = {"type": "continuous"} | fields | {"targets": targets}
     return doc
-
-
-def searched(doc: dict[str, Any], name: str, domain: object) -> None:
-    """Check the study's search ``domain`` of the parameter ``name`` of the problem ``doc``."""
-    spec = parse_problem(doc)
-    parameter = next(p for p in spec.parameters if p.name == name)
-    check_domains(spec, {name: domain_of(parameter, domain, f"optimization.parameters.{name}")})
-
-
-def refused(doc: dict[str, Any], name: str, domain: object, message: str) -> None:
-    """Assert that the search ``domain`` of ``name`` is refused with ``message``."""
-    with pytest.raises(ProblemConfigError, match=re.escape(message)):
-        searched(doc, name, domain)
 
 
 def energy(doc: dict[str, Any]) -> dict[str, Any]:
@@ -375,57 +354,6 @@ def test_a_value_must_fit_its_target(
     reject(add(doc, "x", targets, **domain), message)
 
 
-@pytest.mark.parametrize(
-    ("domain", "message"),
-    [
-        (
-            {"range": [0, 10]},
-            "parameters.energy: at its end 0, samples.gamma.generation.energy.value: must be "
-            "positive, got 0",
-        ),
-        (
-            {"type": "integer", "range": [-3, 3]},
-            "parameters.energy: at its end -3, samples.gamma.generation.energy.value",
-        ),
-    ],
-)
-def test_a_stage_option_is_checked_at_each_end_of_the_domain(
-    doc: dict[str, Any], domain: dict[str, object], message: str
-) -> None:
-    doc = energy(doc)
-    doc["parameters"]["energy"] |= {key: value for key, value in domain.items() if key == "type"}
-    parse_problem(doc)  # the problem takes any energy: which it searches is a study's
-    refused(doc, "energy", {"range": domain["range"]}, message)
-    searched(doc, "energy", {"range": [1, 10]})
-
-
-def test_each_value_of_a_finite_domain_is_checked_where_it_goes(doc: dict[str, Any]) -> None:
-    doc = energy(doc)
-    refused(
-        doc,
-        "energy",
-        {"values": [5.0, -1.0]},
-        "parameters.energy: at its value -1.0, samples.gamma.generation.energy.value: must be "
-        "positive",
-    )
-    searched(doc, "energy", {"values": [5.0, 50.0]})
-
-
-def test_each_choice_is_checked_where_it_goes(doc: dict[str, Any]) -> None:
-    del doc["samples"]["gamma"]["generation"]["particle"]
-    add(doc, "p", {"generation": "particle"}, type="categorical", choices=["gamma", "-e"])
-    # a study that searches every choice, or the bad one, is refused; one of the good is not
-    for domain in ({}, {"values": ["-e"]}):
-        refused(
-            doc,
-            "p",
-            domain,
-            "parameters.p: at its value '-e', samples.gamma.generation.particle: must be a "
-            "particle",
-        )
-    searched(doc, "p", {"values": ["gamma"]})
-
-
 def test_a_pending_option_is_not_missing_but_the_others_are_checked(doc: dict[str, Any]) -> None:
     doc = energy(doc)
     parse_problem(doc)  # the energy is the candidate's
@@ -438,23 +366,6 @@ def test_a_pending_option_is_not_missing_but_the_others_are_checked(doc: dict[st
         doc,
         "samples.gamma.generation: missing required key(s) ['momentum (or energy, for photons)']",
     )
-
-
-@pytest.mark.parametrize(
-    ("kind", "domain", "message"),
-    [
-        ("integer", {"range": [0, 2**53 + 2]}, "every integer beyond 2**53"),
-        ("continuous", {"range": [0, 10**400]}, "cannot hold 1000"),
-        ("continuous", {"values": [1.5, 2**60 + 1]}, "cannot hold 1152921504606846977"),
-    ],
-)
-def test_a_number_read_as_a_double_must_be_one(
-    doc: dict[str, Any], kind: str, domain: dict[str, object], message: str
-) -> None:
-    parameter = doc["parameters"]["ecal_cell_size"]
-    parameter["type"] = kind
-    del parameter["default"]
-    refused(doc, "ecal_cell_size", domain, message)
 
 
 @pytest.mark.parametrize(
@@ -554,48 +465,3 @@ def test_a_threshold_alone_leaves_a_simulation_file_usable(doc: dict[str, Any]) 
     reach = varied(problem.samples, problem.evaluators, problem.parameters)
     assert reach[stage_task("simulation", "gamma")] == ()
     assert reach[evaluator_task(EVALUATOR, "gamma")] == ("threshold",)
-
-
-def test_a_supplied_stage_represents_the_candidate_unless_a_parameter_reaches_it(
-    doc: dict[str, Any],
-) -> None:
-    supplied = {stage_task("simulation", "gamma")}
-    for targets, represents in (
-        ({"evaluators": {EVALUATOR: "threshold"}}, True),
-        ({"geometry": "ECal_cell_size"}, False),
-    ):
-        doc["parameters"] = {}
-        problem = parse_problem(add(doc, "x", targets))
-        assert represents_candidate(judged_plan(problem, supplied=supplied)) is represents
-
-
-# --- the examples ----------------------------------------------------------------------------
-
-
-def test_the_example_of_every_kind_of_target_parses_and_fits_its_evaluator() -> None:
-    path = EXAMPLES / "cld-ecal-bindings.yaml"
-    problem = read_problem(path)
-    assert [(p.name, d.label) for p, d in problem.destinations] == [
-        ("ecal_cell_size", "geometry constants.ECal_cell_size"),
-        ("range_cut", "simulation physics.rangecut of gamma_10gev, gamma_50gev"),
-        ("cell_threshold", "evaluator calo.photon: threshold"),
-    ]
-    threshold = problem.parameters[2]
-    check_bound(calo_photon(), "threshold", float, threshold.unit)  # keV into its GeV
-    candidate = {"ecal_cell_size": 8.0, "range_cut": 0.5, "cell_threshold": 70.0}
-    values, _ = validate_candidate(problem, candidate)
-    configuration = configure(problem, values, statistics(problem))
-    for sample in ("gamma_10gev", "gamma_50gev"):
-        options = configuration.samples[sample].stages["simulation"].options
-        assert options["physics.rangecut"] == "0.5*mm"
-    assert configuration.evaluators[0].settings["threshold"] == {"value": 70.0, "unit": "keV"}
-
-
-def test_the_cell_size_of_the_pi0_example_reaches_the_geometry_and_the_readout() -> None:
-    path = EXAMPLES / "cld-ecal-pi0-rejection.yaml"
-    problem = read_problem(path)
-    (cell,) = problem.parameters
-    assert cell.targets == (
-        GeometryDestination("ECal_cell_size"),
-        SettingDestination("readout", "cell_size"),
-    )

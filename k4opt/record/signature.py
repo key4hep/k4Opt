@@ -76,7 +76,7 @@ def geometry_identity(geometry: Mapping[str, object]) -> dict[str, object] | Non
 
 
 def given_identity(provenance: Mapping[str, object]) -> dict[str, object] | None:
-    """What a stage given as a file (by the problem or the caller) is: the size and SHA-256 its
+    """What a stage given as a file by the problem is: the size and SHA-256 its
     task recorded of the file; ``None`` if it could not be read."""
     size, sha256 = provenance.get("bytes"), provenance.get("sha256")
     if not isinstance(size, int) or not isinstance(sha256, str):

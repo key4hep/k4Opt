@@ -1,5 +1,4 @@
 import { type Asked, explained, STATUS, statusOf } from "../figure/effectsText";
-import type { Status } from "../results/effects";
 import type { Fact } from "../results/read";
 import { useMenu } from "../useMenu";
 import { Copy } from "./Copy";
@@ -8,16 +7,6 @@ import { Icon } from "./Icon";
 /** What the averages are, and how far to trust them: in two words, and in a few facts once it is opened. */
 export function EffectsStatus(asked: Asked) {
   const status = statusOf(asked);
-  return status === null ? (
-    <span className="effect-status" role="status">
-      Loading the averages…
-    </span>
-  ) : (
-    <Known {...asked} status={status} />
-  );
-}
-
-function Known({ status, ...asked }: Asked & { status: Status }) {
   const { panel, open } = useMenu();
   const { averages } = asked;
   const { mark, name } = STATUS[status];
@@ -38,15 +27,6 @@ function Known({ status, ...asked }: Asked & { status: Status }) {
         {name}
         <Icon name="down" />
       </button>
-      {averages.state === "there" && averages.newer !== null && (
-        <a
-          className="button quiet small"
-          href={averages.newer}
-          title="This link shows earlier averages. Open the latest ones."
-        >
-          Newer averages
-        </a>
-      )}
       <div
         ref={panel}
         popover="auto"
