@@ -27,20 +27,23 @@ pre-commit run --all-files                            # ruff, mypy (strict), cod
 | `tests/fixtures/` | small realistic inputs, such as a mini geometry |
 | `tests/support/` | shared helpers, including fake `ddsim` and `k4run` |
 
-On a Slurm cluster, one integration test compares a CLD study run as jobs with the same study on
-two local workers. It needs an [execution profile](../reference/profiles.md) and a scratch
-directory, and submits about ten jobs (1 h and 4 GB each, two at once):
+On a Slurm or HTCondor cluster, one integration test compares a CLD study run as jobs with the
+same study on two local workers. It needs an [execution profile](../reference/profiles.md) and a
+directory that the machines share, and submits about ten jobs (1 h and 4 GB each, two at once):
 
 ```bash
 K4OPT_SLURM_PROFILE=perlmutter K4OPT_SLURM_DIR=$SCRATCH/k4opt-smoke \
     pytest tests/integration/execution/test_batch_cld.py -m "integration and slurm"
+K4OPT_HTCONDOR_PROFILE=condor K4OPT_HTCONDOR_DIR=/afs/cern.ch/work/u/user/k4opt-smoke \
+    pytest tests/integration/execution/test_batch_cld.py -m "integration and htcondor"
 ```
 
-The visualization tests need Plotly, which the stack lacks:
+Another reads the first 20 events of a file of simulated events over XRootD, and compares the
+result with that of the same file on disk:
 
 ```bash
-pip install -r studio/requirements.txt && pip install --no-deps -e .
-python -m pytest -p xdist -n auto tests/unit/publication tests/unit/visualization
+K4OPT_XROOTD_FILE=root://eospublic.cern.ch//eos/PATH/events.edm4hep.root \
+    pytest tests/integration/run/test_xrootd.py -m integration
 ```
 
 k4Opt Studio has tests of its own ([k4Opt Studio](studio.md)).
@@ -51,15 +54,10 @@ k4Opt Studio has tests of its own ([k4Opt Studio](studio.md)).
 | --- | --- | --- |
 | `lint` | every pull request (required) | pre-commit |
 | `unit` | every pull request (required) | unit tests in the Key4hep container |
-| `visualization` | every pull request (required) | tests of what reads studies, without the stack; a minimal installation |
+| `visualization` | every pull request (required) | what the Python package holds; `k4opt init` and `explain` from a minimal installation |
 | `studio` | every pull request (required) | Studio's tests and container, when something it depends on changed |
 | `docs` | every pull request | builds this site strictly and checks the generated pages |
-| `k4opthub` | every pull request | the quick tests of k4OptHub, and its export, with your k4opt |
 | `integration` | nightly, and by hand | integration tests in the Key4hep container, about an hour |
-
-A failure of `k4opthub` does not stop a merge. It says that a study, a problem or an evaluator of k4OptHub
-does not work with your change. If you did not mean that, fix it here. If you did, adapt k4OptHub: it
-stays on the k4opt it pins until every one of its tests passes with the newest one.
 
 Run the integration tests on a branch, all of them or those of one folder or file:
 
@@ -68,10 +66,7 @@ gh workflow run ci.yml --ref <branch>
 gh workflow run ci.yml --ref <branch> -f tests=tests/integration/execution
 ```
 
-The nightly run uses the newest Key4hep nightly, so it is where a change in Key4hep that breaks k4opt
-shows up. `tests/integration/optimization/test_local_builds.py` checks what k4opt assumes of local
-builds: the variables `k4_local_repo` sets, and that a real package, built and copied, runs from its
-copy.
+The nightly run uses the newest Key4hep nightly, so it is where a change in Key4hep that breaks k4opt shows up.
 
 Dependency updates are proposed weekly by Dependabot and merge once the required checks pass.
 

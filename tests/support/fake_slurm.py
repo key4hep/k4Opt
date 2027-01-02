@@ -18,6 +18,7 @@ environment it was given). What they do besides is said by ``ROOT/config.json``
   a caller's timeout kills it), ``"reject"`` (``sbatch`` refuses the job), ``"ambiguous"``
   (``sbatch`` makes the job, then fails as if its answer was lost), ``"late"`` (``sbatch`` fails,
   and its job is made by a later command, ``late`` seconds on);
+* ``max_memory``: the most MiB a job may ask for (``--mem``): ``sbatch`` refuses more;
 * ``submit_limit``: how many jobs the user may have in the queue: ``sbatch`` refuses one more;
 * ``faults``: by task label, the faults of :class:`~tests.support.batch.FakeJobs` of each
   submission;
@@ -62,6 +63,7 @@ DEFAULTS: dict[str, Any] = {
     "reply_cluster": False,
     "calls": {},
     "submit_limit": None,
+    "max_memory": None,
     "faults": {},
     "hang": 30.0,
     "late": 0.3,
@@ -222,6 +224,10 @@ class _Command:
         )
         if not rest or not os.access(rest[0], os.R_OK):  # read where sbatch runs, as Slurm reads it
             print(f"sbatch: error: Unable to open file {rest[:1]}", file=sys.stderr)
+            return 1
+        most, asked = self.config.get("max_memory"), options.get("mem", "0").rstrip("M")
+        if most is not None and int(asked) > most:
+            print("sbatch: error: Memory specification can not be satisfied", file=sys.stderr)
             return 1
         if "test-only" in options:
             if how == "reject":

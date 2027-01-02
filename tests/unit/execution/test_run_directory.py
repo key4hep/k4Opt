@@ -12,22 +12,19 @@ from typing import Any
 
 import pytest
 
-from k4opt.errors import K4OptError
-from k4opt.evaluation import EvaluationContractError
-from k4opt.execution import EvaluationSession, RunError, RunOutcome, RunRequest
+from k4opt.errors import EvaluationContractError, K4OptError
+from k4opt.execution import EvaluationSession, RunError, RunOutcome, RunRequest, _work
 from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec
-from k4opt.problem import load_problem
-from k4opt.record import SUMMARY_NAME, CheckedRecord, RecordError
+from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.common import tree_digest
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated, statistics
+from tests.support.specs import open_spec
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
-    classes_of,
-    probe,
     verified,
     write_problem,
 )
@@ -53,9 +50,7 @@ def sessions() -> Iterator[list[EvaluationSession]]:
 
 
 def opened(problem: Path, sessions: list[EvaluationSession]) -> EvaluationSession:
-    session = EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=1, observe="none"
-    )
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers=1, observe="none")
     sessions.append(session)
     return session
 
@@ -84,8 +79,8 @@ def attempts_of(summary: dict[str, Any]) -> dict[str, str]:
     for sample, held in summary["samples"].items():
         for stage, part in held["stages"].items():
             named[f"samples/{sample}/{stage}"] = part.get("attempt")
-        for binding, entry in held["evaluations"].items():
-            named[f"samples/{sample}/evaluators/{binding}"] = entry.get("attempt")
+    for binding, entry in summary["evaluations"].items():
+        named[f"evaluators/{binding}"] = entry.get("attempt")
     return {directory: attempt for directory, attempt in named.items() if attempt is not None}
 
 
@@ -198,16 +193,16 @@ def test_an_evaluation_again_names_none_of_what_an_interrupted_one_accepted(
     monkeypatch.undo()
     monkeypatch.setenv("K4GEO", str(MINI_GEO))
     earlier = acceptances(output)
-    assert "samples/gamma/evaluators/p" in earlier and not (output / SUMMARY_NAME).exists()
+    assert "evaluators/p" in earlier and not (output / SUMMARY_NAME).exists()
     left = tree_digest(output)
     # evaluated again, its simulation now fails: the evaluations that read it are blocked
     stack.install(monkeypatch, gamma={"exit": 1})
     ran = again(opened(problem, sessions), {RADIUS: 450.0}, output)
     assert isinstance(ran, RunOutcome) and ran.candidate.status == "failed"
     summary = verified(ran)
-    assert summary["samples"]["gamma"]["evaluations"]["p"]["status"] == "blocked"
+    assert summary["evaluations"]["p"]["status"] == "blocked"
     named = attempts_of(summary)
-    assert "samples/gamma/evaluators/p" not in named
+    assert "evaluators/p" not in named
     # each acceptance is of this evaluation and names what its record names; none is left of
     # the earlier one, whose attempts all stay
     assert acceptances(output) == named
@@ -271,60 +266,17 @@ def test_an_error_an_inline_evaluation_raised_is_its_attempt_s_outcome(
     tmp_path: Path, problem: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stack.install(monkeypatch)
-    probe(monkeypatch, p={"contract": "the probe breaks its contract"})
-    session = EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers="inline", observe="none"
-    )
+
+    def breaking(*args: Any) -> Any:
+        raise EvaluationContractError("the probe breaks its contract")
+
+    monkeypatch.setattr(_work, "measure", breaking)
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers="inline", observe="none")
     with session, pytest.raises(EvaluationContractError, match="breaks its contract"):
         evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
     # on disk as a worker's would be: claimed, and the outcome holds the error
-    attempts = tmp_path / "a" / "samples" / "gamma" / "evaluators" / "p" / "attempts"
-    (claimed,) = attempts.glob("*.claim")
+    attempts = tmp_path / "a" / "evaluators"
+    (claimed,) = attempts.glob("*/attempts/*.claim")
     held = json.loads(claimed.with_name(claimed.stem + ".outcome.json").read_text())
-    assert held["error"]["type"] == "k4opt.evaluation.errors.EvaluationContractError"
+    assert held["error"]["type"] == "k4opt.errors.EvaluationContractError"
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
-
-
-def test_a_record_whose_evaluation_log_is_another_attempt_s_is_refused(
-    tmp_path: Path,
-    problem: Path,
-    sessions: list[EvaluationSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stack.install(monkeypatch)
-    ran = evaluated(opened(problem, sessions), {RADIUS: 450.0}, tmp_path / "a")
-    summary = verified(ran)
-    entry = summary["samples"]["gamma"]["evaluations"]["p"]
-    assert entry["log"].startswith(f"samples/gamma/evaluators/p/attempts/{entry['attempt']}/")
-    entry["log"] = f"samples/gamma/evaluators/p/attempts/{'f' * 16}/evaluator.log"
-    spec = load_problem(Path(summary["problem"]["path"]))
-    with pytest.raises(RecordError, match=r"log: .* is not in the task's own directory"):
-        CheckedRecord.from_summary(spec, summary)
-
-
-def test_a_record_that_names_files_of_an_attempt_without_naming_it_is_refused(
-    tmp_path: Path,
-    problem: Path,
-    sessions: list[EvaluationSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stack.install(monkeypatch)
-    ran = evaluated(opened(problem, sessions), {RADIUS: 450.0}, tmp_path / "a")
-    summary = verified(ran)
-    spec = load_problem(Path(summary["problem"]["path"]))
-    # its attempt left out, and its output an attempt nobody accepted: the check against the
-    # attempt is not bypassed, since a task named without one has no file in any attempt
-    simulated = summary["samples"]["gamma"]["stages"]["simulation"]
-    del simulated["attempt"]
-    events = simulated["outputs"]["events"]
-    events["path"] = f"samples/gamma/simulation/attempts/{'f' * 16}/events.edm4hep.root"
-    with pytest.raises(RecordError, match="is a file of an attempt, but the task names no attempt"):
-        CheckedRecord.from_summary(spec, summary)
-
-
-def test_an_attempt_of_a_task_without_a_directory_is_refused() -> None:
-    from k4opt.record.read import _own
-
-    assert _own("samples/gamma/simulation", None, "x") == "samples/gamma/simulation"  # legacy
-    with pytest.raises(RecordError, match="has no directory to run in"):
-        _own(None, "a" * 16, "x")

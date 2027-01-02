@@ -6,14 +6,14 @@ import random
 
 import pytest
 
-from k4opt.evaluation import Status
 from k4opt.execution._schedule import Scheduler
-from k4opt.problem.plan import GEOMETRY, Plan, Task, TaskId, evaluator_task, stage_task
+from k4opt.execution.results import Status
+from k4opt.execution.tasks import GEOMETRY, Plan, Task, TaskId, evaluator_task, stage_task
 from k4opt.record.results import DONE, TaskResult
 
 GEN, SIM = stage_task("generation", "gamma"), stage_task("simulation", "gamma")
 PI_GEN, PI_SIM = stage_task("generation", "pi"), stage_task("simulation", "pi")
-SHAPE, PI_SHAPE = evaluator_task("shape", "gamma"), evaluator_task("shape", "pi")
+SHAPE, PI_SHAPE = evaluator_task("shape"), evaluator_task("pi_shape")
 READOUT, SEPARATION = evaluator_task("readout"), evaluator_task("separation")
 
 

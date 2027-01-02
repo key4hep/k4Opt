@@ -25,9 +25,10 @@ from k4opt.execution._worker import SessionSpec
 from k4opt.execution.batch import Batch
 from k4opt.execution.batch._backend import BatchBackend
 from k4opt.execution.errors import RunError
+from k4opt.execution.spec import ProblemSpec
+from k4opt.execution.tasks import Kind
 from k4opt.frozen import FrozenMap, Json
-from k4opt.problem.models import ProblemSpec
-from k4opt.problem.plan import Kind
+from k4opt.terminal import duration
 
 type Workers = int | Literal["auto", "inline"] | Batch
 """Where a session's tasks run, as a caller says it."""
@@ -203,17 +204,14 @@ def fitting(binding: _Binding, spec: ProblemSpec, where: Where) -> list[str]:
     most = where.jobs.runtime if isinstance(where, Batch) else None
     if not isinstance(where, Batch) or most is None:
         return []
-    overrun, default = where.timing.overrun, binding.timeout
+    overrun = where.timing.overrun
     limits: list[tuple[str, float | None]] = [("the geometry", GEOMETRY_TIMEOUT)]
     for task in binding.plan.of(Kind.STAGE):
         if task.given is None and task.id.sample is not None:
             stage = binding.contexts[task.id.sample].stages[task.id.name]
             if not stage.is_source:
-                limits.append((task.id.label, default if stage.timeout is None else stage.timeout))
-    limits += [
-        (f"evaluator {entry.binding}", default if entry.timeout is None else entry.timeout)
-        for entry in spec.evaluators
-    ]
+                limits.append((task.id.label, stage.timeout))
+    limits += [(entry.binding, entry.timeout) for entry in spec.evaluators]
     late = [
         (label, limit) for label, limit in limits if limit is not None and limit + overrun > most
     ]
@@ -221,9 +219,9 @@ def fitting(binding: _Binding, spec: ProblemSpec, where: Where) -> list[str]:
         label, limit = max(late, key=lambda each: each[1])
         longer = where.jobs.longer(limit + overrun)
         raise RunError(
-            f"{label} may run for {limit:g} s (its timeout), and its job {overrun:g} s beyond "
-            f"that, but a job of the execution profile may run for {most:g} s: the batch system "
-            "would remove it first"
+            f"{label} may run for {duration(limit)} (its timeout), and its job "
+            f"{duration(overrun)} beyond that, but a job of the execution profile may run for "
+            f"{duration(most)}: the batch system would remove it first"
             + (f"; {longer}" if longer else "; give the profile a longer run time")
         )
     return []

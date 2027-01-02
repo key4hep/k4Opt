@@ -18,13 +18,7 @@ from typing import Any
 
 import pytest
 
-from k4opt.evaluation import (
-    Artifact,
-    EvaluationContractError,
-    EvaluationResult,
-    Measurement,
-    Status,
-)
+from k4opt.errors import EvaluationContractError
 from k4opt.execution import ProvenanceError, RunError
 from k4opt.execution._attempts import (
     ClaimedError,
@@ -46,8 +40,8 @@ from k4opt.execution._attempts import (
 from k4opt.execution._tasks import GeometryWork, Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RemoteTraceback, TaskError
 from k4opt.execution.errors import InfrastructureLossError, LostError, UnfencedLossError
-from k4opt.frozen import FrozenMap, same_json
-from k4opt.problem.plan import (
+from k4opt.execution.results import Artifact, EvaluationResult, Status
+from k4opt.execution.tasks import (
     ATTEMPT_ID,
     GEOMETRY,
     Kind,
@@ -56,12 +50,13 @@ from k4opt.problem.plan import (
     TaskId,
     attempt_directory,
 )
+from k4opt.frozen import FrozenMap, same_json
 from k4opt.record.results import PeakMemory
 
 STAGE = TaskId(Kind.STAGE, "simulation", "gamma")
 EVALUATION = TaskId(Kind.EVALUATOR, "test.cell_count", "gamma")
 DIRECTORY = "samples/gamma/simulation"
-EVALUATED = "samples/gamma/evaluators/test.cell_count"
+EVALUATED = "evaluators/test.cell_count"
 SHA = "0" * 64
 WORKSPACE = "c0ffee"
 STAGE_SPEC = TaskSpec(WORKSPACE, Task(STAGE, (GEOMETRY,), DIRECTORY), attempt="a" * 16)
@@ -90,10 +85,9 @@ def stage_outcome() -> TaskOutcome:
 
 
 def evaluation_outcome() -> TaskOutcome:
-    workdir = Path(f"samples/gamma/evaluators/test.cell_count/attempts/{'b' * 16}")
+    workdir = Path(f"evaluators/test.cell_count/attempts/{'b' * 16}")
     result = EvaluationResult.invalid(
         "too few cells",
-        [Measurement("cells", 3, "1"), Measurement("r", 0.1, "mm", 0.01)],
         artifacts={"histogram": workdir / "h.json"},
     )
     return TaskOutcome(
@@ -206,12 +200,12 @@ def test_reading_an_outcome_imports_no_module_not_even_one_of_k4opt() -> None:
         "from k4opt.execution._attempts import decode\n"
         "from k4opt.execution._worker import TaskError\n"
         "from k4opt.execution._tasks import TaskSpec\n"
-        "from k4opt.problem.plan import GEOMETRY, Kind, Task, TaskId\n"
+        "from k4opt.execution.tasks import GEOMETRY, Kind, Task, TaskId\n"
         "stage = Task(TaskId(Kind.STAGE, 'simulation', 'gamma'), (GEOMETRY,), sys.argv[2])\n"
         "STAGE_SPEC = TaskSpec(sys.argv[3], stage, attempt=sys.argv[4])\n"
         "held = json.loads(sys.argv[1])\n"
         "before = set(sys.modules)\n"
-        "for name in ('k4opt.__main__.Nothing', 'k4opt.publication.write.Nothing'):\n"
+        "for name in ('k4opt.__main__.Nothing', 'k4opt.run.study.Nothing'):\n"
         "    held['error']['type'] = name\n"
         "    raised, _ = decode(held, STAGE_SPEC)\n"
         "    assert type(raised) is TaskError, raised\n"
@@ -326,12 +320,12 @@ def test_an_outcome_with_a_part_of_another_kind_is_a_loss(part: str, value: obje
 def test_an_outcome_that_breaks_the_contract_of_its_task_is_a_loss() -> None:
     # what ran checked it before it wrote it: a coordinator that reads what no task could have
     # returned reads a file that is not what was written, which says nothing of the candidate.
-    # A measurement the contract refuses used to stop the candidate as its error, and an
+    # An artifact name the contract refuses used to stop the candidate as its error, and an
     # evaluation without a result passed, to fail later
     evaluated = encode(EVALUATION_SPEC, evaluation_outcome(), observed_of(evaluation_outcome()))
     made = encode(STAGE_SPEC, stage_outcome(), observed_of(stage_outcome()))
     result = evaluated["outcome"]["result"]
-    negative = dict(result, measurements=[dict(result["measurements"][1], uncertainty=-1.0)])
+    negative = dict(result, artifacts={"no name!": "h.json"})
     for broken, spec in (
         (evaluated["outcome"] | {"result": negative}, EVALUATION_SPEC),
         (evaluated["outcome"] | {"result": None}, EVALUATION_SPEC),

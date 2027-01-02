@@ -8,9 +8,9 @@ from collections.abc import Mapping
 
 import pytest
 
-from k4opt.evaluation import Status
-from k4opt.problem import EvaluatorSpec, Sample, Stage
-from k4opt.problem.plan import (
+from k4opt.execution.results import Status
+from k4opt.execution.spec import EvaluatorSpec, Reference, Sample, Stage
+from k4opt.execution.tasks import (
     GEOMETRY,
     Kind,
     Plan,
@@ -35,10 +35,11 @@ GENERATION, SIMULATION = stage_task("generation", "gamma"), stage_task("simulati
 GAMMA = {"gamma": Sample("gamma", {"generation": GUN, "simulation": DDSIM})}
 
 
-def ev(binding: str, stage: str | None = None, *samples: str) -> EvaluatorSpec:
-    """An evaluator ``binding`` that reads ``stage`` of ``samples`` (``gamma`` by default), or
-    measures the candidate without a stage."""
-    return EvaluatorSpec(binding, stage=stage, samples=samples or (("gamma",) if stage else ()))
+def ev(binding: str, stage: str | None = None) -> EvaluatorSpec:
+    """An evaluator ``binding`` that reads ``stage`` of ``gamma``, or no stage."""
+    if stage is None:
+        return EvaluatorSpec(binding)
+    return EvaluatorSpec(binding, roles={"events": (Reference("gamma", stage=stage),)})
 
 
 def labels(plan: Plan) -> dict[str, list[str]]:
@@ -78,7 +79,7 @@ def test_a_blocked_task_names_where_its_candidate_went_wrong_not_the_blocked_in_
 
 
 def test_the_executor_runs_each_task_once_in_plan_order_with_only_what_it_reads() -> None:
-    plan = plan_tasks(GAMMA, [ev("a", "simulation"), ev("b")], references=())
+    plan = plan_tasks(GAMMA, [ev("a", "simulation"), ev("b")])
     seen: list[tuple[str, list[str]]] = []
 
     def run(task: Task, reads: Mapping[TaskId, TaskResult]) -> TaskResult:
@@ -88,16 +89,16 @@ def test_the_executor_runs_each_task_once_in_plan_order_with_only_what_it_reads(
     results = run_in_order(plan, run)
     assert seen == [
         ("geometry", []),
+        ("b", ["geometry"]),
         ("gamma/generation", []),
         ("gamma/simulation", ["geometry", "gamma/generation"]),
-        ("gamma/a", ["geometry", "gamma/generation", "gamma/simulation"]),
-        ("b", ["geometry"]),
+        ("a", ["geometry", "gamma/simulation"]),
     ]
     assert list(results) == [task.id for task in plan.tasks]
 
 
 def test_the_executor_does_not_run_a_blocked_task() -> None:
-    plan = plan_tasks(GAMMA, [ev("a", "simulation"), ev("b")], references=())
+    plan = plan_tasks(GAMMA, [ev("a", "simulation"), ev("b")])
     ran: list[str] = []
 
     def run(task: Task, reads: Mapping[TaskId, TaskResult]) -> TaskResult:
@@ -107,8 +108,8 @@ def test_the_executor_does_not_run_a_blocked_task() -> None:
         return done(task.id, "valid" if task.id.kind is Kind.EVALUATOR else "done")
 
     results = run_in_order(plan, run)
-    assert ran == ["geometry", "gamma/generation", "gamma/simulation", "b"]
-    assert results[evaluator_task("a", "gamma")].blocked_by == (SIMULATION,)
+    assert ran == ["geometry", "b", "gamma/generation", "gamma/simulation"]
+    assert results[evaluator_task("a")].blocked_by == (SIMULATION,)
     assert results[evaluator_task("b")].status == "valid"
 
 

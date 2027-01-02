@@ -1,4 +1,4 @@
-// What a problem's definition says of its geometry: the file it starts from, and what is written into
+// What a map says of the geometry of a study: the file it starts from, and what is written into
 // it for every candidate, explained by its author or not.
 
 import { fields, list, optional, ReadError, text } from "../results/read";
@@ -28,7 +28,7 @@ const settingsOf = (value: unknown, where: string): Settings =>
     .map(([target, written]): [string, string] => [target, String(written)])
     .sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true }));
 
-/** The `geometry` of a problem's definition. */
+/** The `geometry` of a map. */
 export function geometryOf(value: unknown): GeometryDefinition {
   if (typeof value === "string")
     return { file: value, description: null, changes: [], settings: [] };
