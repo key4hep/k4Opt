@@ -10,7 +10,6 @@ them, with what parameters set pending. How each stage type runs in them is
 
 from __future__ import annotations
 
-import contextlib
 import os
 import re
 from collections.abc import Callable, Collection, Mapping
@@ -22,13 +21,12 @@ from k4opt.ddsim import (
     FILE_OPTIONS,
 )
 from k4opt.event_files import EventFile
-from k4opt.frozen import Json
-from k4opt.hashing import file_identity
-from k4opt.problem.models import ProblemSpec, Stage
-from k4opt.problem.stages import (
+from k4opt.execution.spec import ProblemSpec, Stage
+from k4opt.execution.stages import (
     executors,
     stage_reads,
 )
+from k4opt.frozen import Json
 from k4opt.program import Observation, locate
 
 _VARIABLE = re.compile(
@@ -59,15 +57,6 @@ def _path_texts(stage: Stage) -> list[str]:
     return [text for text in texts if isinstance(text, str)]
 
 
-def stage_paths(stage: Stage) -> list[str]:
-    """The paths ``stage`` names that are relative to the workspace: the options files of a
-    reconstruction with a ``directory`` are relative to that, and part of it."""
-    if stage.executor == "k4run" and k4run.DIRECTORY in stage.options:
-        options = {key: v for key, v in stage.options.items() if key != k4run.OPTIONS}
-        stage = replace(stage, options=options)
-    return _path_texts(stage)
-
-
 def _variables_named(stage: Stage) -> list[str]:
     """The environment variables the paths of ``stage`` name: those of a reconstruction, the
     only paths read with them (:meth:`StageContext.path`)."""
@@ -82,7 +71,7 @@ class StageContext:
 
     ``pending`` holds, by stage, the options that parameters set, which ``stages`` then lack:
     those of a problem before any candidate. A candidate's context has its stages complete
-    (:func:`~k4opt.problem.candidate.configure`) and nothing pending; only such a context runs.
+    (:func:`~k4opt.execution.candidate.configure`) and nothing pending; only such a context runs.
 
     ``root`` is where a relative stage ``file`` (or a file named in an option, such as
     ``physics.pdgfile``) is read from: the root of the problem's workspace
@@ -131,8 +120,6 @@ class StageContext:
     observe: Observation = "none"
     sources: Mapping[str, Mapping[str, Mapping[str, Json]]] = field(default_factory=dict)
     event_files: tuple[EventFile, ...] | None = None
-    # the stages the caller supplies a file for (k4opt evaluate --input), which k4opt did not make
-    supplied: frozenset[str] = frozenset()
     started: Callable[[int], None] | None = field(default=None, compare=False, repr=False)
     die_with_parent: bool = field(default=False, compare=False, repr=False)
 
@@ -211,7 +198,7 @@ class StageContext:
         }
 
     def leaves(self) -> set[str]:
-        """The stages made from files alone (:attr:`~k4opt.problem.models.Stage.is_source`)."""
+        """The stages made from files alone (:attr:`~k4opt.execution.spec.Stage.is_source`)."""
         return {name for name, stage in self.stages.items() if stage.is_source}
 
     def read_from(self, name: str) -> list[tuple[int, int, int]]:
@@ -226,8 +213,7 @@ class StageContext:
         those of the stage whose every event it processes, for an executor that takes none of
         its own (a reconstruction, of the simulation). The seed is that of the random numbers
         the events were made from, ``None`` where no seed is known to have made them: a stage
-        read from files, one the caller supplies (:attr:`supplied`) and what processes either.
-        The events of a supplied stage are those asked of it, which its file must hold."""
+        read from files and what processes it."""
         stage = None if name is None else self.stages.get(name)
         if stage is None or name is None:
             return None, None
@@ -235,8 +221,8 @@ class StageContext:
             executor = executors(name)[stage.executor]
             if not executor.events and executor.inside is None:
                 events, seed = self.conditions(stage_reads(name)[0])
-                return events, None if name in self.supplied else seed
-        return stage.events, None if name in self.supplied else stage.seed
+                return events, seed
+        return stage.events, stage.seed
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,15 +252,6 @@ class StageOutcome:
     prepared: Mapping[str, Path] = field(default_factory=dict)
     cwd: Path | None = None
     infrastructure: bool = False
-
-
-def provided_provenance(path: Path) -> dict[str, Json]:
-    """What is recorded for an input the caller supplied instead of running its stage."""
-    provenance: dict[str, Json] = {"provided": str(path)}
-    # an unusable file is the evaluator's to report; the record still names it
-    with contextlib.suppress(OSError):
-        provenance |= file_identity(path)
-    return provenance
 
 
 def _program(context: StageContext, stage: str) -> str | None:

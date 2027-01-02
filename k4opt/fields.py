@@ -8,8 +8,9 @@ file of a composed document it came from (:func:`k4opt.yamlio.compose`).
 
 from __future__ import annotations
 
+import difflib
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from k4opt.errors import ConfigError
@@ -26,6 +27,21 @@ def show(value: object) -> str:
     """``value`` as a message shows it: its repr, cut short."""
     text = repr(value)
     return text if len(text) <= 60 else text[:57] + "..."
+
+
+SHOWN = 20
+"""How many names a hint lists."""
+
+
+def near(name: str, known: Iterable[str]) -> str:
+    """A hint for ``name``, which is none of ``known``."""
+    names = list(known)
+    longer = [each for each in names if each.startswith(f"{name}_")]
+    match = longer or difflib.get_close_matches(name, names, 1)
+    if len(match) == 1:
+        return f"did you mean {match[0]}?"
+    more = f", ... ({len(names):,} in all)" if len(names) > SHOWN else ""
+    return f"known: {', '.join(names[:SHOWN])}{more}" if names else "there is none"
 
 
 def is_number(value: object) -> bool:

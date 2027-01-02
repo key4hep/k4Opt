@@ -11,6 +11,7 @@ from typing import Any, cast
 import pytest
 
 from k4opt import frozen as frozen_module
+from k4opt.execution.spec import freeze, thaw
 from k4opt.problem import (
     EvaluatorSpec,
     GeometryDestination,
@@ -21,7 +22,6 @@ from k4opt.problem import (
     Stage,
     parse_problem,
 )
-from k4opt.problem.models import freeze, thaw
 
 
 def test_to_dict_is_plain_json_data(doc: dict[str, Any]) -> None:

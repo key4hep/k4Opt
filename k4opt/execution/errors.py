@@ -4,13 +4,29 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from k4opt.errors import K4OptError
+from k4opt.errors import ConfigError, K4OptError
 from k4opt.geometry.errors import GeometryIOError
 
 
+class ProblemConfigError(ConfigError):
+    """A problem file or document is unreadable, malformed or violates the schema.
+
+    The message starts with the location of the offending value inside the document
+    (``parameters[0].range``), preceded by the file path when the document was loaded
+    from a file.
+    """
+
+
+class CandidateError(K4OptError):
+    """A candidate does not fit the problem it is evaluated for.
+
+    The message names the offending parameter(s).
+    """
+
+
 class RunError(K4OptError):
-    """A candidate cannot be evaluated: its run directory exists, a stage file supplied for it
-    is unusable, a worker process cannot be set up, or its geometry cannot be made."""
+    """A candidate cannot be evaluated: its run directory exists, a worker process cannot be set
+    up, or its geometry cannot be made."""
 
 
 class ProvenanceError(RunError):
@@ -105,7 +121,7 @@ class UnfencedLossError(InfrastructureLossError):
 
 def as_loss(error: Exception, where: str) -> Exception:
     """What ``error``, raised by k4opt's own work around a candidate (never by the problem's
-    code: an evaluator's ``evaluate()``, its ``check``), is: the loss it stands for, or itself.
+    code: a measurement's ``measure()``, its ``check()``), is: the loss it stands for, or itself.
 
     The one rule every boundary of the execution applies, so that no failure of the machine is
     ever taken for a verdict on the candidate: a loss stays one; the filesystem or the machine

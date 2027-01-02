@@ -103,6 +103,16 @@ def elapsed(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
+TIME_UNITS = {"s": 1, "min": 60, "h": 3600, "d": 86400}
+"""The units of a time limit, in seconds."""
+
+
+def duration(seconds: float) -> str:
+    """``seconds`` in the largest unit of :data:`TIME_UNITS` that holds them whole: ``2 h``."""
+    unit = next(u for u in reversed(TIME_UNITS) if seconds % TIME_UNITS[u] == 0 or u == "s")
+    return f"{seconds / TIME_UNITS[unit]:g} {unit}"
+
+
 def homed(text: str) -> str:
     """``text`` with the home directory written ``~``."""
     home = str(Path.home())

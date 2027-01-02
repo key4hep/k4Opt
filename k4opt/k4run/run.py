@@ -16,6 +16,7 @@ directory is never written.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import time
@@ -29,6 +30,7 @@ from k4opt.frozen import Json
 from k4opt.k4run.command import check_options, k4run_arguments, map_keys, wiring
 from k4opt.k4run.errors import K4runError
 from k4opt.k4run.joboptions import verify
+from k4opt.terminal import duration
 from k4opt.xmlio import Applied, Edit, apply_edits, identity
 
 OUTPUT = "events.edm4hep.root"
@@ -85,11 +87,32 @@ class ReconstructionRun:
     infrastructure: bool = False
 
 
+NO_PART = frozenset({".git", "__pycache__"})
+"""What lies beside the files of a job and is none of them."""
+
+
+def _no_part(entry: os.DirEntry[str]) -> bool:
+    """Whether ``entry`` is in :data:`NO_PART`, or a directory that holds nothing else."""
+    if entry.name in NO_PART:
+        return True
+    if not entry.is_dir(follow_symlinks=False):
+        return False
+    with os.scandir(entry.path) as entries:
+        inside = list(entries)
+    return bool(inside) and all(map(_no_part, inside))
+
+
+def _left_out(directory: str, _: list[str]) -> set[str]:
+    """What a copy of the ``directory`` of a job leaves out."""
+    with os.scandir(directory) as entries:
+        return {entry.name for entry in entries if _no_part(entry)}
+
+
 def job_files(directory: Path) -> dict[str, Path]:
-    """Every file below ``directory`` by its path relative to it (``PandoraSettingsCLD/...``),
-    sorted, as the job's copy of it holds them: links followed, as copying does, so a link to a
-    directory elsewhere holds that directory's files. These files are all a copy holds, so that
-    they identify it. Raises :class:`K4runError` for a link to a
+    """Every file below ``directory``, but for :data:`NO_PART`, by its path relative to it
+    (``PandoraSettingsCLD/...``), sorted, as the job's copy of it holds them: links followed, as
+    copying does, so a link to a directory elsewhere holds that directory's files. These files are
+    all a copy holds, so that they identify it. Raises :class:`K4runError` for a link to a
     directory it lies in (``loop -> .``): its files would never end, nor would a copy of it; for
     a link that leads nowhere, which a copy cannot follow either; and for an empty directory,
     which a copy holds but no file identifies: a job that looks whether it is there would run
@@ -111,6 +134,8 @@ def job_files(directory: Path) -> dict[str, Path]:
                 "identifies it; put a file in it, or remove it"
             )
         for entry in listed:
+            if _no_part(entry):
+                continue
             path, inner = Path(entry.path), relative / entry.name
             if entry.is_dir(follow_symlinks=True):
                 walk(path, inner, ancestors | {real})
@@ -194,7 +219,7 @@ def _stage(workdir: Path, directory: Path | None) -> Path:
     if directory is None:
         job.mkdir()
     else:
-        shutil.copytree(directory, job)
+        shutil.copytree(directory, job, ignore=_left_out)
         _make_writable(job)
     return job
 
@@ -480,8 +505,8 @@ def reconstruct(
         failed = f"cannot prepare the reconstruction in {workdir}: {exc}"
         return made((), None, failed, infrastructure=True)
     remaining = None if timeout is None else timeout - (time.monotonic() - began)
-    if remaining is not None and remaining <= 0:
-        return made((), None, f"copying the job's directory took longer than {timeout:g} s")
+    if timeout is not None and remaining is not None and remaining <= 0:
+        return made((), None, f"copying the job's directory took longer than {duration(timeout)}")
     arguments = k4run_arguments(
         files=_run_files(files, directory),
         k4opt_options=paths["options"],
@@ -504,12 +529,15 @@ def reconstruct(
         observe=observe,
     )
     error, infrastructure = run.error, run.infrastructure
+    if error is not None and (run.returncode or 0) > 0 and not infrastructure:
+        error = f"{error.partition(chr(10))[0]}\n{_said(run)}"
     # its limit is what the copy left of the reconstruction's
     killed = run.returncode is None and remaining is not None and run.argv
-    if killed and error is not None and error.startswith("k4run ran longer than"):
+    if killed and timeout is not None and error and error.startswith("k4run ran longer than"):
         error = (
-            f"k4run ran longer than the reconstruction's {timeout:g} s (the copy of the job's "
-            f"directory included) and was killed (logs in {workdir}):\n" + program.tail(run.stderr)
+            f"k4run ran longer than the reconstruction's {duration(timeout)} (the copy of the "
+            f"job's directory included) and was killed (logs in {workdir}):\n"
+            + program.tail(run.stderr)
         )
     if error is None:
         geometry, input_argument = wiring(options)
@@ -553,6 +581,42 @@ def reconstruct(
         )
         error = note if error is None else f"{error}\n{note}"
     return made(run.argv, run.returncode, error, run, infrastructure)
+
+
+_GAUDI = re.compile(r"(\S+)\s+(?:ERROR|FATAL)\s+(.*)")
+_FOLLOWS = {"ApplicationMgr", "EventLoopMgr", "ServiceManager"}
+"""What says only that something failed, after what failed has said why."""
+_CAUGHT = re.compile(r"(\S+ )?(std::)?exception( is caught)?\W*", re.IGNORECASE)
+"""A message that says no more than that something was thrown."""
+_NOISE = "Error in cling::AutoLoadingVisitor"
+"""How ROOT begins what it says, in three lines, of a header that it does not need."""
+
+
+def _said(run: program.ProgramRun) -> str:
+    """Why k4run failed, as far as its logs tell: the end of what went to its standard error,
+    then the last errors of the job's algorithms, which Gaudi writes to the standard output."""
+
+    def lines(path: Path) -> list[str]:
+        try:
+            return path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return []
+
+    said = [
+        (line, found[2])
+        for line in lines(run.stdout)
+        if (found := _GAUDI.match(line)) and found[1] not in _FOLLOWS
+    ]
+    errors = [line for line, message in said if not _CAUGHT.fullmatch(message)]
+    errors = errors or [line for line, _ in said]
+    told: list[str] = []
+    skipped = 0
+    for line in lines(run.stderr):
+        skipped = 3 if line.startswith(_NOISE) else skipped
+        if not skipped:
+            told.append(line)
+        skipped = max(skipped - 1, 0)
+    return "\n".join([*told[-program.LOG_TAIL :], *errors[-5:]])
 
 
 def dry_run(

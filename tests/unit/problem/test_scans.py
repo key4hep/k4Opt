@@ -9,16 +9,15 @@ from typing import Any
 
 import pytest
 
+from k4opt.execution.candidate import configure
+from k4opt.execution.statistics import check_statistics
 from k4opt.problem import (
     ProblemConfigError,
     ProblemSpec,
     Statistics,
     parse_problem,
 )
-from k4opt.problem.candidate import configure
-from k4opt.problem.config import objectives_of
-from k4opt.problem.statistics import check_statistics
-from tests.support.problems import document
+from tests.unit.problem.conftest import problem_document as document
 
 SHOWER = "calo.single_particle_shower"
 
@@ -241,7 +240,7 @@ def _shower(**changes: Any) -> Callable[[dict[str, Any]], None]:
         (
             lambda d: gun(d)["direction"].update(theta={"values": [20, 40]}),
             "samples.photons.generation.direction.theta.values[0]: must be a list [low, high], for "
-            "a fixed angle [90, 90], got 20",
+            "one value [90, 90], got 20",
         ),
         (
             _shower(samples=["electrons"]),
@@ -263,15 +262,6 @@ def test_what_a_scan_gets_wrong_is_said_where_it_is_written(
     change(doc)
     with pytest.raises(ProblemConfigError, match=re.escape(message)):
         parse_problem(doc)
-
-
-def test_an_objective_is_on_one_of_the_samples(doc: dict[str, Any]) -> None:
-    wanted = {"sample": "photons", "metric": "a", "direction": "minimize"}
-    with pytest.raises(
-        ProblemConfigError,
-        match=r"'photons' is no single sample .*; name one of photons_10gev, photons_45p6gev$",
-    ):
-        objectives_of(parse_problem(doc), [wanted])
 
 
 def test_events_that_are_missing_are_asked_for_once_by_the_name_written(

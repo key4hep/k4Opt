@@ -11,10 +11,10 @@ from typing import Any
 import pytest
 import yaml
 
+from k4opt.execution.candidate import validate_candidate, with_defaults
+from k4opt.execution.spec import ResolvedProblem, essential
 from k4opt.problem import CandidateError, ProblemConfigError, parse_problem
-from k4opt.problem.candidate import validate_candidate, with_defaults
 from k4opt.problem.config import resolve_problem
-from k4opt.problem.models import ResolvedProblem, essential
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 
 SHOWER = "calo.single_particle_shower"
@@ -186,7 +186,7 @@ def unsettled(problem: ResolvedProblem, message: str) -> None:
     value needs none, one that does not is refused, saying why."""
     assert "radius" not in problem.defaults
     why = problem.unsettled["radius"]
-    assert why.startswith(f"{problem.path}: parameters.radius.default: geometry: ")
+    assert why.startswith("parameters.radius.default: geometry: ")
     assert message in why
     spec = problem.spec
     given = with_defaults(spec, {"radius": 3.0}, problem.defaults, problem.unsettled)

@@ -19,13 +19,13 @@
    "0.0001 m"
   ],
   [
-   1.234e-05,
+   0.00001234,
    "m",
    null,
    "1.234e-5 m"
   ],
   [
-   9.999999e-05,
+   0.00009999999,
    "m",
    null,
    "0.0001 m"
@@ -75,7 +75,7 @@
   [
    -9999.6,
    null,
-   12.0,
+   12,
    "-9999.6 ± 12"
   ],
   [
@@ -103,7 +103,7 @@
    "1 G"
   ],
   [
-   5000000000000000.0,
+   5000000000000000,
    null,
    null,
    "5000 T"
@@ -165,19 +165,19 @@
   [
    9999.4,
    null,
-   12.0,
+   12,
    "9999.4 ± 12"
   ],
   [
    9999.6,
    null,
-   12.0,
+   12,
    "9999.6 ± 12"
   ],
   [
    999950,
    null,
-   12.0,
+   12,
    "999.95 ± 0.012 k"
   ],
   [
@@ -203,7 +203,7 @@
    "10002"
   ],
   [
-   20.0,
+   20,
    "20"
   ],
   [
@@ -325,19 +325,22 @@
    "trials": [
     {
      "number": 0,
-     "outcome": "feasible",
+     "inner": null,
+     "selected": null,
+     "outcome": "complete",
      "pareto": true,
+     "message": null,
      "parameters": {
       "ECAL cell size": "5.1 mm"
      },
      "objectives": {
-      "Angular residual": {
+      "ecal_barrel.angular_residual": {
        "text": "0.9505 ± 0.17 mrad",
        "value": 0.9504594229470124,
        "uncertainty": 0.16720956598670694,
        "unit": "mrad"
       },
-      "Fired cells": {
+      "ecal_barrel.fired_cells": {
        "text": "333.2 ± 2.7",
        "value": 333.219512195122,
        "uncertainty": 2.72555928364901,
@@ -349,26 +352,26 @@
      "stages": {
       "gamma_10gev/generation": "0.21 ms",
       "gamma_10gev/simulation": "2 min 42 s"
-     },
-     "message": null,
-     "selected": null,
-     "inner": null
+     }
     },
     {
      "number": 1,
-     "outcome": "feasible",
+     "inner": null,
+     "selected": null,
+     "outcome": "complete",
      "pareto": true,
+     "message": null,
      "parameters": {
       "ECAL cell size": "20 mm"
      },
      "objectives": {
-      "Angular residual": {
+      "ecal_barrel.angular_residual": {
        "text": "1.392 ± 0.18 mrad",
        "value": 1.3923874445788944,
        "uncertainty": 0.1843610874012286,
        "unit": "mrad"
       },
-      "Fired cells": {
+      "ecal_barrel.fired_cells": {
        "text": "154.9 ± 2",
        "value": 154.8780487804878,
        "uncertainty": 2.0387092766195622,
@@ -380,10 +383,7 @@
      "stages": {
       "gamma_10gev/generation": "0.081 ms",
       "gamma_10gev/simulation": "2 min 45 s"
-     },
-     "message": null,
-     "selected": null,
-     "inner": null
+     }
     }
    ]
   },
@@ -396,8 +396,11 @@
    "trials": [
     {
      "number": 0,
-     "outcome": "feasible",
+     "inner": null,
+     "selected": null,
+     "outcome": "complete",
      "pareto": true,
+     "message": null,
      "parameters": {
       "radius": "300"
      },
@@ -425,15 +428,15 @@
       }
      ],
      "time": "40 ms",
-     "stages": {},
-     "message": null,
-     "selected": null,
-     "inner": null
+     "stages": {}
     },
     {
      "number": 1,
+     "inner": null,
+     "selected": null,
      "outcome": "infeasible",
      "pareto": false,
+     "message": null,
      "parameters": {
       "radius": "500"
      },
@@ -461,15 +464,15 @@
       }
      ],
      "time": "39 ms",
-     "stages": {},
-     "message": null,
-     "selected": null,
-     "inner": null
+     "stages": {}
     },
     {
      "number": 2,
+     "inner": null,
+     "selected": null,
      "outcome": "invalid",
      "pareto": false,
+     "message": "test.trade_off invalid: x = 170 is below invalid_below",
      "parameters": {
       "radius": "170"
      },
@@ -484,15 +487,15 @@
       }
      ],
      "time": "39 ms",
-     "stages": {},
-     "message": "test.trade_off invalid: x = 170 is below invalid_below",
-     "selected": null,
-     "inner": null
+     "stages": {}
     },
     {
      "number": 3,
+     "inner": null,
+     "selected": null,
      "outcome": "failed",
      "pareto": false,
+     "message": "test.trade_off failed: x = 120 is below failed_below",
      "parameters": {
       "radius": "120"
      },
@@ -507,15 +510,15 @@
       }
      ],
      "time": "38 ms",
-     "stages": {},
-     "message": "test.trade_off failed: x = 120 is below failed_below",
-     "selected": null,
-     "inner": null
+     "stages": {}
     },
     {
      "number": 4,
-     "outcome": "feasible",
+     "inner": null,
+     "selected": null,
+     "outcome": "complete",
      "pareto": true,
+     "message": null,
      "parameters": {
       "radius": "350"
      },
@@ -543,15 +546,15 @@
       }
      ],
      "time": "41 ms",
-     "stages": {},
-     "message": null,
-     "selected": null,
-     "inner": null
+     "stages": {}
     },
     {
      "number": 5,
+     "inner": null,
+     "selected": null,
      "outcome": "infeasible",
      "pareto": false,
+     "message": null,
      "parameters": {
       "radius": "450"
      },
@@ -579,15 +582,15 @@
       }
      ],
      "time": "40 ms",
-     "stages": {},
-     "message": null,
-     "selected": null,
-     "inner": null
+     "stages": {}
     },
     {
      "number": 6,
-     "outcome": "feasible",
+     "inner": null,
+     "selected": null,
+     "outcome": "complete",
      "pareto": true,
+     "message": null,
      "parameters": {
       "radius": "250"
      },
@@ -615,15 +618,15 @@
       }
      ],
      "time": "41 ms",
-     "stages": {},
-     "message": null,
-     "selected": null,
-     "inner": null
+     "stages": {}
     },
     {
      "number": 7,
-     "outcome": "feasible",
+     "inner": null,
+     "selected": null,
+     "outcome": "complete",
      "pareto": false,
+     "message": null,
      "parameters": {
       "radius": "400"
      },
@@ -651,10 +654,7 @@
       }
      ],
      "time": "40 ms",
-     "stages": {},
-     "message": null,
-     "selected": null,
-     "inner": null
+     "stages": {}
     }
    ]
   },
@@ -667,49 +667,9 @@
    "trials": [
     {
      "number": 0,
-     "outcome": "feasible",
-     "pareto": false,
-     "parameters": {
-      "Barrel radius": "200 mm",
-      "Cluster size": "5 mm",
-      "Hit threshold": "1"
-     },
-     "objectives": {
-      "Cells hit": {
-       "text": "33 ± 1.2",
-       "value": 33.0,
-       "uncertainty": 1.224744871391589,
-       "unit": "1"
-      },
-      "Cost": {
-       "text": "0.005 1/mm",
-       "value": 0.005,
-       "uncertainty": null,
-       "unit": "1/mm"
-      }
-     },
-     "limits": [
-      {
-       "constraint": "Cells hit",
-       "bound": "max",
-       "limit": "60",
-       "value": "33",
-       "satisfied": true
-      }
-     ],
-     "time": "120 ms",
-     "stages": {
-      "gamma/generation": "0.079 ms",
-      "gamma/simulation": "3.1 ms"
-     },
-     "message": null,
-     "selected": {
-      "study": "a9c3a16f-546d-577f-a9fb-c85912237e73",
-      "trial": 1
-     },
      "inner": {
-      "id": "a9c3a16f-546d-577f-a9fb-c85912237e73",
-      "name": "nested-a9c3a16f-546d-577f-a9fb-c85912237e73",
+      "id": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-0",
+      "name": "nested-b5e5e9b7",
       "created": "20 Dec 2026, 13:30 UTC",
       "parent": {
        "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44",
@@ -721,46 +681,12 @@
       "trials": [
        {
         "number": 0,
-        "outcome": "feasible",
-        "pareto": false,
-        "parameters": {
-         "Barrel radius": "200 mm",
-         "Cluster size": "10 mm",
-         "Hit threshold": "0.5"
-        },
-        "objectives": {
-         "Cells hit": {
-          "text": "36 ± 1.3",
-          "value": 36.0,
-          "uncertainty": 1.2909944487358056,
-          "unit": "1"
-         }
-        },
-        "limits": [
-         {
-          "constraint": "Cells hit",
-          "bound": "max",
-          "limit": "60",
-          "value": "36",
-          "satisfied": true
-         }
-        ],
-        "time": "120 ms",
-        "stages": {
-         "gamma/generation": "0.087 ms",
-         "gamma/simulation": "3.3 ms"
-        },
-        "message": null,
-        "selected": {
-         "study": "ce9edcb8-444f-59fc-b9af-4f1c826f7b5c",
-         "trial": 1
-        },
         "inner": {
-         "id": "ce9edcb8-444f-59fc-b9af-4f1c826f7b5c",
-         "name": "nested-ce9edcb8-444f-59fc-b9af-4f1c826f7b5c",
+         "id": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-0-0",
+         "name": "nested-b5e5e9b7",
          "created": "20 Dec 2026, 13:30 UTC",
          "parent": {
-          "study": "a9c3a16f-546d-577f-a9fb-c85912237e73",
+          "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-0",
           "trial": 0
          },
          "path": [
@@ -770,24 +696,27 @@
          "trials": [
           {
            "number": 0,
-           "outcome": "feasible",
+           "inner": null,
+           "selected": null,
+           "outcome": "complete",
            "pareto": false,
+           "message": null,
            "parameters": {
             "Barrel radius": "200 mm",
             "Cluster size": "5 mm",
             "Hit threshold": "0.5"
            },
            "objectives": {
-            "Cells hit": {
+            "ecal_barrel.mean_hit_cells": {
              "text": "43 ± 1.6",
-             "value": 43.0,
+             "value": 43,
              "uncertainty": 1.5811388300841898,
              "unit": "1"
             }
            },
            "limits": [
             {
-             "constraint": "Cells hit",
+             "constraint": "ecal_barrel.mean_hit_cells",
              "bound": "max",
              "limit": "60",
              "value": "43",
@@ -798,31 +727,31 @@
            "stages": {
             "gamma/generation": "0.1 ms",
             "gamma/simulation": "5.5 ms"
-           },
-           "message": null,
-           "selected": null,
-           "inner": null
+           }
           },
           {
            "number": 1,
-           "outcome": "feasible",
+           "inner": null,
+           "selected": null,
+           "outcome": "complete",
            "pareto": true,
+           "message": null,
            "parameters": {
             "Barrel radius": "200 mm",
             "Cluster size": "10 mm",
             "Hit threshold": "0.5"
            },
            "objectives": {
-            "Cells hit": {
+            "ecal_barrel.mean_hit_cells": {
              "text": "32 ± 1.6",
-             "value": 32.0,
+             "value": 32,
              "uncertainty": 1.5811388300841898,
              "unit": "1"
             }
            },
            "limits": [
             {
-             "constraint": "Cells hit",
+             "constraint": "ecal_barrel.mean_hit_cells",
              "bound": "max",
              "limit": "60",
              "value": "32",
@@ -832,55 +761,53 @@
            "time": "49 ms",
            "stages": {
             "gamma/generation": "0.082 ms"
-           },
-           "message": null,
-           "selected": null,
-           "inner": null
+           }
           }
          ]
-        }
-       },
-       {
-        "number": 1,
-        "outcome": "feasible",
-        "pareto": true,
+        },
+        "selected": {
+         "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-0-0",
+         "trial": 1
+        },
+        "outcome": "complete",
+        "pareto": false,
+        "message": null,
         "parameters": {
          "Barrel radius": "200 mm",
-         "Cluster size": "5 mm",
-         "Hit threshold": "1"
+         "Cluster size": "10 mm",
+         "Hit threshold": "0.5"
         },
         "objectives": {
-         "Cells hit": {
-          "text": "31 ± 0.91",
-          "value": 31.0,
-          "uncertainty": 0.9128709291752769,
+         "ecal_barrel.mean_hit_cells": {
+          "text": "36 ± 1.3",
+          "value": 36,
+          "uncertainty": 1.2909944487358056,
           "unit": "1"
          }
         },
         "limits": [
          {
-          "constraint": "Cells hit",
+          "constraint": "ecal_barrel.mean_hit_cells",
           "bound": "max",
           "limit": "60",
-          "value": "31",
+          "value": "36",
           "satisfied": true
          }
         ],
-        "time": "49 ms",
+        "time": "120 ms",
         "stages": {
-         "gamma/generation": "0.076 ms"
-        },
-        "message": null,
-        "selected": {
-         "study": "788eb652-c01e-5439-8e56-df22465daa35",
-         "trial": 0
-        },
+         "gamma/generation": "0.087 ms",
+         "gamma/simulation": "3.3 ms"
+        }
+       },
+       {
+        "number": 1,
         "inner": {
-         "id": "788eb652-c01e-5439-8e56-df22465daa35",
-         "name": "nested-788eb652-c01e-5439-8e56-df22465daa35",
+         "id": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-0-1",
+         "name": "nested-b5e5e9b7",
          "created": "20 Dec 2026, 13:30 UTC",
          "parent": {
-          "study": "a9c3a16f-546d-577f-a9fb-c85912237e73",
+          "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-0",
           "trial": 1
          },
          "path": [
@@ -890,24 +817,27 @@
          "trials": [
           {
            "number": 0,
-           "outcome": "feasible",
+           "inner": null,
+           "selected": null,
+           "outcome": "complete",
            "pareto": true,
+           "message": null,
            "parameters": {
             "Barrel radius": "200 mm",
             "Cluster size": "5 mm",
             "Hit threshold": "1"
            },
            "objectives": {
-            "Cells hit": {
+            "ecal_barrel.mean_hit_cells": {
              "text": "27 ± 1.6",
-             "value": 27.0,
+             "value": 27,
              "uncertainty": 1.5811388300841898,
              "unit": "1"
             }
            },
            "limits": [
             {
-             "constraint": "Cells hit",
+             "constraint": "ecal_barrel.mean_hit_cells",
              "bound": "max",
              "limit": "60",
              "value": "27",
@@ -917,31 +847,31 @@
            "time": "48 ms",
            "stages": {
             "gamma/generation": "0.081 ms"
-           },
-           "message": null,
-           "selected": null,
-           "inner": null
+           }
           },
           {
            "number": 1,
-           "outcome": "feasible",
+           "inner": null,
+           "selected": null,
+           "outcome": "complete",
            "pareto": false,
+           "message": null,
            "parameters": {
             "Barrel radius": "200 mm",
             "Cluster size": "10 mm",
             "Hit threshold": "1"
            },
            "objectives": {
-            "Cells hit": {
+            "ecal_barrel.mean_hit_cells": {
              "text": "33 ± 1.1",
-             "value": 33.0,
+             "value": 33,
              "uncertainty": 1.0801234497346435,
              "unit": "1"
             }
            },
            "limits": [
             {
-             "constraint": "Cells hit",
+             "constraint": "ecal_barrel.mean_hit_cells",
              "bound": "max",
              "limit": "60",
              "value": "33",
@@ -951,62 +881,92 @@
            "time": "48 ms",
            "stages": {
             "gamma/generation": "0.1 ms"
-           },
-           "message": null,
-           "selected": null,
-           "inner": null
+           }
           }
          ]
+        },
+        "selected": {
+         "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-0-1",
+         "trial": 0
+        },
+        "outcome": "complete",
+        "pareto": true,
+        "message": null,
+        "parameters": {
+         "Barrel radius": "200 mm",
+         "Cluster size": "5 mm",
+         "Hit threshold": "1"
+        },
+        "objectives": {
+         "ecal_barrel.mean_hit_cells": {
+          "text": "31 ± 0.91",
+          "value": 31,
+          "uncertainty": 0.9128709291752769,
+          "unit": "1"
+         }
+        },
+        "limits": [
+         {
+          "constraint": "ecal_barrel.mean_hit_cells",
+          "bound": "max",
+          "limit": "60",
+          "value": "31",
+          "satisfied": true
+         }
+        ],
+        "time": "49 ms",
+        "stages": {
+         "gamma/generation": "0.076 ms"
         }
        }
       ]
-     }
-    },
-    {
-     "number": 1,
-     "outcome": "feasible",
-     "pareto": true,
+     },
+     "selected": {
+      "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-0",
+      "trial": 1
+     },
+     "outcome": "complete",
+     "pareto": false,
+     "message": null,
      "parameters": {
-      "Barrel radius": "300 mm",
-      "Cluster size": "10 mm",
-      "Hit threshold": "0.5"
+      "Barrel radius": "200 mm",
+      "Cluster size": "5 mm",
+      "Hit threshold": "1"
      },
      "objectives": {
-      "Cells hit": {
-       "text": "21 ± 1.2",
-       "value": 21.0,
+      "ecal_barrel.mean_hit_cells": {
+       "text": "33 ± 1.2",
+       "value": 33,
        "uncertainty": 1.224744871391589,
        "unit": "1"
       },
-      "Cost": {
-       "text": "0.003333 1/mm",
-       "value": 0.0033333333333333335,
+      "b": {
+       "text": "0.005 1/mm",
+       "value": 0.005,
        "uncertainty": null,
        "unit": "1/mm"
       }
      },
      "limits": [
       {
-       "constraint": "Cells hit",
+       "constraint": "ecal_barrel.mean_hit_cells",
        "bound": "max",
        "limit": "60",
-       "value": "21",
+       "value": "33",
        "satisfied": true
       }
      ],
      "time": "120 ms",
      "stages": {
-      "gamma/generation": "0.075 ms",
-      "gamma/simulation": "3 ms"
-     },
-     "message": null,
-     "selected": {
-      "study": "6f1681b6-7101-5f7b-8787-ce0b1edf91da",
-      "trial": 0
-     },
+      "gamma/generation": "0.079 ms",
+      "gamma/simulation": "3.1 ms"
+     }
+    },
+    {
+     "number": 1,
      "inner": {
-      "id": "6f1681b6-7101-5f7b-8787-ce0b1edf91da",
-      "name": "nested-6f1681b6-7101-5f7b-8787-ce0b1edf91da",
+      "id": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-1",
+      "name": "nested-b5e5e9b7",
       "created": "20 Dec 2026, 13:30 UTC",
       "parent": {
        "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44",
@@ -1018,46 +978,12 @@
       "trials": [
        {
         "number": 0,
-        "outcome": "feasible",
-        "pareto": true,
-        "parameters": {
-         "Barrel radius": "300 mm",
-         "Cluster size": "10 mm",
-         "Hit threshold": "0.5"
-        },
-        "objectives": {
-         "Cells hit": {
-          "text": "22 ± 1.1",
-          "value": 22.0,
-          "uncertainty": 1.0801234497346435,
-          "unit": "1"
-         }
-        },
-        "limits": [
-         {
-          "constraint": "Cells hit",
-          "bound": "max",
-          "limit": "60",
-          "value": "22",
-          "satisfied": true
-         }
-        ],
-        "time": "110 ms",
-        "stages": {
-         "gamma/generation": "0.08 ms",
-         "gamma/simulation": "4 ms"
-        },
-        "message": null,
-        "selected": {
-         "study": "1c602c0f-1676-5d01-b51c-32dff6057f4b",
-         "trial": 1
-        },
         "inner": {
-         "id": "1c602c0f-1676-5d01-b51c-32dff6057f4b",
-         "name": "nested-1c602c0f-1676-5d01-b51c-32dff6057f4b",
+         "id": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-1-0",
+         "name": "nested-b5e5e9b7",
          "created": "20 Dec 2026, 13:30 UTC",
          "parent": {
-          "study": "6f1681b6-7101-5f7b-8787-ce0b1edf91da",
+          "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-1",
           "trial": 0
          },
          "path": [
@@ -1067,24 +993,27 @@
          "trials": [
           {
            "number": 0,
-           "outcome": "feasible",
+           "inner": null,
+           "selected": null,
+           "outcome": "complete",
            "pareto": false,
+           "message": null,
            "parameters": {
             "Barrel radius": "300 mm",
             "Cluster size": "5 mm",
             "Hit threshold": "0.5"
            },
            "objectives": {
-            "Cells hit": {
+            "ecal_barrel.mean_hit_cells": {
              "text": "22 ± 1.1",
-             "value": 22.0,
+             "value": 22,
              "uncertainty": 1.0801234497346435,
              "unit": "1"
             }
            },
            "limits": [
             {
-             "constraint": "Cells hit",
+             "constraint": "ecal_barrel.mean_hit_cells",
              "bound": "max",
              "limit": "60",
              "value": "22",
@@ -1095,31 +1024,31 @@
            "stages": {
             "gamma/generation": "0.087 ms",
             "gamma/simulation": "3.3 ms"
-           },
-           "message": null,
-           "selected": null,
-           "inner": null
+           }
           },
           {
            "number": 1,
-           "outcome": "feasible",
+           "inner": null,
+           "selected": null,
+           "outcome": "complete",
            "pareto": true,
+           "message": null,
            "parameters": {
             "Barrel radius": "300 mm",
             "Cluster size": "10 mm",
             "Hit threshold": "0.5"
            },
            "objectives": {
-            "Cells hit": {
+            "ecal_barrel.mean_hit_cells": {
              "text": "19 ± 1.1",
-             "value": 19.0,
+             "value": 19,
              "uncertainty": 1.0801234497346435,
              "unit": "1"
             }
            },
            "limits": [
             {
-             "constraint": "Cells hit",
+             "constraint": "ecal_barrel.mean_hit_cells",
              "bound": "max",
              "limit": "60",
              "value": "19",
@@ -1129,55 +1058,53 @@
            "time": "49 ms",
            "stages": {
             "gamma/generation": "0.091 ms"
-           },
-           "message": null,
-           "selected": null,
-           "inner": null
+           }
           }
          ]
-        }
-       },
-       {
-        "number": 1,
-        "outcome": "feasible",
-        "pareto": false,
+        },
+        "selected": {
+         "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-1-0",
+         "trial": 1
+        },
+        "outcome": "complete",
+        "pareto": true,
+        "message": null,
         "parameters": {
          "Barrel radius": "300 mm",
-         "Cluster size": "5 mm",
-         "Hit threshold": "1"
+         "Cluster size": "10 mm",
+         "Hit threshold": "0.5"
         },
         "objectives": {
-         "Cells hit": {
-          "text": "28 ± 1.2",
-          "value": 28.0,
-          "uncertainty": 1.224744871391589,
+         "ecal_barrel.mean_hit_cells": {
+          "text": "22 ± 1.1",
+          "value": 22,
+          "uncertainty": 1.0801234497346435,
           "unit": "1"
          }
         },
         "limits": [
          {
-          "constraint": "Cells hit",
+          "constraint": "ecal_barrel.mean_hit_cells",
           "bound": "max",
           "limit": "60",
-          "value": "28",
+          "value": "22",
           "satisfied": true
          }
         ],
-        "time": "48 ms",
+        "time": "110 ms",
         "stages": {
-         "gamma/generation": "0.081 ms"
-        },
-        "message": null,
-        "selected": {
-         "study": "a74b329c-5ca8-5f34-b667-a186d1c6cd9e",
-         "trial": 0
-        },
+         "gamma/generation": "0.08 ms",
+         "gamma/simulation": "4 ms"
+        }
+       },
+       {
+        "number": 1,
         "inner": {
-         "id": "a74b329c-5ca8-5f34-b667-a186d1c6cd9e",
-         "name": "nested-a74b329c-5ca8-5f34-b667-a186d1c6cd9e",
+         "id": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-1-1",
+         "name": "nested-b5e5e9b7",
          "created": "20 Dec 2026, 13:30 UTC",
          "parent": {
-          "study": "6f1681b6-7101-5f7b-8787-ce0b1edf91da",
+          "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-1",
           "trial": 1
          },
          "path": [
@@ -1187,24 +1114,27 @@
          "trials": [
           {
            "number": 0,
-           "outcome": "feasible",
+           "inner": null,
+           "selected": null,
+           "outcome": "complete",
            "pareto": true,
+           "message": null,
            "parameters": {
             "Barrel radius": "300 mm",
             "Cluster size": "5 mm",
             "Hit threshold": "1"
            },
            "objectives": {
-            "Cells hit": {
+            "ecal_barrel.mean_hit_cells": {
              "text": "25 ± 1.1",
-             "value": 25.0,
+             "value": 25,
              "uncertainty": 1.0801234497346435,
              "unit": "1"
             }
            },
            "limits": [
             {
-             "constraint": "Cells hit",
+             "constraint": "ecal_barrel.mean_hit_cells",
              "bound": "max",
              "limit": "60",
              "value": "25",
@@ -1214,31 +1144,31 @@
            "time": "48 ms",
            "stages": {
             "gamma/generation": "0.076 ms"
-           },
-           "message": null,
-           "selected": null,
-           "inner": null
+           }
           },
           {
            "number": 1,
-           "outcome": "feasible",
+           "inner": null,
+           "selected": null,
+           "outcome": "complete",
            "pareto": false,
+           "message": null,
            "parameters": {
             "Barrel radius": "300 mm",
             "Cluster size": "10 mm",
             "Hit threshold": "1"
            },
            "objectives": {
-            "Cells hit": {
+            "ecal_barrel.mean_hit_cells": {
              "text": "30 ± 0.91",
-             "value": 30.0,
+             "value": 30,
              "uncertainty": 0.9128709291752769,
              "unit": "1"
             }
            },
            "limits": [
             {
-             "constraint": "Cells hit",
+             "constraint": "ecal_barrel.mean_hit_cells",
              "bound": "max",
              "limit": "60",
              "value": "30",
@@ -1248,33 +1178,92 @@
            "time": "48 ms",
            "stages": {
             "gamma/generation": "0.089 ms"
-           },
-           "message": null,
-           "selected": null,
-           "inner": null
+           }
           }
          ]
+        },
+        "selected": {
+         "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-1-1",
+         "trial": 0
+        },
+        "outcome": "complete",
+        "pareto": false,
+        "message": null,
+        "parameters": {
+         "Barrel radius": "300 mm",
+         "Cluster size": "5 mm",
+         "Hit threshold": "1"
+        },
+        "objectives": {
+         "ecal_barrel.mean_hit_cells": {
+          "text": "28 ± 1.2",
+          "value": 28,
+          "uncertainty": 1.224744871391589,
+          "unit": "1"
+         }
+        },
+        "limits": [
+         {
+          "constraint": "ecal_barrel.mean_hit_cells",
+          "bound": "max",
+          "limit": "60",
+          "value": "28",
+          "satisfied": true
+         }
+        ],
+        "time": "48 ms",
+        "stages": {
+         "gamma/generation": "0.081 ms"
         }
        }
       ]
+     },
+     "selected": {
+      "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-1",
+      "trial": 0
+     },
+     "outcome": "complete",
+     "pareto": true,
+     "message": null,
+     "parameters": {
+      "Barrel radius": "300 mm",
+      "Cluster size": "10 mm",
+      "Hit threshold": "0.5"
+     },
+     "objectives": {
+      "ecal_barrel.mean_hit_cells": {
+       "text": "21 ± 1.2",
+       "value": 21,
+       "uncertainty": 1.224744871391589,
+       "unit": "1"
+      },
+      "b": {
+       "text": "0.003333 1/mm",
+       "value": 0.0033333333333333335,
+       "uncertainty": null,
+       "unit": "1/mm"
+      }
+     },
+     "limits": [
+      {
+       "constraint": "ecal_barrel.mean_hit_cells",
+       "bound": "max",
+       "limit": "60",
+       "value": "21",
+       "satisfied": true
+      }
+     ],
+     "time": "120 ms",
+     "stages": {
+      "gamma/generation": "0.075 ms",
+      "gamma/simulation": "3 ms"
      }
     },
     {
      "number": 2,
-     "outcome": "unscored",
-     "pareto": false,
-     "parameters": {
-      "Barrel radius": "400 mm"
-     },
-     "objectives": {},
-     "limits": [],
-     "time": null,
-     "stages": {},
-     "message": "no feasible trial among 2: 2 unscored",
-     "selected": null,
      "inner": {
-      "id": "65bcbc11-1990-58d4-9006-f39b2091195b",
-      "name": "nested-65bcbc11-1990-58d4-9006-f39b2091195b",
+      "id": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-2",
+      "name": "nested-b5e5e9b7",
       "created": "20 Dec 2026, 13:30 UTC",
       "parent": {
        "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44",
@@ -1286,24 +1275,12 @@
       "trials": [
        {
         "number": 0,
-        "outcome": "unscored",
-        "pareto": false,
-        "parameters": {
-         "Barrel radius": "400 mm",
-         "Hit threshold": "0.5"
-        },
-        "objectives": {},
-        "limits": [],
-        "time": null,
-        "stages": {},
-        "message": "no feasible trial among 2: 2 infeasible",
-        "selected": null,
         "inner": {
-         "id": "bd096eb2-eb94-5e56-9e40-8f690b4e9647",
-         "name": "nested-bd096eb2-eb94-5e56-9e40-8f690b4e9647",
+         "id": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-2-0",
+         "name": "nested-b5e5e9b7",
          "created": "20 Dec 2026, 13:30 UTC",
          "parent": {
-          "study": "65bcbc11-1990-58d4-9006-f39b2091195b",
+          "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-2",
           "trial": 0
          },
          "path": [
@@ -1313,15 +1290,18 @@
          "trials": [
           {
            "number": 0,
+           "inner": null,
+           "selected": null,
            "outcome": "infeasible",
            "pareto": false,
+           "message": null,
            "parameters": {
             "Barrel radius": "400 mm",
             "Cluster size": "5 mm",
             "Hit threshold": "0.5"
            },
            "objectives": {
-            "Cells hit": {
+            "ecal_barrel.mean_hit_cells": {
              "text": "71.5 ± 1.3",
              "value": 71.5,
              "uncertainty": 1.3228756555322954,
@@ -1330,7 +1310,7 @@
            },
            "limits": [
             {
-             "constraint": "Cells hit",
+             "constraint": "ecal_barrel.mean_hit_cells",
              "bound": "max",
              "limit": "60",
              "value": "71.5",
@@ -1341,31 +1321,31 @@
            "stages": {
             "gamma/generation": "0.075 ms",
             "gamma/simulation": "3.3 ms"
-           },
-           "message": null,
-           "selected": null,
-           "inner": null
+           }
           },
           {
            "number": 1,
+           "inner": null,
+           "selected": null,
            "outcome": "infeasible",
            "pareto": false,
+           "message": null,
            "parameters": {
             "Barrel radius": "400 mm",
             "Cluster size": "10 mm",
             "Hit threshold": "0.5"
            },
            "objectives": {
-            "Cells hit": {
+            "ecal_barrel.mean_hit_cells": {
              "text": "65 ± 1.7",
-             "value": 65.0,
+             "value": 65,
              "uncertainty": 1.6832508230603462,
              "unit": "1"
             }
            },
            "limits": [
             {
-             "constraint": "Cells hit",
+             "constraint": "ecal_barrel.mean_hit_cells",
              "bound": "max",
              "limit": "60",
              "value": "65",
@@ -1375,34 +1355,31 @@
            "time": "48 ms",
            "stages": {
             "gamma/generation": "0.076 ms"
-           },
-           "message": null,
-           "selected": null,
-           "inner": null
+           }
           }
          ]
-        }
-       },
-       {
-        "number": 1,
-        "outcome": "unscored",
+        },
+        "selected": null,
+        "outcome": "failed",
         "pareto": false,
+        "message": "no feasible trial among 2: 2 infeasible",
         "parameters": {
          "Barrel radius": "400 mm",
-         "Hit threshold": "1"
+         "Hit threshold": "0.5"
         },
         "objectives": {},
         "limits": [],
         "time": null,
-        "stages": {},
-        "message": "no feasible trial among 2: 2 infeasible",
-        "selected": null,
+        "stages": {}
+       },
+       {
+        "number": 1,
         "inner": {
-         "id": "d5309a97-4201-5fe9-afcb-c264ff2e750a",
-         "name": "nested-d5309a97-4201-5fe9-afcb-c264ff2e750a",
+         "id": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-2-1",
+         "name": "nested-b5e5e9b7",
          "created": "20 Dec 2026, 13:30 UTC",
          "parent": {
-          "study": "65bcbc11-1990-58d4-9006-f39b2091195b",
+          "study": "b5e5e9b7-98e7-440c-91c2-15c843b2ef44-2",
           "trial": 1
          },
          "path": [
@@ -1412,24 +1389,27 @@
          "trials": [
           {
            "number": 0,
+           "inner": null,
+           "selected": null,
            "outcome": "infeasible",
            "pareto": false,
+           "message": null,
            "parameters": {
             "Barrel radius": "400 mm",
             "Cluster size": "5 mm",
             "Hit threshold": "1"
            },
            "objectives": {
-            "Cells hit": {
+            "ecal_barrel.mean_hit_cells": {
              "text": "80 ± 1.1",
-             "value": 80.0,
+             "value": 80,
              "uncertainty": 1.0801234497346435,
              "unit": "1"
             }
            },
            "limits": [
             {
-             "constraint": "Cells hit",
+             "constraint": "ecal_barrel.mean_hit_cells",
              "bound": "max",
              "limit": "60",
              "value": "80",
@@ -1439,31 +1419,31 @@
            "time": "48 ms",
            "stages": {
             "gamma/generation": "0.085 ms"
-           },
-           "message": null,
-           "selected": null,
-           "inner": null
+           }
           },
           {
            "number": 1,
+           "inner": null,
+           "selected": null,
            "outcome": "infeasible",
            "pareto": false,
+           "message": null,
            "parameters": {
             "Barrel radius": "400 mm",
             "Cluster size": "10 mm",
             "Hit threshold": "1"
            },
            "objectives": {
-            "Cells hit": {
+            "ecal_barrel.mean_hit_cells": {
              "text": "74 ± 1.3",
-             "value": 74.0,
+             "value": 74,
              "uncertainty": 1.2909944487358056,
              "unit": "1"
             }
            },
            "limits": [
             {
-             "constraint": "Cells hit",
+             "constraint": "ecal_barrel.mean_hit_cells",
              "bound": "max",
              "limit": "60",
              "value": "74",
@@ -1473,16 +1453,36 @@
            "time": "48 ms",
            "stages": {
             "gamma/generation": "0.072 ms"
-           },
-           "message": null,
-           "selected": null,
-           "inner": null
+           }
           }
          ]
-        }
+        },
+        "selected": null,
+        "outcome": "failed",
+        "pareto": false,
+        "message": "no feasible trial among 2: 2 infeasible",
+        "parameters": {
+         "Barrel radius": "400 mm",
+         "Hit threshold": "1"
+        },
+        "objectives": {},
+        "limits": [],
+        "time": null,
+        "stages": {}
        }
       ]
-     }
+     },
+     "selected": null,
+     "outcome": "failed",
+     "pareto": false,
+     "message": "no feasible trial among 2: 2 unscored",
+     "parameters": {
+      "Barrel radius": "400 mm"
+     },
+     "objectives": {},
+     "limits": [],
+     "time": null,
+     "stages": {}
     }
    ]
   }

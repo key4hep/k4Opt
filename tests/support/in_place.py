@@ -1,6 +1,6 @@
 """The ``k4opt`` command in a process of its own that runs a study there, as a program that calls
-k4opt does, not from copies of its code (tests/unit/optimization/test_frozen_studies.py tests
-those): for tests that look at the process, its workers and what a fake stack was told."""
+k4opt does, not from copies of its code (tests/unit/run/test_copies.py tests those): for tests that
+look at the process, its workers and what a fake stack was told."""
 
 from __future__ import annotations
 

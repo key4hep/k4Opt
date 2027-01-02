@@ -4,20 +4,17 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from k4opt.problem import ProblemConfigError, parse_problem, read_problem
-from k4opt.problem.candidate import configure, validate_candidate
-from k4opt.problem.domains import check_domains, domain_of
-from k4opt.problem.models import Stage, StageDestination
-from k4opt.problem.plan import Kind, judged_plan, rejecting
-from k4opt.problem.statistics import stage_seed
+from k4opt.execution.candidate import configure, validate_candidate
+from k4opt.execution.spec import Stage, StageDestination
+from k4opt.execution.statistics import stage_seed
+from k4opt.execution.tasks import Kind, judged_plan, rejecting
+from k4opt.problem import ProblemConfigError, parse_problem
 from tests.support.problems import GAMMA, statistics, two_samples
 
-EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "workspace" / "problems"
 CLD = {
     "executor": "k4run",
     "directory": "$CLDCONFIG/share/CLDConfig",
@@ -54,7 +51,7 @@ def test_a_reconstruction_reads_the_simulation_and_keeps_its_options(reco: dict[
     assert parse_problem(problem.to_dict()) == problem
 
 
-def test_a_reconstruction_is_seeded_from_the_study_and_a_replicate_derives_another(
+def test_a_reconstruction_is_seeded_from_the_study(
     reco: dict[str, Any],
 ) -> None:
     problem = parse_problem(reco)
@@ -69,10 +66,6 @@ def test_a_reconstruction_is_seeded_from_the_study_and_a_replicate_derives_anoth
     assert stages["simulation"].seed == stage_seed(42, GAMMA, "simulation")
     assert stages["reconstruction"].to_dict()["seed"] == stages["reconstruction"].seed
     assert stages["reconstruction"].seed != stages["simulation"].seed
-    again = configure(problem, values, given, 1).samples["gamma"].stages  # new random numbers too
-    assert again["reconstruction"].seed == stage_seed(42, GAMMA, "reconstruction", 1)
-    assert again["simulation"].seed == stage_seed(42, GAMMA, "simulation", 1)
-    assert again["reconstruction"].seed != stages["reconstruction"].seed
 
 
 def test_a_parameter_cannot_set_the_seed_the_reconstruction_has(reco: dict[str, Any]) -> None:
@@ -203,36 +196,6 @@ def test_a_parameter_sets_a_key_of_a_map_of_the_job(reco: dict[str, Any]) -> Non
     }
     problem = parse_problem(reco)
     assert problem.parameters[1].targets == (StageDestination("reconstruction", key, ("gamma",)),)
-
-
-def test_the_reconstruction_example_parses() -> None:
-    path = EXAMPLES / "cld-ecal-pi0-reco.yaml"
-    problem = read_problem(path)
-    stage = problem.samples["pi0_50gev"].stages["reconstruction"]
-    assert stage.options["geometry"] == "compactFile"
-    assert [e.stage for e in problem.evaluators] == ["reconstruction", None]
-
-
-def test_a_flag_cannot_be_switched_off_so_a_boolean_parameter_is_refused_at_false(
-    reco: dict[str, Any],
-) -> None:
-    del reco["samples"]["gamma"]["reconstruction"]["truthTracking"]
-    reco["parameters"]["truth"] = {
-        "type": "categorical",
-        "choices": [True, False],
-        "targets": {"reconstruction": "truthTracking"},
-    }
-    problem = parse_problem(reco)  # a value that exists: whether a study may search it is checked
-    (truth,) = (p for p in problem.parameters if p.name == "truth")
-    with pytest.raises(
-        ProblemConfigError,
-        match=re.escape(
-            "parameters.truth: at its value False, samples.gamma.reconstruction.truthTracking: "
-            "false cannot be passed"
-        ),
-    ):
-        check_domains(problem, {"truth": domain_of(truth, {}, "optimization.parameters.truth")})
-    check_domains(problem, {"truth": domain_of(truth, {"values": [True]}, "truth")})
 
 
 def test_a_reconstruction_rejects_candidates_only_where_a_parameter_sets_its_arguments(

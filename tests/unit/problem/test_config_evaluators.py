@@ -12,19 +12,12 @@ from typing import Any
 
 import pytest
 
+from k4opt.execution.tasks import Kind, evaluator_task, judged_plan, varied
 from k4opt.problem import ProblemConfigError, Reference, parse_problem
-from k4opt.problem.config import objectives_of
-from k4opt.problem.plan import Kind, evaluator_task, judged_plan, varied
 from tests.support.problems import two_samples
 
 Write = Callable[..., Path]
-EXAMPLE = (
-    Path(__file__).resolve().parents[3]
-    / "examples"
-    / "workspace"
-    / "problems"
-    / "cld-ecal-granularity.yaml"
-)
+EXAMPLE = Path(__file__).parents[2] / "fixtures" / "problem" / "cld.yaml"
 
 
 @pytest.fixture
@@ -120,8 +113,6 @@ def test_a_role_reads_evaluations_and_stages_of_samples(doc: dict[str, Any]) -> 
         {"sample": "gamma", "evaluator": SHOWER}
     ]
     assert parse_problem(problem.to_dict()) == problem
-    raw = [{"evaluator": "sep", "metric": "rejection", "direction": "maximize"}]
-    assert objectives_of(problem, raw)[0].label == "sep/rejection"
 
 
 def test_a_sample_only_a_role_reads_is_used(doc: dict[str, Any]) -> None:

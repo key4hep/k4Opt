@@ -244,7 +244,7 @@ def test_the_command_crosses_into_the_container_once_and_tells_what_was_resolved
     profile = Profile("p", "local", container=("apptainer", "exec", "i.sif"))
     container = ("/usr/bin/apptainer", "exec", "i.sif")
     file = _entry.write_entry(profile, container, ("/study.yaml", "ab" * 32), tmp_path)
-    given = ["evaluate", "/study.yaml", "--on=p"]
+    given = ["run", "/study.yaml", "--on=p"]
     command = _entry.entry_command(
         file, container, ("source /stack/setup.sh",), tmp_path, tmp_path, given, "Key4hep nightly"
     )
@@ -257,7 +257,7 @@ def test_the_command_crosses_into_the_container_once_and_tells_what_was_resolved
     assert entry["container"] == ["/usr/bin/apptainer", "exec", "i.sif"]
     assert entry["study"] == ["/study.yaml", "ab" * 32]
     assert command[-6:-3] == [str(_entry.CHECK), "container", "Key4hep nightly"]
-    assert command[-3:] == ["evaluate", "/study.yaml", "--on=p"]
+    assert command[-3:] == ["run", "/study.yaml", "--on=p"]
 
 
 # --- the k4opt that entered
@@ -676,7 +676,7 @@ def test_a_study_that_may_have_htcondor_jobs_left_is_resumed_in_a_container_with
 
     monkeypatch.setattr(_entry, "enter", enter)
     with pytest.raises(SystemExit):
-        placed(_args(study, output=str(output), resume=True, command="optimize"), "inline")
+        placed(_args(study, output=str(output), resume=True, command="run"), "inline")
     assert entered == [[{"kind": "htcondor"}]]  # the relay removes them, through the host
 
 
@@ -876,8 +876,9 @@ def _resume(output: Path) -> None:
     from k4opt.cli import build_parser
     from k4opt.execution.cli import placed
 
-    given = ["optimize", "study.yaml", "--on=el9", "--resume", f"--output={output}"]
-    placed(build_parser().parse_args(given), "inline")
+    args = build_parser().parse_args(["run", "study.yaml", "--on=el9", f"--output={output}"])
+    args.resume = True  # as the command finds, by what is in the output
+    placed(args, "inline")
 
 
 def test_who_can_read_on_afs_is_asked_before_the_container_which_may_have_no_fs(
@@ -1254,7 +1255,7 @@ def test_a_home_of_the_container_s_own_is_not_judged_by_the_machine_s(
     profile = Profile("hpc", "slurm", jobs=1, environment=lines, container=(str(runtime),))
     args = _args(tmp_path / "study.yaml", output=str(tmp_path / "o"))
     with pytest.raises(StartedError):
-        _entry.enter(profile, args, ["optimize"], io.StringIO(), None, [])
+        _entry.enter(profile, args, ["run"], io.StringIO(), None, [])
 
 
 def test_a_native_htcondor_profile_finds_its_python_before_its_software_is_set_up(
@@ -1279,7 +1280,7 @@ def test_a_native_htcondor_profile_finds_its_python_before_its_software_is_set_u
         _entry.enter(
             profile,
             _args(tmp_path / "study.yaml", output=str(tmp_path / "o")),
-            ["optimize"],
+            ["run"],
             io.StringIO(),
             None,
             [],

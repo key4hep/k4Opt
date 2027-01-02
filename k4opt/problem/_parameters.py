@@ -7,13 +7,12 @@ what the value goes to there: ``geometry`` to attributes of the geometry, a stag
 (``simulation``) to options of that stage or to values in its files (``{file, xpath}``: an XML file
 of the directory the stage runs a private copy of), ``evaluators`` to settings of evaluator
 bindings, each one target or a list of them. Each is read into one destination
-(:data:`~k4opt.problem.models.Destination`), whichever form the document writes it in. The second
+(:data:`~k4opt.execution.spec.Destination`), whichever form the document writes it in. The second
 phase, once the samples and evaluators are known, resolves each destination against them (the
 samples a stage target leaves to the problem, the stage and evaluator binding each names, an
 executor that lets a parameter set a value in its files),
 refuses a destination set twice or also written by the problem, and checks that the parameter's
-values can be written where it sends them. What a study searches of it (its domain) is checked
-when the study is read (:func:`k4opt.problem.domains.check_domains`). What the executors of the
+values can be written where it sends them. What the executors of the
 stages say of the values (a positive energy, a known option) is checked with the samples
 (:func:`k4opt.problem._samples._check_options`). Where a value in a file is, whether the file
 exists and holds it once, needs the directory, which the session that runs the stage finds
@@ -28,6 +27,21 @@ from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from k4opt.errors import XmlError
+from k4opt.execution.candidate import EXPRESSION_UNITS, validate_value
+from k4opt.execution.spec import (
+    STAGE_KEYS,
+    Destination,
+    EvaluatorSpec,
+    FileDestination,
+    GeometryDestination,
+    Number,
+    Parameter,
+    ParameterKind,
+    Sample,
+    SettingDestination,
+    StageDestination,
+)
+from k4opt.execution.stages import STAGE_TYPES, executors
 from k4opt.geometry import InvalidTargetError, parse_reference
 from k4opt.problem._fields import (
     _choice,
@@ -43,28 +57,13 @@ from k4opt.problem._fields import (
 )
 from k4opt.problem._samples import _Place
 from k4opt.problem._scans import expanded, written_name
-from k4opt.problem.candidate import EXPRESSION_UNITS, validate_value
 from k4opt.problem.errors import CandidateError
-from k4opt.problem.models import (
-    STAGE_KEYS,
-    Destination,
-    EvaluatorSpec,
-    FileDestination,
-    GeometryDestination,
-    Number,
-    Parameter,
-    ParameterKind,
-    Sample,
-    SettingDestination,
-    StageDestination,
-)
-from k4opt.problem.stages import STAGE_TYPES, executors
 from k4opt.program import ProgramError, Settable
 from k4opt.xmlio import check_file, check_text, check_xpath
 
 _KINDS = ("continuous", "integer", "categorical")
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
-_KEYS = ("title", "type", "choices", "unit", "default", "targets")
+_KEYS = ("title", "type", "choices", "open", "unit", "default", "targets")
 # the kinds of target, each the key of ``targets`` that names it: the stage types in between
 _TARGETS = ("geometry", *STAGE_TYPES, "evaluators")
 
@@ -110,13 +109,12 @@ class _Declared:
     title: str | None
     default: str | bool | Number | None = None
     geometry_default: bool = False
+    open: bool = False
 
 
 def _parameters(raw: object) -> list[_Declared]:
     """The ``parameters`` mapping in the document's order, each read on its own."""
     m = _mapping(raw, "parameters", tuple(raw) if isinstance(raw, Mapping) else ())
-    if not m:
-        raise _fail("parameters", "must name at least one parameter")
     declared = []
     for name, value in m.items():
         if not _NAME.fullmatch(name):
@@ -141,15 +139,20 @@ def _parameter(name: str, raw: object, path: str) -> _Declared:
         if "choices" not in m:
             raise _fail(path, "categorical parameter needs 'choices': the values that exist")
         choices = _choices(m["choices"], f"{path}.choices")
-        declared = _Declared(name, kind, choices, None, targets, title)
+        is_open = m.get("open", False)
+        if not isinstance(is_open, bool):
+            raise _fail(f"{path}.open", f"must be true or false, got {_show(is_open)}")
+        declared = _Declared(name, kind, choices, None, targets, title, open=is_open)
     else:
+        if "open" in m:
+            raise _fail(path, "'open' is for a categorical parameter")
         if "choices" in m:
             raise _fail(
                 path,
                 f"'choices' are the values a categorical parameter takes; "
                 f"{'an' if kind == 'integer' else 'a'} {kind} parameter takes any "
                 f"{'integer' if kind == 'integer' else 'number'}; "
-                "what a study searches of it is the study's (optimization.parameters)",
+                "what a study searches of it is the study's (optimize: parameters)",
             )
         declared = _Declared(name, kind, None, unit, targets, title)
     if "default" not in m:
@@ -336,6 +339,7 @@ def _destinations(
                 item.title,
                 item.default,
                 item.geometry_default,
+                item.open,
             )
         )
     return tuple(parameters)
@@ -438,7 +442,7 @@ def _file(
 ) -> FileDestination:
     """A value in a file of a stage, with its samples: those it lists, or the problem's only one.
     Each must run the stage by an executor that lets a parameter set a value in its files
-    (:attr:`~k4opt.problem.stages.Executor.editable`), and the parameter's values must be
+    (:attr:`~k4opt.execution.stages.Executor.editable`), and the parameter's values must be
     writable there as text (:func:`_check_text_value`). Whether the file holds the value is the
     session's to find, which has the directory."""
     form = f"{{file: {draft.file}, xpath: ..., samples: [...]}}"
@@ -570,8 +574,7 @@ def _check_exact(item: _Declared, path: str) -> None:
     """Every number the problem gives of the parameter (its choices, its default) is a double
     exactly: a destination reads its value as text that DD4hep or Geant4 evaluates as a double,
     and the record says that text, so a value the tool would round is refused rather than
-    recorded as something it never used. A study's domain is checked so when the study is read
-    (:func:`k4opt.problem.domains.check_domains`), and each candidate's value when it is
+    recorded as something it never used. Each candidate's value is checked so when it is
     configured."""
     reason = "is written as text the destination reads as a double, which cannot hold"
     numbers = [c for c in item.choices or () if _is_number(c)]

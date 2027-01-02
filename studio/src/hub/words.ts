@@ -13,7 +13,7 @@ export const KINDS: Record<Kind, { one: string; many: string; about: string }> =
     about: "What can vary in a detector, and how it is measured",
   },
   samples: { one: "Samples", many: "Samples", about: "Particles to simulate" },
-  evaluator: { one: "Evaluator", many: "Evaluators", about: "Measurements of a design" },
+  evaluator: { one: "Measurement", many: "Measurements", about: "Classes that measure a design" },
 };
 
 const distinct = <T>(items: T[]) => [...new Set(items)];
@@ -112,11 +112,20 @@ export function samplesOf(hub: Hub, problem: Problem, binding?: Binding): Sample
   return hub.samples.filter(({ key }) => keys.includes(key));
 }
 
-/** `2,000 events each`, or how many there are in all where the samples differ. */
-export function eventsText(events: Map<string, number>): string {
-  const counts = distinct([...events.values()]);
+/** `2,000`, `2,000 per sample`, or how many there are in all where the samples differ; a sample
+ * read from files without a count reads all of their events. */
+export function eventsText(events: Map<string, number | null>): string {
+  const all = "all events of its files";
+  if ([...events.values()].includes(null)) {
+    if (events.size === 1) return all;
+    return [...events]
+      .map(([name, n]) => `${name}: ${n === null ? all : n.toLocaleString("en-US")}`)
+      .join(", ");
+  }
+  const counted = [...events.values()].filter((n) => n !== null);
+  const counts = distinct(counted);
   const [first = 0] = counts;
-  const total = [...events.values()].reduce((sum, n) => sum + n, 0);
+  const total = counted.reduce((sum, n) => sum + n, 0);
   if (events.size === 0) return "none";
   if (events.size === 1) return first.toLocaleString("en-US");
   return counts.length === 1

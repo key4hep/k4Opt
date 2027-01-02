@@ -100,6 +100,21 @@ def git_toplevel(path: Path) -> Path | None:
     return Path(os.path.realpath(top.strip()))
 
 
+def unignored(directory: Path) -> list[str]:
+    """What git does not ignore in ``directory``, by the names there; none if it ignores all, or is
+    not there."""
+    listed = _git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], directory)
+    return [name for name in (listed or "").split("\0") if name]
+
+
+def ignored_in(directory: Path) -> list[str]:
+    """What git ignores in ``directory``, by the names there, a directory ending in ``/``."""
+    listed = _git(
+        ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], directory
+    )
+    return [name for name in (listed or "").split("\0") if name]
+
+
 @dataclass(frozen=True, slots=True)
 class Checkout:
     """What git said of a directory before it was copied, for the files of the copy, which is no
@@ -158,11 +173,6 @@ def original(path: str) -> str:
         if real == copy or real.startswith(f"{copy}/"):
             return said + real.removeprefix(copy)
     return path
-
-
-def in_copy(path: str | os.PathLike[str]) -> bool:
-    """Whether ``path`` lies in a copy (:func:`copied`), which holds the files beside it too."""
-    return _copy_of(Path(path)) is not None
 
 
 def checkout_of(folder: Path, names: Iterable[str]) -> Checkout | None:
@@ -442,9 +452,12 @@ def code_fingerprint() -> str:
     return _digest(_own_sources())
 
 
-NO_STAGE_CODE = ("hub", "init", "optimization", "publication", "visualization")
-"""The components that nothing which runs a stage imports: they say which candidates are evaluated
-and what is made of the results. A new component counts as code of the stages until it is here."""
+NO_STAGE_CODE = ("hub", "init", "measurement", "plan", "problem", "run", "strategy", "study")
+"""The components that nothing which runs a stage imports (measurement only the modules that bind
+and call its classes for evaluations): they read a study, say which candidates are evaluated,
+measure them and say what is made of the results, and reach a stage only through what the problem
+document says of it, which its signature holds. A new component counts as code of the stages until
+it is here."""
 
 
 def stage_fingerprint() -> str:

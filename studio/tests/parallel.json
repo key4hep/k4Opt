@@ -18,14 +18,14 @@
     ]
    },
    {
-    "label": "Angular residual [mrad]",
+    "label": "ecal_barrel.angular_residual [mrad]",
     "values": [
      0.9504594229470124,
      1.3923874445788944
     ]
    },
    {
-    "label": "Fired cells",
+    "label": "ecal_barrel.fired_cells",
     "values": [
      333.219512195122,
      154.8780487804878
@@ -152,7 +152,7 @@
     ]
    },
    {
-    "label": "π⁰ photons resolved",
+    "label": "pi0.resolved",
     "values": [
      0.10625,
      0.13125,
@@ -169,7 +169,7 @@
     ]
    },
    {
-    "label": "Readout channels",
+    "label": "ecal_barrel.channels",
     "values": [
      382138303.8344166,
      382138303.8344166,

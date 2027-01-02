@@ -14,7 +14,7 @@ import pytest
 
 from k4opt import event_files, hashing, xrootd
 from k4opt.event_files import EventFile, EventFilesError, copy_events, find, listed, parts
-from k4opt.problem.stages import executors
+from k4opt.execution.stages import executors
 from k4opt.program import ProgramError
 from tests.support import stack
 
@@ -97,8 +97,8 @@ def test_a_pattern_stands_for_its_files_in_the_order_of_their_names(tmp_path: Pa
             listed([wrong], lambda text: tmp_path / text)
 
 
-def test_the_replicates_of_a_dataset_read_each_event_once() -> None:
-    # three files of 40,000 events, 30,000 for each candidate: two replicates, then a check
+def test_the_events_of_a_dataset_are_read_from_the_first_one_asked_for() -> None:
+    # three files of 40,000 events, 30,000 at a time from where each slice starts
     files = [EventFile(Path(f"zbb_{i}.root"), 40_000) for i in range(3)]
     assert parts(files, 0, 30_000) == [(0, 0, 30_000)]
     assert parts(files, 30_000, 30_000) == [(0, 30_000, 40_000), (1, 0, 20_000)]

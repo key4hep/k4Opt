@@ -8,6 +8,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from typing import Any
 import pytest
 
 from k4opt import program
-from k4opt.evaluation import EvaluationFailed, ReaderUnavailable
+from k4opt.errors import EvaluationFailed, ReaderUnavailable
 from k4opt.execution import EvaluationSession, RunOutcome, _files, _stages, _work, _worker
 from k4opt.execution.errors import (
     EnvironmentLossError,
@@ -28,11 +29,11 @@ from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated
+from tests.support.specs import open_spec
 from tests.support.tracing import needs_tracing
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
-    classes_of,
     probe,
     verified,
     write_problem,
@@ -52,9 +53,7 @@ def session(
     stack.install(monkeypatch)
     probe(monkeypatch)
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
-    with EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], observe="none"
-    ) as opened:
+    with open_spec(problem, judgings=[GAMMA_CELLS], observe="none") as opened:
         yield opened
 
 
@@ -197,7 +196,7 @@ def test_an_evaluator_whose_directory_cannot_be_made_is_never_called_and_fails_n
         ({"raise": "no hits in the barrel"}, "no hits", False),
         ({"errno": errno.ENOENT}, "No such file", False),
         ({"errno": errno.EACCES}, "Permission denied", False),
-        ({"errno": errno.ESTALE}, r"the machine failed its evaluator: Stale .*cells\.csv", True),
+        ({"errno": errno.ESTALE}, r"the machine failed its measurement: Stale .*cells\.csv", True),
         ({"errno": errno.ENOSPC}, "No space left", True),
     ],
 )
@@ -213,14 +212,14 @@ def test_an_error_of_an_evaluators_own_stays_its_own_and_one_of_the_machine_is_l
     stack.install(monkeypatch)
     probe(monkeypatch, p=told)
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
-    with (
-        EvaluationSession.open(
-            problem, classes_of(problem), judgings=[GAMMA_CELLS], observe="none"
-        ) as opened,
-        pytest.raises(Exception, match=says) as raised,
-    ):
-        evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
-    assert isinstance(raised.value, LostError) is lost
+    with open_spec(problem, judgings=[GAMMA_CELLS], observe="none") as opened:
+        if lost:
+            with pytest.raises(LostError, match=says):
+                evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
+            return
+        outcome = evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
+    failed = outcome.candidate.record("p").result
+    assert failed.status == "failed" and re.search(says, failed.message or "")
 
 
 # --- a program that never ran, behind something that ended in its place ---
@@ -382,8 +381,6 @@ def unread(error: BaseException | None = None) -> EvaluationFailed:
     ("where", "name"),
     [
         (_stages, "count_events"),  # the simulation's own output, counted when it ended
-        (_work, "available_collections"),  # the collections an evaluator declares, listed
-        (_work, "collection_types"),
     ],
 )
 def test_an_edm4hep_file_the_filesystem_cannot_give_is_lost_never_failed(
@@ -419,9 +416,8 @@ def test_an_edm4hep_file_read_at_the_second_look_is_no_failure(
     # the reader failed once, and the filesystem gives the file's bytes: looked into again, it
     # reads, and the candidate is evaluated as if nothing had happened
     counted = once(monkeypatch, _stages, "count_events", unread())
-    listed = once(monkeypatch, _work, "available_collections", unread())
     outcome = evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
-    assert counted and listed
+    assert counted
     assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "valid"
 
 
@@ -443,17 +439,6 @@ def test_an_edm4hep_file_no_reader_reads_though_its_bytes_are_there_fails_its_ta
         if stage["status"] == "failed"
     ]
     assert failed and all("cannot read events.edm4hep.root" in s["message"] for s in failed)
-
-
-def test_a_file_whose_bytes_are_others_than_its_task_made_is_lost_never_failed(
-    tmp_path: Path, session: EvaluationSession, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # the stat still vouches for the file, and it reads as other bytes: the filesystem's doing
-    once(monkeypatch, _work, "available_collections", unread())
-    monkeypatch.setattr(_files, "read_sha256", lambda path: "0" * 64)
-    with pytest.raises(InfrastructureLossError, match="reads as other bytes than its task made"):
-        evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
-    assert not (tmp_path / "a" / SUMMARY_NAME).exists()
 
 
 # --- around an evaluator's call: the files it reads, its log, what it returned ---
@@ -481,8 +466,9 @@ def test_files_an_evaluation_reads_that_cannot_be_checked_are_lost_never_changed
 def test_an_artifact_the_filesystem_cannot_read_is_lost_and_one_not_there_breaks_the_contract(
     tmp_path: Path,
 ) -> None:
-    from k4opt.evaluation import EvaluationContractError, EvaluationResult
-    from k4opt.problem.plan import evaluator_task
+    from k4opt.errors import EvaluationContractError
+    from k4opt.execution.results import EvaluationResult
+    from k4opt.execution.tasks import evaluator_task
 
     task = evaluator_task("plot", "gamma")
     path = tmp_path / "histogram.json"
@@ -569,32 +555,6 @@ def test_a_file_of_a_workspace_reached_through_a_link_is_never_named_absolute_fo
         _files.portable(real / "made.root", alias)
 
 
-def test_an_evaluator_s_data_directory_the_filesystem_cannot_look_at_is_no_file_in_its_place(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # it was named as a file, so the files the stages read "changed": the candidate's trial
-    # ended for good, where nothing is known to have changed
-    from types import SimpleNamespace
-
-    from k4opt.execution import _session
-
-    data = tmp_path / "data"
-    data.mkdir()
-    (data / "table.txt").write_text("1\n")
-    binding: Any = SimpleNamespace(contexts={}, targets={}, data={"cells": {"table": data}})
-    assert set(_session._named(binding, {})) == {"evaluators.cells.settings.table/table.txt"}
-    stat = os.stat
-
-    def failing(path: Any, *args: Any, **more: Any) -> Any:
-        if os.fspath(path) == str(data):
-            raise OSError(errno.ESTALE, "Stale file handle", os.fspath(path))
-        return stat(path, *args, **more)
-
-    monkeypatch.setattr(os, "stat", failing)
-    with pytest.raises(OSError, match="Stale file handle"):
-        _session._named(binding, {})
-
-
 def failing_twice(
     monkeypatch: pytest.MonkeyPatch, where: Any, name: str, *errors: Exception
 ) -> list[int]:
@@ -613,7 +573,7 @@ def failing_twice(
 
 @pytest.mark.parametrize(
     ("where", "name"),
-    [(_stages, "count_events"), (_work, "available_collections"), (_work, "collection_types")],
+    [(_stages, "count_events")],
 )
 def test_the_second_look_into_an_edm4hep_file_is_classified_as_the_first(
     tmp_path: Path,
@@ -634,7 +594,7 @@ def test_the_second_look_into_an_edm4hep_file_is_classified_as_the_first(
 
 @pytest.mark.parametrize(
     ("where", "name"),
-    [(_stages, "count_events"), (_work, "available_collections"), (_work, "collection_types")],
+    [(_stages, "count_events")],
 )
 @pytest.mark.parametrize("look", [1, 2])
 def test_an_edm4hep_reader_that_cannot_be_loaded_is_the_environment_s_never_a_failure(
@@ -666,21 +626,13 @@ def test_an_evaluator_whose_reader_cannot_be_loaded_is_lost_never_failed(
     def unavailable(path: Path) -> Any:
         raise ReaderUnavailable("podio is not available (is the Key4hep environment set up?)")
 
-    from k4opt.evaluation import edm4hep
+    from k4opt import edm4hep
 
-    with EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], observe="none"
-    ) as opened:
-        # k4opt's own looks pass (the stage's count, the collections listed): only the
-        # evaluator's read, inside its evaluate(), finds no reader
+    with open_spec(problem, judgings=[GAMMA_CELLS], observe="none") as opened:
+        # k4opt's own look passes (the stage's count): only the measurement's read finds no
+        # reader
         monkeypatch.setattr(edm4hep, "_frames", unavailable)
         monkeypatch.setattr(_stages, "count_events", lambda path: 3)
-        monkeypatch.setattr(_work, "available_collections", lambda path: ("ECalBarrelCollection",))
-        monkeypatch.setattr(
-            _work,
-            "collection_types",
-            lambda path, names: dict.fromkeys(names, "edm4hep::SimCalorimeterHit"),
-        )
         with pytest.raises(EnvironmentLossError, match="podio is not available"):
             evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
     assert not (tmp_path / "a" / SUMMARY_NAME).exists()
@@ -709,23 +661,15 @@ def reading(
     tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[EvaluationSession, Any]]:
     """A session whose stages and k4opt's own looks into their files pass, and a function that
-    has the EDM4hep reader fail the evaluator's own read, inside its ``evaluate()``, with what
+    has the EDM4hep reader fail the evaluator's own read, inside its ``measure()``, with what
     it is given."""
     stack.install(monkeypatch)
     probe(monkeypatch)
     problem = write_problem(tmp_path / "probe.yaml", doc, ("p",))
-    from k4opt.evaluation import edm4hep
+    from k4opt import edm4hep
 
-    with EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], observe="none"
-    ) as opened:
+    with open_spec(problem, judgings=[GAMMA_CELLS], observe="none") as opened:
         monkeypatch.setattr(_stages, "count_events", lambda path: 3)
-        monkeypatch.setattr(_work, "available_collections", lambda path: ("ECalBarrelCollection",))
-        monkeypatch.setattr(
-            _work,
-            "collection_types",
-            lambda path, names: dict.fromkeys(names, "edm4hep::SimCalorimeterHit"),
-        )
 
         def failing(error: BaseException) -> None:
             monkeypatch.setattr(edm4hep, "_frames", lambda path: _Unreadable(error))
@@ -786,7 +730,7 @@ def test_an_evaluator_that_made_its_own_verdict_of_a_reader_the_filesystem_faile
     # caught and raised again as the evaluator's own failure (or invalid result), from or while
     # handling the reader's: the filesystem failed it all the same. Without the reader in its
     # chain, a verdict is the evaluator's own
-    from k4opt.evaluation import EvaluationInvalid, FileUnread
+    from k4opt.errors import FileUnread
 
     path = tmp_path / "events.edm4hep.root"
     path.write_bytes(b"made")
@@ -798,7 +742,7 @@ def test_an_evaluator_that_made_its_own_verdict_of_a_reader_the_filesystem_faile
         return unread
 
     eio = OSError(errno.EIO, "Input/output error")
-    for verdict in (EvaluationFailed, EvaluationInvalid):
+    for verdict in (EvaluationFailed,):
         own = verdict("no usable events")
         own.__cause__ = reader(eio)  # raise ... from exc
         with pytest.raises(InfrastructureLossError, match="Input/output error"):
@@ -841,7 +785,7 @@ def test_an_evaluator_that_made_its_own_verdict_of_a_reader_the_filesystem_faile
 def test_a_file_unread_keeps_its_path_where_it_is_sent() -> None:
     import pickle
 
-    from k4opt.evaluation import FileUnread
+    from k4opt.errors import FileUnread
 
     sent = pickle.loads(pickle.dumps(FileUnread("cannot read x", Path("/data/x.root"))))
     assert isinstance(sent, EvaluationFailed) and sent.path == Path("/data/x.root")
@@ -1154,8 +1098,9 @@ def test_an_artifact_whose_path_the_filesystem_cannot_resolve_is_lost(
     # the evaluator returned an artifact, a link that leads out of its directory; where it
     # leads cannot be looked at now. Resolved leniently, the failure said nothing: the link was
     # taken for the file, hashed and accepted. Resolved strictly, it is the filesystem's failure
-    from k4opt.evaluation import EvaluationContractError, EvaluationResult
-    from k4opt.problem.plan import evaluator_task
+    from k4opt.errors import EvaluationContractError
+    from k4opt.execution.results import EvaluationResult
+    from k4opt.execution.tasks import evaluator_task
 
     task = evaluator_task("plot", "gamma")
     workdir, outside = tmp_path / "work", tmp_path / "outside.json"

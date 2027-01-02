@@ -33,7 +33,7 @@ from k4opt.execution._instances import _Bound
 from k4opt.execution._tasks import Observations, SessionContext, TaskOutcome, TaskSpec, Workspace
 from k4opt.execution._work import execute_task
 from k4opt.execution.errors import ResourceLossError
-from k4opt.problem.plan import Kind, TaskId
+from k4opt.execution.tasks import Kind, TaskId
 
 
 @dataclass(frozen=True, slots=True)
