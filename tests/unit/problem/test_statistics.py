@@ -15,13 +15,11 @@ import pytest
 
 from k4opt.frozen import thaw
 from k4opt.problem import ProblemConfigError, Statistics, parse_problem
-from k4opt.problem.candidate import configure, unseeded, validate_candidate
+from k4opt.problem.candidate import configure, validate_candidate
 from k4opt.problem.models import Sample, Stage
 from k4opt.problem.statistics import (
-    REPLICATES,
+    SEEDS,
     check_statistics,
-    first_event,
-    fixed_events,
     probing,
     stage_seed,
 )
@@ -79,7 +77,7 @@ def test_a_sample_read_from_files_takes_events_and_no_seed() -> None:
         check_statistics(given, Statistics(42, {"gamma": 3}))
 
 
-def test_a_generation_file_alone_takes_no_events_and_has_no_replicates() -> None:
+def test_a_generation_file_alone_takes_no_events() -> None:
     doc = measured(document())
     doc["samples"]["gamma"] = {"generation": {"file": "zh.hepmc"}}
     doc["evaluators"]["calo.single_particle_shower"]["stage"] = "generation"  # type: ignore[index]
@@ -87,7 +85,6 @@ def test_a_generation_file_alone_takes_no_events_and_has_no_replicates() -> None
     check_statistics(given, Statistics())
     with pytest.raises(ProblemConfigError, match=r"events\.gamma: the sample simulates no events"):
         check_statistics(given, Statistics(None, {"gamma": 3}))
-    assert "samples.gamma simulates no events" in str(fixed_events(given))
 
 
 @pytest.mark.parametrize("data", [None, {}, {"seed": 1}, {"seed": 1, "events": []}, [1, 2]])
@@ -116,12 +113,6 @@ def test_each_stage_is_given_the_events_and_its_own_seed_of_the_study_s() -> Non
     assert len(seeds) == 3
     # nothing of the problem changes: its stages hold no statistics
     assert given.samples["gamma"].stages["simulation"].seed is None
-    # a stage a caller supplies has no seed k4opt made it with
-    configuration = configure(given, values, statistics)
-    supplied = unseeded(configuration, {("gamma", "simulation")})
-    assert supplied.samples["gamma"].stages["simulation"].seed is None
-    assert supplied.samples["gamma"].stages["simulation"].events == 10
-    assert supplied.samples["pion"] == configuration.samples["pion"]
 
 
 def test_statistics_that_do_not_fit_are_refused_by_every_configuration() -> None:
@@ -135,13 +126,13 @@ def test_statistics_that_do_not_fit_are_refused_by_every_configuration() -> None
 
 def test_a_seed_is_the_same_in_every_process_and_lies_where_every_program_takes_it() -> None:
     seeds = [
-        stage_seed(seed, sample, "simulation", r)
+        stage_seed(seed, sample, stage)
         for seed in (0, 42)
         for sample in (GAMMA, PION)
-        for r in (0, 1, 2)
+        for stage in ("simulation", "reconstruction")
     ]
     assert len(set(seeds)) == len(seeds)
-    assert all(1 <= seed <= REPLICATES for seed in seeds)  # never 0, within 31 bits
+    assert all(1 <= seed <= SEEDS for seed in seeds)  # never 0, within 31 bits
     code = (
         "import json, sys; from k4opt.problem.models import Sample, Stage; "
         "from k4opt.problem.statistics import stage_seed; "
@@ -208,50 +199,6 @@ def test_the_candidates_that_vary_the_energy_of_the_gun_have_one_seed() -> None:
     ]
     assert made[0].stages["generation"] != made[1].stages["generation"]
     assert made[0].stages["simulation"] == made[1].stages["simulation"]
-
-
-def test_replicates_are_refused_where_another_seed_makes_no_new_events() -> None:
-    assert fixed_events(spec()) is None  # the gun inside ddsim: new events from every seed
-    hepmc = measured(document())
-    hepmc["samples"]["gamma"]["generation"] = {"file": "zh.hepmc"}
-    assert fixed_events(spec(hepmc)) is None  # others of the file
-    simulated = measured(document())
-    simulated["samples"]["gamma"] = {"simulation": {"files": "s.root"}}
-    assert fixed_events(spec(simulated)) is None  # others of the files
-    alone = document()
-    del alone["samples"]
-    alone["evaluators"] = {"geometry.cells": {}}
-    assert "makes no events" in str(fixed_events(spec(alone)))
-
-
-def test_samples_that_read_one_file_never_share_events_of_different_replicates() -> None:
-    doc = measured(document())
-    samples: dict[str, Any] = doc["samples"]  # type: ignore[assignment]
-    events = {"gamma": 100, "same": 200, "other": 300}
-    for name, file in zip(events, ("zh.hepmc", "./zh.hepmc", "ww.hepmc"), strict=True):
-        samples[name] = {**samples["gamma"], "generation": {"file": file}}
-    doc["evaluators"]["calo.single_particle_shower"]["samples"] = list(events)  # type: ignore[index]
-    given, statistics = spec(doc), Statistics(42, events)
-    starts = {name: [first_event(given, name, statistics, r) for r in range(3)] for name in events}
-    assert starts == {
-        "gamma": [None, 200, 400],  # after what replicate 0 of the other sample reads
-        "same": [None, 200, 400],
-        "other": [None, 300, 600],
-    }
-
-
-def test_the_replicates_of_samples_read_from_the_same_files_share_no_events() -> None:
-    doc = measured(document())
-    samples: dict[str, Any] = doc["samples"]  # type: ignore[assignment]
-    events = {"gamma": 100, "same": 200, "other": 300}
-    for name, files in zip(
-        events, ("z_*.root", ["./z_*.root"], ["z_*.root", "a.root"]), strict=True
-    ):
-        samples[name] = {"simulation": {"files": files}}
-    doc["evaluators"]["calo.single_particle_shower"]["samples"] = list(events)  # type: ignore[index]
-    given = spec(doc)
-    starts = {name: first_event(given, name, Statistics(None, events), 2) for name in events}
-    assert starts == {"gamma": 400, "same": 400, "other": 600}
 
 
 def test_a_dry_run_is_given_statistics_that_seed_every_stage_that_draws() -> None:

@@ -7,8 +7,8 @@ reads). Each task that is ready, when the scheduler (:mod:`k4opt.execution._sche
 slot, is described as plain data from the results of the tasks it reads
 (:mod:`k4opt.execution._describe`) and handed to a backend
 (:mod:`k4opt.execution._backends`); what it left behind becomes its result. A task whose needs did
-not all succeed is ``blocked`` and not run. Each ``valid`` result must carry the metrics the
-objectives and constraints name of it, and the artifacts its evaluator declares; every artifact
+not all succeed is ``blocked`` and not run. Each ``valid`` result must carry the metrics and
+the artifacts its evaluator declares; every artifact
 must be a file in the evaluation's own directory, and is hashed once, when the evaluation
 returns. A task whose input files changed since they were made fails. Once all its tasks ended,
 :func:`_finish_plan` makes the candidate's :class:`~k4opt.record.CandidateRecord`.
@@ -21,11 +21,9 @@ runs again as a new attempt, as many times as the backend's ``retries``; then th
 candidate, without a record, and whoever asked for it evaluates it again or not. A loss is never
 a result: the record of a task names the attempts lost before it (``lost``).
 
-Only the required tasks decide the candidate's status: the evaluations its objectives and
-constraints name, those of bindings marked ``required: true``, and what they read. Every other
-evaluation is a diagnostic: it runs, and its record is kept, but it neither fails the candidate
-nor makes it invalid, and a supplied stage only diagnostics read does not keep the record from
-representing the candidate.
+Only the required tasks decide the candidate's status: the evaluations of the evaluators its
+criteria require, and what they read. Every other evaluation is a diagnostic: it runs, and its
+record is kept, but it neither fails the candidate nor makes it invalid.
 """
 
 from __future__ import annotations
@@ -85,7 +83,7 @@ from k4opt.execution.errors import (
 )
 from k4opt.frozen import FrozenMap, Json
 from k4opt.hashing import Stat
-from k4opt.problem.plan import ATTEMPTS, Judging, Kind, Task, TaskId, represents_candidate
+from k4opt.problem.plan import ATTEMPTS, Judging, Kind, Task, TaskId
 from k4opt.problem.statistics import Statistics
 from k4opt.record.results import CandidateRecord, TaskResult
 from k4opt.record.signature import SIGNATURE
@@ -94,7 +92,7 @@ from k4opt.record.signature import SIGNATURE
 @dataclass(slots=True)
 class _Run:
     """One candidate under way, as its coordinator follows it: its workspace, what its preflight
-    prepared, its key, the files the caller supplied for its stages and how its geometry is made.
+    prepared, its key and how its geometry is made.
     ``started`` is when its evaluation began, its checks included; ``specs`` holds the
     description of each task handed out, ``results`` its results once all its tasks ended, and
     ``error`` what stopped it, if anything did. ``observed`` holds, by task, what is watched of
@@ -115,7 +113,6 @@ class _Run:
     workspace: Workspace
     prepared: _Prepared | None
     key: CandidateKey = ()
-    supplied: Mapping[TaskId, Path] = field(default_factory=dict)
     geometry: GeometryWork | None = None
     started: float = 0.0
     specs: dict[TaskId, TaskSpec] = field(default_factory=dict)
@@ -130,7 +127,6 @@ class _Run:
     signatures: dict[TaskId, Mapping[str, Json]] = field(default_factory=dict)
     # the request's: the events and seeds its stages were configured with
     statistics: Statistics = field(default_factory=Statistics)
-    replicate: int = 0  # the request's: the replicate of its seeds
     judging: Judging | None = None  # what it is evaluated for, as its preflight settled it
     relies: set[str] = field(default_factory=set)
     # the SHA-256 of the outcome of the attempt of each task that ended, until it is accepted
@@ -374,7 +370,6 @@ def _drive(
                 run.workspace,
                 scheduler.results(run.workspace.id),
                 run.observed,
-                supplied=run.supplied.get(task.id),
                 geometry=run.geometry,
                 attempt=attempt,
             )
@@ -915,7 +910,6 @@ def _finish_plan(run: _Run) -> CandidateRecord:
         plan,
         results,
         _since(run.started),
-        represents_candidate(plan),
         prepared.binding.warnings,
     )
 

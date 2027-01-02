@@ -32,6 +32,8 @@ def test_the_file_is_staged_beside_its_destination(
     monkeypatch.setattr(jsonio.os, "link", recording)
     jsonio.write_json(tmp_path / "result.json", {})
     assert [path.parent for path in staged] == [tmp_path]
+    assert [jsonio.staged_for(path.name) for path in staged] == ["result.json"]
+    assert jsonio.staged_for("result.json") is None
 
 
 def test_the_content_is_on_disk_before_it_is_published(
@@ -134,32 +136,6 @@ def test_a_failed_replacement_leaves_the_file_as_it_was(
         jsonio.replace(path, "new\n")
     assert path.read_text() == "old\n"
     assert list(tmp_path.iterdir()) == [path]
-
-
-@pytest.mark.parametrize(
-    ("code", "raised"),
-    [("EINVAL", False), ("ENOTSUP", False), ("ENOSYS", False), ("EIO", True), ("ENOSPC", True)],
-)
-def test_a_directory_sync_fails_only_for_what_may_not_be_durable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, raised: bool
-) -> None:
-    """A filesystem that cannot sync a directory at all loses nothing by it; an I/O error or a
-    full disk may have lost the entries, and is said."""
-    import errno
-
-    from k4opt import jsonio
-
-    def refused(descriptor: int) -> None:
-        raise OSError(getattr(errno, code), code)
-
-    monkeypatch.setattr(jsonio.os, "fsync", refused)
-    if raised:
-        with pytest.raises(OSError, match=code):
-            jsonio.sync_directory(tmp_path)
-    else:
-        jsonio.sync_directory(tmp_path)
-    with pytest.raises(FileNotFoundError):  # a directory that cannot be opened is no sync
-        jsonio.sync_directory(tmp_path / "missing")
 
 
 def test_a_link_that_answers_eio_is_decided_by_what_is_there(

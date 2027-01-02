@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import io
 import textwrap
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from k4opt.cli import main
 from k4opt.problem import EvaluatorSpec, ProblemConfigError, Reference, read_problem
-from k4opt.workspace import WorkspaceError
 
 PROBLEM = """
 schema_version: k4opt.problem/v1alpha1
@@ -89,7 +86,7 @@ def test_the_stage_is_that_of_the_events_the_class_reads(of: Of, code: str) -> N
 
 
 def test_a_class_that_reads_nothing_measures_the_candidate(of: Of) -> None:
-    it = of("class It(Evaluator):\n    n: int = 1", "required: true")
+    it = of("class It(Evaluator):\n    n: int = 1", "timeout: 5")
     assert (it.stage, it.samples) == (None, ())
     with pytest.raises(ProblemConfigError, match=r"finds no Events in the text.*remove samples"):
         of("class It(Evaluator):\n    n: int = 1")
@@ -114,7 +111,7 @@ def test_the_samples_of_an_input_need_no_stage(of: Of) -> None:
     said = "inputs: {energies: {samples: [a, b], stage: simulation}, size: {evaluator: size}}"
     assert of(unsaid, said).roles == it.roles
     with pytest.raises(ProblemConfigError, match="has the inputs energies, size; say what each"):
-        of(code, "required: true")
+        of(code, "timeout: 5")
 
 
 @pytest.mark.parametrize(
@@ -159,7 +156,7 @@ def test_a_file_of_another_workspace_is_refused_when_the_problem_is_read(
     file = tmp_path / "evaluators" / "it.py"
     file.rename(other / "it.py")
     file.symlink_to(other / "it.py")
-    with pytest.raises(WorkspaceError, match=r"evaluators/it\.py:It: .* belongs to the workspace"):
+    with pytest.raises(ProblemConfigError, match=r"it\.py:It: .* belongs to the workspace"):
         read_problem(tmp_path / "p.yaml")
 
 
@@ -174,13 +171,3 @@ def test_the_class_of_a_module_is_found_without_importing_it(
     (tmp_path / "p.yaml").write_text(text.replace("evaluators/it.py:It", "gone.away:It"))
     with pytest.raises(ProblemConfigError, match=r"no source file of the module gone\.away"):
         read_problem(tmp_path / "p.yaml")
-
-
-def test_what_problem_resolve_prints_says_that_a_class_reads_nothing(
-    of: Of, tmp_path: Path
-) -> None:
-    assert of("class It(Elsewhere):\n    pass", "stage: null").stage is None
-    out = io.StringIO()
-    assert main(["problem", "resolve", str(tmp_path / "p.yaml")], stdout=out) == 0
-    (tmp_path / "p.yaml").write_text(out.getvalue())
-    assert read_problem(tmp_path / "p.yaml").evaluators[1].stage is None

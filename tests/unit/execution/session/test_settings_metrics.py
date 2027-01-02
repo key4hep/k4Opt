@@ -1,24 +1,23 @@
-"""An evaluator may declare metrics whose names depend on its settings (``extra_metrics``): a study
-may then judge by them like by any declared metric, and the record says what each binding
-declared."""
+"""An evaluator may declare metrics whose names depend on its settings (``extra_metrics``): they are
+measured like any declared metric, and the record says what each binding declared."""
 
 from __future__ import annotations
 
 from collections import UserDict
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import pytest
 import yaml
 
-from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Evaluator, Setting
+from k4opt.evaluation import EvaluationContractError, EvaluationFailed, Evaluator
 from k4opt.execution import EvaluationSession
-from k4opt.problem.models import Domain
 from k4opt.record import CheckedRecord
 from tests.support import simulation
-from tests.support.evaluators import by_name, cell_count
+from tests.support.alone import evaluate_in
+from tests.support.evaluators import cell_count
 from tests.support.problems import statistics
-from tests.unit.execution.session.conftest import RADIUS, judged
+from tests.unit.execution.session.conftest import RADIUS
 
 
 def label(energy: float) -> str:
@@ -46,25 +45,14 @@ def with_binding(problem_file: Path, settings: dict[str, Any] | None = None) -> 
     return problem_file
 
 
-def objective(metric: str) -> dict[str, str]:
-    return {
-        "evaluator": "test.at_energies",
-        "metric": metric,
-        "direction": "minimize",
-    }
-
-
-def test_a_metric_the_settings_declare_can_be_an_objective(
+def test_a_metric_the_settings_declare_is_measured_in_its_unit(
     tmp_path: Path, problem_file: Path, fake: simulation.FakeDdsim
 ) -> None:
     path = with_binding(problem_file)
-    judging = judged(path, [objective("at_45p6gev")])
     with EvaluationSession.open(
-        path, {"test.cell_count": cell_count(), "test.at_energies": AtEnergies}, judgings=[judging]
+        path, {"test.cell_count": cell_count(), "test.at_energies": AtEnergies}
     ) as session:
-        outcome = session.evaluate(
-            {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec), judging=judging
-        )
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         CheckedRecord.from_summary(session.spec, dict(outcome.summary))  # the record holds up
     summary = outcome.summary
     assert summary["status"] == "valid"
@@ -85,33 +73,14 @@ def test_two_bindings_of_one_class_declare_the_metrics_of_their_own_settings(
     }
     problem_file.write_text(yaml.safe_dump(doc), encoding="utf-8")
     classes = {"test.cell_count": cell_count(), "low": AtEnergies, "high": AtEnergies}
-
-    def judge(binding: str) -> Any:
-        return judged(problem_file, [objective("at_20gev") | {"evaluator": binding}])
-
-    with pytest.raises(EvaluationContractError, match=r"'low' does not measure at_20gev"):
-        EvaluationSession.open(problem_file, classes, judgings=[judge("low")])
-    with EvaluationSession.open(problem_file, classes, judgings=[judge("high")]) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+    with EvaluationSession.open(problem_file, classes) as session:
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         CheckedRecord.from_summary(session.spec, dict(outcome.summary))
     declared = {
         binding: [m["metric"] for m in outcome.summary["implementations"][binding]["metrics"]]
         for binding in ("low", "high")
     }
     assert declared == {"low": ["total", "at_10gev"], "high": ["total", "at_20gev"]}
-
-
-def test_a_metric_the_settings_do_not_declare_is_refused(
-    problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    path = with_binding(problem_file)
-    judging = judged(path, [objective("at_99gev")])
-    with pytest.raises(EvaluationContractError, match=r"does not measure at_99gev"):
-        EvaluationSession.open(
-            path,
-            {"test.cell_count": cell_count(), "test.at_energies": AtEnergies},
-            judgings=[judging],
-        )
 
 
 def test_extra_metrics_may_not_declare_a_metric_again(
@@ -161,7 +130,7 @@ def test_a_mistake_in_extra_metrics_or_check_says_where_it_is(
         ) as session,
         pytest.raises(EvaluationContractError, match=said),
     ):
-        session.evaluate({RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "run", statistics(session.spec))
 
 
 class Length(Evaluator):
@@ -246,71 +215,7 @@ def test_a_parameter_may_set_what_extra_metrics_does_not_read(
     with EvaluationSession.open(
         path, {"test.cell_count": cell_count(), "test.at_energies": Scaled}
     ) as session:
-        outcome = session.evaluate(
-            {RADIUS: 450.0, "scale": 2.0}, tmp_path / "a", statistics(session.spec)
+        outcome = evaluate_in(
+            session, {RADIUS: 450.0, "scale": 2.0}, tmp_path / "a", statistics(session.spec)
         )
     assert outcome.summary["status"] == "valid"
-
-
-def test_a_study_that_would_go_beyond_a_limit_does_not_start(
-    problem_file: Path, fake: simulation.FakeDdsim
-) -> None:
-    class Limited(AtEnergies):
-        scale: float = Setting(unit="mm", above=0)
-
-    path = with_binding(problem_file)
-    doc = yaml.safe_load(path.read_text())
-    doc["parameters"]["scale"] = {
-        "type": "continuous",
-        "unit": "cm",
-        "targets": {"evaluators": {"test.at_energies": "scale"}},
-    }
-    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    classes = by_name(cell_count(), Limited)
-    said = (
-        r"parameters\.scale: the study tries 0\.0 cm, but of evaluator 'test\.at_energies' "
-        r"settings\.scale must be above 0 mm, got 0\.0"
-    )
-    with pytest.raises(EvaluationContractError, match=said):
-        EvaluationSession.open(path, classes, domains={"scale": Domain(range=(0.0, 2.0))})
-    EvaluationSession.open(path, classes, domains={"scale": Domain(range=(0.1, 2.0))}).close()
-
-
-def test_an_integer_range_must_hold_only_what_a_literal_lists(problem_file: Path) -> None:
-    class Listed(AtEnergies):
-        layers: Literal[1, 2, 4] = 1
-
-    path = with_binding(problem_file)
-    doc = yaml.safe_load(path.read_text())
-    doc["parameters"]["layers"] = {
-        "type": "integer",
-        "targets": {"evaluators": {"test.at_energies": "layers"}},
-    }
-    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    classes = by_name(cell_count(), Listed)
-    with pytest.raises(EvaluationContractError, match=r"tries 3, but .* must be one of 1, 2, 4"):
-        EvaluationSession.open(path, classes, domains={"layers": Domain(range=(1, 4))})
-    for domain in (Domain(range=(1, 2)), Domain(values=(1, 4))):
-        EvaluationSession.open(path, classes, domains={"layers": domain}).close()
-
-
-def test_a_value_a_study_does_not_search_must_be_one_the_setting_takes(problem_file: Path) -> None:
-    class Layered(AtEnergies):
-        layers: int = Setting(1, min=1)
-
-    path = with_binding(problem_file)
-    doc = yaml.safe_load(path.read_text())
-    doc["parameters"]["layers"] = {
-        "type": "integer",
-        "default": 0,
-        "targets": {"evaluators": {"test.at_energies": "layers"}},
-    }
-    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    classes = by_name(cell_count(), Layered)
-    domains = {RADIUS: Domain(range=(400.0, 500.0))}
-    said = r"parameters\.layers: the study keeps it at 0, but .* must be at least 1, got 0"
-    for fixed in ({}, {"layers": 0}):  # by its default, or as the study says
-        with pytest.raises(EvaluationContractError, match=said):
-            EvaluationSession.open(path, classes, domains=domains, fixed=fixed)
-    EvaluationSession.open(path, classes, domains=domains, fixed={"layers": 2}).close()
-    EvaluationSession.open(path, classes).close()  # no study: the candidate gives the value

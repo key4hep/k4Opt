@@ -4,21 +4,22 @@ from __future__ import annotations
 
 import gc
 import weakref
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from k4opt import edm4hep
 from k4opt.evaluation import (
     EvaluationFailed,
     ReaderUnavailable,
     available_collections,
     collection_types,
     count_events,
-    edm4hep,
-    read_collection,
     read_events,
 )
+from k4opt.event_files import type_name
 from tests.support import simulation
 from tests.support.simulation import (
     COLLECTION,
@@ -32,6 +33,12 @@ from tests.support.simulation import (
 )
 
 PATH = Path("events.edm4hep.root")
+
+
+def read_collection(path: Path, collection: str, value_type: str) -> Iterator[Any]:
+    """The elements of ``collection`` of each event of ``path``."""
+    for event in read_events(path, {"elements": (collection, value_type)}):
+        yield event.elements
 
 
 class CppException(Exception):  # noqa: N818 - stands for cppyy's std::runtime_error
@@ -180,8 +187,8 @@ def test_a_podio_type_name_may_be_a_string_view() -> None:
         def size(self) -> int:
             return len("edm4hep::SimCalorimeterHit")
 
-    assert edm4hep._type_name(StringView()) == HIT_TYPE
-    assert edm4hep._type_name(HIT_TYPE) == HIT_TYPE
+    assert type_name(StringView()) == HIT_TYPE
+    assert type_name(HIT_TYPE) == HIT_TYPE
 
 
 def test_without_podio_reading_fails_with_a_hint(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -28,8 +28,7 @@ jobs:
         with:
           fetch-depth: 2
 
-      # what Studio is built from, and what it is compared with: the form of a result and of
-      # a catalog, the figures, their names and wording, and these workflows
+      # what Studio is built from and tested with, and these workflows
       - name: Has anything Studio depends on changed?
         id: find
         env:
@@ -43,7 +42,7 @@ jobs:
           fi
           git diff --name-only "${base}" HEAD > "${RUNNER_TEMP}/changed"
           if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ] || grep -qE \
-            '^(studio|openshift|k4opt/(hub|visualization|optimization|record|problem|evaluation|publication))/|^k4opt/[a-z_]+\.py$|^tests/unit/test_studio_container\.py$|^pyproject\.toml$|^\.github/workflows/(studio|deploy-dashboard)\.yml$' \
+            '^(studio|openshift)/|^k4opt/run/export\.py$|^tests/unit/test_studio_container\.py$|^pyproject\.toml$|^\.github/workflows/(studio|deploy-dashboard)\.yml$' \
             "${RUNNER_TEMP}/changed"; then
             echo "studio=true" >> "${GITHUB_OUTPUT}"
           else
