@@ -1,5 +1,5 @@
 // A Hub of many entries, made up from the one k4opt wrote: 100 problems of three detectors, 90 studies,
-// 40 samples and 69 evaluators, of which a third is not used.
+// 40 samples and 69 measurements, of which a third is not used.
 
 import { hash } from "../src/hub/atlas/network";
 
@@ -16,7 +16,7 @@ export function manyOf(
     written.studies[0],
     written.problems[0],
     written.samples[0],
-    written.evaluators[0],
+    written.measurements[0],
   ];
   const list = (n: number, of: (i: number) => Any) => Array.from({ length: n }, (_, i) => of(i));
   /** A day within three years from the one the real entries came. */
@@ -35,19 +35,19 @@ export function manyOf(
       ...dayOf(`samples/set_${i}`),
       title: `Photons of set ${i}, 1–${10 + i} GeV`,
     })),
-    evaluators: list(n.evaluators, (i) => ({
+    measurements: list(n.evaluators, (i) => ({
       ...evaluator,
       key: `made.up_${i}`,
       ...dayOf(`made.up_${i}`),
       title: `Measurement ${i} of the energy in isolated showers`,
-      roles: [],
+      inputs: [],
     })),
   };
   const problems = list(n.problems, (i) => {
     const model = DETECTORS[Math.floor(hash(`d${i}`) * 3)] as string;
     const used = new Set([
-      all.evaluators[0].key,
-      ...["a", "b"].map((s) => pick(all.evaluators, s + i)),
+      all.measurements[0].key,
+      ...["a", "b"].map((s) => pick(all.measurements, s + i)),
     ]);
     return {
       ...problem,
@@ -57,11 +57,11 @@ export function manyOf(
       title: `Layer depths ${i} of the ${model.split("_")[0]} ${PARTS[i % PARTS.length]}`,
       geometry: `FCCee/x/compact/${model}/${model}.xml`,
       samples: [{ ...problem.samples[0], key: pick(all.samples, `s${i}`) }],
-      bindings: [...used].map((key) => ({
-        ...problem.bindings[0],
-        binding: key,
-        evaluator: key,
-        upstream: [],
+      measurements: [...used].map((key) => ({
+        ...problem.measurements[0],
+        name: key,
+        measurement: key,
+        reads: [],
       })),
     };
   });

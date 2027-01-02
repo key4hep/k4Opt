@@ -1,0 +1,6 @@
+k4opt: 1
+title: IDEA o1 v03
+
+geometry: FCCee/IDEA/compact/IDEA_o1_v03/IDEA_o1_v03.xml
+simulation:
+  with: {physics.list: FTFP_BERT}

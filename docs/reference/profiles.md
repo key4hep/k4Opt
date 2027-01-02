@@ -1,7 +1,7 @@
 # Execution profiles
 
 An execution profile says where the tasks of a study run and how. It is never part of a study:
-on every profile, a study evaluates the same candidates on the same events with the same software.
+on every profile, a study measures the same candidates on the same events with the same software.
 Between machines with different processors, the last digits of a number may differ. Use one with
 `--on NAME`
 ([Run on HTCondor](../guides/run-on-htcondor.md), [Run on Slurm](../guides/run-on-slurm.md)).
@@ -126,13 +126,13 @@ such as `20m`, `8h`, `2d`, or a flavour name), else the profile's `runtime`, els
 required.
 
 A job that goes beyond either is stopped, and the study with it; the message says what it used
-and the option to resume with. k4opt never raises either by itself. A resume may give other
-values, since neither is part of the study. A study resumed on another kind of batch system keeps how long
+and the option to give. k4opt never raises either by itself. The next start may give other
+values, since neither is part of the study. A study that goes on with another kind of batch system keeps how long
 a job may run (an HTCondor flavour, in its duration); where nothing says it, it is asked for.
 
 ## What is settled automatically
 
-`k4opt optimize` and `k4opt evaluate` settle what a study runs on when it starts, on this machine as
+`k4opt run` settles what a study runs on when it starts, on this machine as
 on a batch profile that leaves it out:
 
 | What | From |
@@ -140,7 +140,7 @@ on a batch profile that leaves it out:
 | The environment | The variables of the shell you start k4opt in, so that every job runs what you would run there. |
 | Your Python code | Copies of k4opt, of the packages in your virtual environment and in `~/.local`, of the local directories on `PYTHONPATH`, and of the programs the packages installed. Python finds them in the same order as in your shell. |
 | Your builds of Key4hep packages | Copies of the installations `k4_local_repo` put in front of the stack, and of your own k4geo and CLDConfig (`K4GEO`, `CLDCONFIG`). Every variable that led to a build leads to its copy. |
-| `HOME` | Yours. For batch jobs, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). Set for k4opt and every job, also before the lines of a profile's own `environment` that do not set it, so that all of them read the same files from it. A study started on this machine with a home the batch machines do not see resumes on this machine only. |
+| `HOME` | Yours. For batch jobs, if the batch machines see it. Otherwise your home on the shared filesystem (at CERN: `/afs/cern.ch/user/<initial>/<user>`). Set for k4opt and every job, also before the lines of a profile's own `environment` that do not set it, so that all of them read the same files from it. A study started on this machine with a home the batch machines do not see goes on only on this machine. |
 | The workspace | A copy of its files: in a git checkout, also of a directory inside it, what git tracks and does not ignore, with submodules and other repositories in it; otherwise everything but caches, virtual environments and k4opt outputs. Files named like credentials (`.env`, `.netrc`, `*.pem`, `*.key`, …) are left out, and k4opt says so. At most 1 GB. |
 
 You can edit, update, rebuild or delete what was copied while a study runs. Copies go to
@@ -155,7 +155,7 @@ a minute for 1,500 files. So keep only code in such a directory.
 **Your builds.** Before the study starts, k4opt checks that the copied programs and libraries load
 what the originals do. If a build has to stay where it is and uses another of your builds, that one
 stays too. Of your own k4geo or CLDConfig, the files Git ignores and build directories are left out.
-A problem may name its geometry by the absolute path in your k4geo: the study reads it from the copy.
+A study may name its geometry by the absolute path in your k4geo: the study reads it from the copy.
 
 **Not copied, and checked.** These stay where they are. k4opt names them as it starts and says why a
 build could not be copied. Batch machines must see them, and a change stops the study until it is
@@ -173,31 +173,29 @@ undone:
 **Not passed on:**
 
 - credentials: variables named like one (`HF_TOKEN`), which a study on this machine takes from the
-  shell you start or resume it in, and those whose value looks like one, which k4opt names;
+  shell you start it in, and those whose value looks like one, which k4opt names;
 - what belongs to the login, the terminal, or a batch job or container you start k4opt in
   (`SSH_*`, `DISPLAY`, `SLURM_*`, `APPTAINER_*`), and functions defined in the shell;
 - directories on `PATH` that the batch machines do not see, which k4opt lists.
 
-**Resuming.** A study keeps what it was started with in `launch.json` and resumes on exactly that, from
+**Going on.** A study keeps what it was started with in `launch.json` and goes on with exactly that, from
 any shell, on this machine or on a batch system, wherever it was started. The values of the variables are not in the study, which others may
 read. They are in a file only you can read, in `~/.config/k4opt/environments/`. A study can therefore
-be resumed only by the user who started it, and only while that file and the copies exist. Without
-them, start a new study with `--reuse`.
+be continued only by the user who started it, and only while that file and the copies exist.
 
 ## What `--on` checks and does
 
-For a batch profile, `k4opt optimize` and `k4opt evaluate`:
+For a batch profile, `k4opt run`:
 
-1. check that jobs can be submitted from here (HTCondor's bindings and your Kerberos ticket;
+1. checks that jobs can be submitted from here (HTCondor's bindings and your Kerberos ticket;
    Slurm's commands and accounting), before anything is asked;
-2. settle and print the above, and ask for the run time and memory if nothing says them; on
-   Slurm, check that it would take such a job (`sbatch --test-only`);
-3. restart themselves in the environment that was printed (once);
-4. refuse paths on a disk of this machine, an `htcondor.directory` on EOS, and a task whose
-   `timeout` does not fit in the job's run time;
-5. remove jobs an earlier session of the study left in any scheduler it used;
-6. run one short job that checks the software and the study's directories on a batch machine;
-7. submit the tasks.
+2. settles and prints the above, and asks for the run time and memory if nothing says them; on
+   Slurm, checks that it would take such a job (`sbatch --test-only`);
+3. restarts itself in the environment that was printed (once);
+4. refuses paths on a disk of this machine, and an `htcondor.directory` on EOS;
+5. removes jobs an earlier session of the study left in any scheduler it used;
+6. runs one short job that checks the software and the study's directories on a batch machine;
+7. submits the tasks.
 
 A study directory holds `schedulers.json` (the schedulers the study submitted to, used to find
-leftover jobs on a resume) and `launch.json`. Neither is part of the results.
+leftover jobs) and `launch.json`. Neither is part of the results.

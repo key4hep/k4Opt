@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
+/** `study` with every value named `from` named `to`: its objective, constraint and measurement. */
+// biome-ignore lint/suspicious/noExplicitAny: a test changes any part of results
+const renamed = (study: any, from: string, to: string): any =>
+  JSON.parse(JSON.stringify(study).replaceAll(`"${from}"`, JSON.stringify(to)));
+
 const file = (path: string) => readFileSync(new URL(path, import.meta.url));
 const read = (path: string) => JSON.parse(file(path).toString());
 const expected = read("../tests/expected.json").studies;
@@ -145,7 +150,7 @@ test("a click on a point, a row and the arrow keys select the same trials", asyn
 });
 
 test("sorting moves the rows and never the selection", async ({ page }) => {
-  await page.getByRole("button", { name: "Fired cells" }).click();
+  await page.getByRole("button", { name: "ecal_barrel.fired_cells" }).click();
   await expect(page.locator("tbody tr").first()).toHaveAttribute("data-trial", "1");
   await shows(page, EXAMPLE, 0);
   await page.locator("tbody tr").first().click();
@@ -184,7 +189,7 @@ test("the zoom outlives a selection, a sort and the theme, not another view", as
   await expect.poll(ticks).not.toEqual(whole);
   const zoomed = await ticks();
   await row(page, 1).click();
-  await page.getByRole("button", { name: "Angular residual" }).click();
+  await page.getByRole("button", { name: "ecal_barrel.angular_residual" }).click();
   await page.getByRole("button", { name: /Use the dark theme/ }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.waitForTimeout(200);
@@ -294,7 +299,9 @@ test("the figure fills the screen, and is downloaded as an image", async ({ page
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Download as PNG" }).click(),
   ]);
-  expect(download.suggestedFilename()).toBe("Fired-cells-Angular-residual.png");
+  expect(download.suggestedFilename()).toBe(
+    "ecal-barrel-fired-cells-ecal-barrel-angular-residual.png",
+  );
 });
 
 test("a narrow window shows everything without scrolling sideways", async ({ page }) => {
@@ -354,22 +361,13 @@ test("the study's and the trial's details make room, and come back", async ({ pa
   const before = await plot.boundingBox();
   await page.getByRole("button", { name: "Study details" }).click();
   await expect(page.getByText("Detector", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("2 trials: 2 feasible")).toBeVisible();
+  await expect(page.getByText("2 trials: 2 complete")).toBeVisible();
   await page.getByRole("button", { name: "Trial details" }).click();
   const after = await plot.boundingBox();
   expect(after?.width).toBeGreaterThan((before?.width ?? 0) + 250);
   expect(after?.height).toBeGreaterThan((before?.height ?? 0) + 40);
   await page.getByRole("button", { name: "Trial details" }).click();
   await shows(page, EXAMPLE, 0);
-});
-
-test("a record is named in short and copied whole", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const { id } = read("../tests/fixtures/quickstart.json").trials[0].record;
-  await expect(inspector(page).getByText(`${id.slice(0, 8)}…`)).toBeVisible();
-  await page.getByRole("button", { name: "Copy the record's id" }).click();
-  await expect(page.getByRole("button", { name: "record's id copied" })).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
 });
 
 test("a small laptop leaves the figure room, with the study's details a click away", async ({
@@ -405,8 +403,8 @@ test("the selected row stays in view in a long table, clear of its heading and t
   page,
 }) => {
   const study = read("../tests/fixtures/synthetic.json");
-  study.trials = Array.from({ length: 80 }, (_, number) => ({
-    ...study.trials[number % 8],
+  study.candidates = Array.from({ length: 80 }, (_, number) => ({
+    ...study.candidates[number % 8],
     number,
   }));
   await open(page, json("long.json", study));
@@ -438,7 +436,7 @@ test("a published study is chosen by name, and the address names what is shown",
     await shows(page, "synthetic", number);
   }
   expect(page.url()).toContain(address(synthetic, 7).slice(1));
-  await expect(page.locator("main")).not.toContainText("Angular residual");
+  await expect(page.locator("main")).not.toContainText("ecal_barrel.angular_residual");
 
   await row(page, 3).click(); // failed: says which evaluation, and why
   await expect(inspector(page).getByText("not measured").first()).toBeVisible();
@@ -527,8 +525,8 @@ test("a file that cannot be opened says why and leaves the open study alone", as
   await shows(page, "synthetic", 0); // the next one is chosen where this one is shown
   await open(page, json("cut.json", '{"format": "k4opt.study'));
   await expect(alert).toContainText("not JSON, or is cut short");
-  await open(page, json("other.json", { format: "k4opt.study-results/2" }));
-  await expect(alert).toContainText("this version of Studio reads k4opt.study-results/1");
+  await open(page, json("other.json", { format: "k4opt.results/2" }));
+  await expect(alert).toContainText("this version of Studio reads k4opt.results/1");
   await shows(page, "synthetic", 0);
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(alert).toHaveCount(0);
@@ -706,31 +704,33 @@ test("the study shown while another comes back takes no selection, and one given
   await expect(page.getByRole("status")).toHaveCount(0);
 });
 
-test("a trial lists what was measured beside its objectives, with the evaluator's words", async ({
-  page,
-}) => {
+test("a trial lists what was measured beside its objectives", async ({ page }) => {
   const study = read("../tests/fixtures/synthetic.json");
-  const measured = { metric: "response_10gev", value: 0.98, unit: "1", uncertainty: 0.01 };
-  study.trials[0].tasks["test.trade_off"].measurements.push(measured);
-  study.study.implementations["test.trade_off"].description = {
-    diagnostics: { "response_*": "Mean reconstructed over true energy" },
+  const measured = {
+    name: "test.trade_off/response_10gev",
+    measurement: "test.trade_off",
+    metric: "response_10gev",
+    at: {},
+    status: "valid",
+    value: 0.98,
+    unit: "1",
+    uncertainty: 0.01,
   };
-  const invalid = study.trials[4];
-  Object.assign(invalid, { status: "invalid", outcome: "invalid", pareto: false });
-  invalid.assessment.objectives = null;
-  Object.assign(invalid.assessment.limits[0], { value: null, satisfied: null, margin: null });
-  invalid.tasks["test.trade_off"].status = "invalid";
+  study.candidates[0].measured.push(measured);
+  const invalid = study.candidates[4];
+  Object.assign(invalid, { outcome: "invalid", best: false, objectives: [] });
+  invalid.limits[0].value = null;
+  for (const each of invalid.measured) each.status = "invalid";
   await open(page, json("measured.json", study));
   const more = page.locator("details", { hasText: "Also measured" });
   await row(page, 1).click();
   await expect(more).toHaveCount(0); // only its objectives
   await row(page, 0).click();
   await expect(page.getByText("measured 300 ± 12 mm")).toBeVisible(); // by a constraint
-  const words = more.getByText("Mean reconstructed over true energy");
-  await expect(words).toBeHidden();
+  const value = more.getByText("0.98");
+  await expect(value).toBeHidden();
   await more.locator("summary").click();
-  await expect(words).toBeVisible();
-  await expect(more).toContainText("0.98");
+  await expect(value).toBeVisible();
   await row(page, 4).click(); // it keeps its values, but nothing was judged
   await expect(page.getByText("measured, not judged")).toHaveCount(3); // and the limit
   await expect(more).toContainText("the evaluation is marked invalid");
@@ -738,7 +738,7 @@ test("a trial lists what was measured beside its objectives, with the evaluator'
 
 test("the controls of a figure that cannot be drawn are off", async ({ page }) => {
   const study = read("../tests/fixtures/synthetic.json");
-  study.trials[0].assessment.objectives[0].unit = "cm"; // a in two units: never on one scale
+  study.candidates[0].objectives[0].unit = "cm"; // a in two units: never on one scale
   await open(page, json("units.json", study));
   const reset = page.getByRole("button", { name: "Reset the axes" });
   const download = page.getByRole("button", { name: "Download as PNG" });
@@ -793,8 +793,8 @@ test("a study that fails after a Back leaves the address naming the one on scree
 
 test("the selected row stays in view when the table is sorted", async ({ page }) => {
   const study = read("../tests/fixtures/synthetic.json");
-  study.trials = Array.from({ length: 80 }, (_, number) => ({
-    ...study.trials[number % 8],
+  study.candidates = Array.from({ length: 80 }, (_, number) => ({
+    ...study.candidates[number % 8],
     number,
   }));
   await open(page, json("long.json", study));
@@ -1070,8 +1070,8 @@ test("many cuts take one line of a laptop, and the plot keeps its height", async
 
 test("of many trials a phone draws those it is scrolled to", async ({ page }) => {
   const study = read("../tests/fixtures/synthetic.json");
-  study.trials = Array.from({ length: 1000 }, (_, number) => ({
-    ...study.trials[number % 8],
+  study.candidates = Array.from({ length: 1000 }, (_, number) => ({
+    ...study.candidates[number % 8],
     number,
   }));
   await page.setViewportSize({ width: 400, height: 800 });
@@ -1095,8 +1095,8 @@ test("of many trials a phone draws those it is scrolled to", async ({ page }) =>
 
 test("of many trials the rows in sight are drawn, and every one is reached", async ({ page }) => {
   const study = read("../tests/fixtures/synthetic.json");
-  study.trials = Array.from({ length: 1000 }, (_, number) => ({
-    ...study.trials[number % 8],
+  study.candidates = Array.from({ length: 1000 }, (_, number) => ({
+    ...study.candidates[number % 8],
     number,
   }));
   await open(page, json("many.json", study));
@@ -1134,8 +1134,8 @@ test("of many trials the rows in sight are drawn, and every one is reached", asy
 /** A study of `count` trials, those of the synthetic one over and over. */
 function many(count: number) {
   const study = read("../tests/fixtures/synthetic.json");
-  study.trials = Array.from({ length: count }, (_, number) => ({
-    ...structuredClone(study.trials[number % 8]),
+  study.candidates = Array.from({ length: count }, (_, number) => ({
+    ...structuredClone(study.candidates[number % 8]),
     number,
   }));
   return study;
@@ -1178,10 +1178,11 @@ test("a long table scrolled little by little shows its first and its last row", 
 });
 
 test("an image has room for every cut it was made with", async ({ page }) => {
-  const study = many(8);
-  const [first, second] = study.study.optimization.objectives;
-  first.title = "Energy resolution of 50 GeV photons in the barrel";
-  second.title = "Number of readout channels of the electromagnetic calorimeter";
+  const study = renamed(
+    renamed(many(8), "test.trade_off/a", "Energy resolution of 50 GeV photons in the barrel"),
+    "test.trade_off/b",
+    "Number of readout channels of the electromagnetic calorimeter",
+  );
   await open(page, json("long.json", study));
   /** The height of the downloaded image, as its header says it. */
   const height = async () => {
@@ -1194,8 +1195,13 @@ test("an image has room for every cut it was made with", async ({ page }) => {
   const before = await height();
   await keep(page, "Trial", "0", "1234567");
   expect(await height()).toBe(before + 16);
-  await keep(page, first.title, "123.456789", "456.789123");
-  await keep(page, second.title, "0.000123456", "0.98765432");
+  await keep(page, "Energy resolution of 50 GeV photons in the barrel", "123.456789", "456.789123");
+  await keep(
+    page,
+    "Number of readout channels of the electromagnetic calorimeter",
+    "0.000123456",
+    "0.98765432",
+  );
   expect(await height()).toBeGreaterThanOrEqual(before + 32);
 });
 
@@ -1229,7 +1235,7 @@ test("a cut is made, changed and removed without a mouse", async ({ page }) => {
 
 test("without any outcome, it is an outcome that is asked for", async ({ page }) => {
   await choose(page, TRADE);
-  for (const name of [/^Pareto front \d/, /^feasible/, /^infeasible/, /^no result/])
+  for (const name of [/^Pareto front \d/, /^complete/, /^infeasible/, /^no result/])
     await page.locator(".groups").getByRole("button", { name }).click();
   await expect(matches(page)).toHaveText("0 of 8 trials match. Keep an outcome again.");
 });
@@ -1242,7 +1248,7 @@ for (const [where, viewport, count] of [
     await page.setViewportSize(viewport);
     const study = many(count);
     if (count > 8)
-      for (const [at, trial] of study.trials.entries()) trial.candidate.radius = 100 + at;
+      for (const [at, trial] of study.candidates.entries()) trial.values.radius = 100 + at;
     await open(page, json("choices.json", study));
     await page.getByRole("button", { name: "Cut", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "Cut" });
@@ -1253,9 +1259,8 @@ for (const [where, viewport, count] of [
   });
 
 test("a cut says which is meant of an objective and a parameter of one title", async ({ page }) => {
-  const study = many(8);
-  study.study.optimization.objectives[0].title = "Radius";
-  study.study.problem.definition.parameters.radius.title = "Radius";
+  const study = renamed(many(8), "test.trade_off/a", "Radius");
+  study.parameters[0].title = "Radius";
   await open(page, json("alike.json", study));
   await keep(page, "Radius (objective)", "300", "400");
   await expect(
@@ -1328,10 +1333,10 @@ test("the lines are a click away, and the way to keep a range is said until ther
   await expect(cue).toBeVisible();
   await expect(page.locator(".axis-of b")).toHaveText([
     "ECAL cell size",
-    "Angular residual",
-    "Fired cells",
+    "ecal_barrel.angular_residual",
+    "ecal_barrel.fired_cells",
   ]);
-  await drag(page, "Fired cells", 1, 0.5);
+  await drag(page, "ecal_barrel.fired_cells", 1, 0.5);
   await expect(matches(page)).toContainText("of 2 trials match");
   await expect(cue).toHaveCount(0);
   // the arrow keys change the view, as they do for any tabs
@@ -1344,12 +1349,9 @@ test("a range drawn and one written keep the same trials, in lines, marks, table
   page,
 }) => {
   await openLines(page, GRID);
-  await drag(page, "Readout channels", 0.5, 0); // of 400 M
-  await drag(page, "π⁰ photons resolved", 1 / 3, 1); // of 0.6
-  await expect(cutTexts(page)).toHaveText([
-    "π⁰ photons resolved ≥ 0.2",
-    "Readout channels ≤ 200 M",
-  ]);
+  await drag(page, "ecal_barrel.channels", 0.5, 0); // of 400 M
+  await drag(page, "pi0.resolved", 1 / 3, 1); // of 0.6
+  await expect(cutTexts(page)).toHaveText(["pi0.resolved ≥ 0.2", "ecal_barrel.channels ≤ 200 M"]);
   const drawn = [await matches(page).textContent(), await listed(page)];
   await page.getByRole("tab", { name: "Scatter" }).click();
   const strong = () =>
@@ -1359,8 +1361,8 @@ test("a range drawn and one written keep the same trials, in lines, marks, table
   await expect.poll(strong).toBe((drawn[1] as number[][])[0]?.length);
 
   await page.getByRole("button", { name: "Clear" }).click();
-  await keep(page, "π⁰ photons resolved", "0.2", "");
-  await keep(page, "Readout channels", "", "200M");
+  await keep(page, "pi0.resolved", "0.2", "");
+  await keep(page, "ecal_barrel.channels", "", "200M");
   await expect
     .poll(async () => [await matches(page).textContent(), await listed(page)])
     .toEqual(drawn);
@@ -1399,11 +1401,11 @@ test("the names of a choice are kept one by one on their axis", async ({ page })
 
 /** Halfway between two axes, on the line of trial 3 of the grid. */
 async function onLine(page: Page) {
-  const { objectives } = read("../tests/fixtures/grid.json").trials[3].assessment;
+  const { objectives } = read("../tests/fixtures/grid.json").candidates[3];
   const middle = (objectives[0].value / 0.6 + objectives[1].value / 4e8) / 2;
   const [left, right] = [
-    await axis(page, "π⁰ photons resolved").locator(".stem").boundingBox(),
-    await axis(page, "Readout channels").locator(".stem").boundingBox(),
+    await axis(page, "pi0.resolved").locator(".stem").boundingBox(),
+    await axis(page, "ecal_barrel.channels").locator(".stem").boundingBox(),
   ];
   if (!left || !right) throw new Error("no axes");
   return [(left.x + right.x) / 2, left.y + left.height * (1 - middle)] as const;
@@ -1414,7 +1416,7 @@ const pointAtLine = (page: Page) =>
     await page.mouse.move(700, 20);
     await page.mouse.move(...(await onLine(page)));
     await expect(page.getByRole("tooltip")).toContainText(
-      "trial 3: feasible, on the Pareto front",
+      "trial 3: complete, on the Pareto front",
       { timeout: 300 },
     );
   }).toPass();
@@ -1443,20 +1445,20 @@ test("of many axes the objectives are there at first, and a cut on one put away 
   page,
 }) => {
   const study = read("../tests/fixtures/grid.json"); // made up: ten parameters, of which one is real
-  const { definition } = study.study.problem;
-  const [cell] = Object.values<Record<string, unknown>>(definition.parameters);
+  const [cell] = study.parameters;
   const names = Array.from({ length: 10 }, (_, at) => `p${at}`);
-  definition.parameters = Object.fromEntries(names.map((name) => [name, { ...cell, title: name }]));
-  study.study.scope.searched = names;
-  for (const trial of study.trials)
-    trial.candidate = Object.fromEntries(
+  study.parameters = names.map((name: string) => ({ ...cell, name, title: name }));
+  for (const trial of study.candidates) {
+    trial.values = Object.fromEntries(
       names.map((name, at) => [name, (trial.number * (at + 3)) % 7]),
     );
+    trial.measured = []; // only what is judged
+  }
   await openLines(page, json("wide.json", study));
   const titles = page.locator(".axis-of b");
   await expect(titles).toHaveText([
     ...["p0", "p1", "p2", "p3", "p4", "p5"],
-    ...["π⁰ photons resolved", "Readout channels"],
+    ...["pi0.resolved", "ecal_barrel.channels"],
   ]);
   await drag(page, "p0", 0.5, 0);
   const count = await matches(page).textContent();
@@ -1466,7 +1468,7 @@ test("of many axes the objectives are there at first, and a cut on one put away 
   for (const name of ["p6", "p7", "p8", "p9"]) await chooser.getByLabel(name).check();
   await page.keyboard.press("Escape");
   await expect(titles).toHaveCount(11);
-  await expect(titles.last()).toHaveText("Readout channels");
+  await expect(titles.last()).toHaveText("ecal_barrel.channels");
   await expect(matches(page)).toHaveText(count ?? "");
   await expect(cutTexts(page)).toHaveText([/^p0 ≤/]);
   // wider than its place, it scrolls, and the page does not
@@ -1474,7 +1476,7 @@ test("of many axes the objectives are there at first, and a cut on one put away 
   expect(await view.evaluate((each) => each.scrollWidth > each.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1440);
   await titles.last().scrollIntoViewIfNeeded();
-  await drag(page, "Readout channels", 0.5, 0);
+  await drag(page, "ecal_barrel.channels", 0.5, 0);
   await expect(cutTexts(page)).toHaveCount(2);
 });
 
@@ -1493,8 +1495,11 @@ test("the view stays for another study, its cuts and axes do not, and one of two
   await expect(matches(page)).toHaveText("All 2 trials");
 
   const study = read("../tests/fixtures/quickstart.json");
-  study.study.optimization.objectives.length = 1;
-  for (const trial of study.trials) trial.assessment.objectives.length = 1;
+  study.objectives.length = 1;
+  for (const trial of study.candidates) {
+    trial.objectives.length = 1;
+    trial.measured = [];
+  }
   await open(page, json("two.json", study));
   await expect(points(page)).toHaveCount(2);
   await expect(page.getByRole("tab")).toHaveCount(0);
@@ -1502,8 +1507,8 @@ test("the view stays for another study, its cuts and axes do not, and one of two
 
 test("the lines are downloaded with what is said beside them", async ({ page }) => {
   await openLines(page, GRID);
-  await page.getByLabel("Color").selectOption({ label: "by Readout channels" });
-  await expect(page.locator(".scale")).toContainText("Readout channels, minimize");
+  await page.getByLabel("Color").selectOption({ label: "by ecal_barrel.channels" });
+  await expect(page.locator(".scale")).toContainText("ecal_barrel.channels, minimize");
   const image = async () => {
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -1515,7 +1520,7 @@ test("the lines are downloaded with what is said beside them", async ({ page }) 
   };
   const [width, height] = await image();
   expect(width).toBe(Math.round((await page.locator(".parallel").boundingBox())?.width ?? 0));
-  await drag(page, "Readout channels", 0.5, 0);
+  await drag(page, "ecal_barrel.channels", 0.5, 0);
   const [, higher] = await image();
   expect(higher).toBe((height ?? 0) + 16);
 });
@@ -1535,7 +1540,7 @@ test("no WebGL is needed, and nothing of a private file leaves", async ({ page }
   const [url, asked] = [page.url(), [] as string[]];
   page.on("request", (request) => asked.push(request.url()));
   await page.getByRole("tab", { name: PARALLEL }).click();
-  await drag(page, "Readout channels", 0.5, 0);
+  await drag(page, "ecal_barrel.channels", 0.5, 0);
   await expect(cutTexts(page)).toHaveCount(1);
   const isPainted = await page
     .locator(".lines canvas")
@@ -1553,7 +1558,7 @@ test("no WebGL is needed, and nothing of a private file leaves", async ({ page }
 test("the lines have room on a laptop, on a phone and on the whole screen", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await openLines(page, GRID);
-  await drag(page, "Readout channels", 0.5, 0);
+  await drag(page, "ecal_barrel.channels", 0.5, 0);
   const box = async () =>
     (await page.locator(".parallel").boundingBox()) ?? { width: 0, height: 0 };
   expect((await box()).height).toBeGreaterThanOrEqual(280);
@@ -1590,13 +1595,13 @@ test("a trial of one value alone is pointed at and selected on its axis, cut or 
   page,
 }) => {
   const study = read("../tests/fixtures/grid.json"); // made up: one parameter, and a trial that failed
-  delete study.study.problem.definition.parameters.ecal_mip_threshold;
-  study.study.scope.searched = ["ecal_cell_size"];
-  for (const trial of study.trials) delete trial.candidate.ecal_mip_threshold;
-  const failed = study.trials[11];
-  Object.assign(failed, { outcome: "failed", status: "failed", pareto: false });
-  failed.candidate.ecal_cell_size = 6; // of 2 to 10
-  failed.assessment.objectives = null;
+  study.parameters = study.parameters.filter(
+    (p: { name: string }) => p.name !== "ecal_mip_threshold",
+  );
+  for (const trial of study.candidates) delete trial.values.ecal_mip_threshold;
+  const failed = study.candidates[11];
+  Object.assign(failed, { outcome: "failed", best: false, objectives: [] });
+  failed.values.ecal_cell_size = 6; // of 2 to 10
   await openLines(page, json("failed.json", study));
   const place = async () => {
     const box = await axis(page, "ECAL cell size").locator(".stem").boundingBox();
@@ -1646,9 +1651,11 @@ test("titles at the sides and what is said of a line are whole, also of a figure
   page,
 }) => {
   const study = read("../tests/fixtures/grid.json");
-  const { parameters } = study.study.problem.definition;
-  parameters.ecal_cell_size.title = "Size of the cells of the electromagnetic calorimeter";
-  study.study.optimization.objectives[1].title = "Readout channels of the whole calorimeter";
+  const parameter = (name: string) =>
+    study.parameters.find((p: { name: string }) => p.name === name);
+  parameter("ecal_cell_size").title = "Size of the cells of the electromagnetic calorimeter";
+  const objectives = study.map.nodes.filter((n: { kind: string }) => n.kind === "objective");
+  objectives[1].title = "Readout channels of the whole calorimeter";
   await openLines(page, json("long.json", study));
   const inside = (selector: string) =>
     page.evaluate((selector) => {
@@ -1681,8 +1688,8 @@ test("titles at the sides and what is said of a line are whole, also of a figure
 
 test("a long name beside an axis leaves the one before it free", async ({ page }) => {
   const study = read("../tests/fixtures/synthetic.json");
-  for (const trial of study.trials)
-    trial.candidate.radius = `a-very-long-name-of-a-choice-${trial.number}`;
+  for (const trial of study.candidates)
+    trial.values.radius = `a-very-long-name-of-a-choice-${trial.number}`;
   await page.setViewportSize({ width: 390, height: 844 });
   await openLines(page, json("names.json", study));
   await page.getByRole("button", { name: /^Axes/ }).click();
@@ -1743,7 +1750,7 @@ test("the selected one of several marks at one place answers, whatever their siz
   await open(page, GRID);
   for (const [axis, name] of [
     ["Horizontal axis", "ECAL cell size"],
-    ["Vertical axis", "Readout channels"],
+    ["Vertical axis", "ecal_barrel.channels"],
   ] as const) {
     const choice = page.getByLabel(axis);
     const option = choice.locator("option", { hasText: name });

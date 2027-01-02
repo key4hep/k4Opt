@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from k4opt.k4run import K4runError, dry_run, job_files, reconstruct
-from k4opt.k4run.run import _key_options
+from k4opt.k4run.run import _key_options, _stage
 from k4opt.xmlio import Edit, identity
 from tests.support.stack import install_k4run
 
@@ -137,6 +137,24 @@ def test_a_job_that_fails_says_why(
     if "stderr" in told:
         assert "Pandora: cannot open settings" in done.error
     assert "stdout" in done.files and "command" in done.files
+
+
+def test_the_error_of_an_algorithm_is_told_and_not_what_root_misses(
+    monkeypatch: pytest.MonkeyPatch, job: Path, sim: Path, tmp_path: Path
+) -> None:
+    noise = (
+        "Error in cling::AutoLoadingVisitor::InsertIntoAutoLoadingState:\n   Missing a.h\n   x\n"
+    )
+    said = "Digitiser            ERROR Cannot open a.root: podio threw an exception\n"
+    follows = (
+        "Digitiser            FATAL UNKNOWN Exception is caught\n"
+        "Digitiser            ERROR Standard std::exception is caught\n"
+        "ApplicationMgr       ERROR Application Manager Terminated with error code 1\n"
+    )
+    install_k4run(monkeypatch, exit=1, stderr=f"{noise * 9}a warning\n", stdout=said + follows)
+    done = run(job, sim, tmp_path / "reco")
+    assert done.error is not None and done.error.startswith("k4run exited with status 1 (logs in ")
+    assert done.error.splitlines()[1:] == ["a warning", said.strip()]
 
 
 def test_a_job_that_runs_too_long_is_killed(
@@ -480,6 +498,16 @@ def test_an_empty_list_of_a_type_k4opt_does_not_know_is_not_taken_for_texts(
 
 def test_the_files_of_a_job_s_directory_are_listed_by_their_relative_path(job: Path) -> None:
     assert list(job_files(job)) == ["CLDReconstruction.py", "PandoraSettingsCLD/Likelihood.xml"]
+
+
+def test_directories_that_hold_only_what_python_leaves(tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    for name in ("reco.py", "tools/old/__pycache__/a.pyc", "__pycache__/reco.pyc", "maps/a.txt"):
+        (config / name).parent.mkdir(parents=True, exist_ok=True)
+        (config / name).touch()
+    assert list(job_files(config)) == ["maps/a.txt", "reco.py"]
+    copy = _stage(tmp_path / "work", config)
+    assert sorted(path.name for path in copy.iterdir()) == ["maps", "reco.py"]
 
 
 def test_a_link_to_a_directory_it_lies_in_is_refused_and_one_elsewhere_is_followed(

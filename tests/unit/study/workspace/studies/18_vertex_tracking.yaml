@@ -1,0 +1,40 @@
+k4opt: 1
+title: Impact-parameter resolution for different vertex radii and pixel pitches
+include: [configurations/cld.yaml, samples/muon_grid.yaml]
+
+reconstruction:
+  with: {trackingOnly: true}
+
+parameters:
+  vertex_radius: {sets: geometry.VertexBarrel_r1, title: Radius of the innermost vertex layer, min: 13 mm}
+  ladder_width: {formula: 5.5 / 13 * vertex_radius, sets: geometry.VertexBarrel_Layer1_width}
+  ladder_offset: {formula: 1.12903 / 13 * vertex_radius, sets: geometry.VertexBarrel_Layer1_offset}
+  pitch: {title: Pixel pitch, min: 5 um}
+  hit_resolution:
+    formula: pitch / sqrt(12)
+    sets:
+      - {"reconstruction.VXDBarrelDigitiser.Parameters[ResolutionU]": mm}
+      - {"reconstruction.VXDBarrelDigitiser.Parameters[ResolutionV]": mm}
+      - {"reconstruction.VXDEndcapDigitiser.Parameters[ResolutionU]": mm}
+      - {"reconstruction.VXDEndcapDigitiser.Parameters[ResolutionV]": mm}
+
+measurements:
+  tracks:
+    use: measurements/muon_tracks.py:TrackResolution
+    with: {muons: muons, links: SiTracksMCTruthLink}
+  efficiency:
+    use: measurements/muon_tracks.py:TrackEfficiency
+    with: {muons: muons, links: SiTracksMCTruthLink}
+  lowest_by_angle:
+    use: measurements/muon_tracks.py:LowestOverMomentum
+    with: {values: efficiency.efficiency}
+  lowest:
+    use: measurements/muon_tracks.py:LowestOverTheta
+    with: {values: lowest_by_angle.lowest}
+
+seed: 2026
+events_per_point: 1000
+
+scan:
+  vertex_radius: [13 mm, 15 mm, 17 mm, 20 mm]
+  pitch: [10.4 um, 17.3 um, 24.2 um]

@@ -189,9 +189,7 @@ export function Hub(props: Props) {
             <section key={each} className="hub-kind" aria-label={KINDS[each].many}>
               <header>
                 {kind === null ? <h2>{KINDS[each].many}</h2> : <p>{KINDS[each].about}</p>}
-                {each !== "samples" && (
-                  <span>{each === "evaluator" ? hub.groups[0] : "Detector"}</span>
-                )}
+                {each !== "samples" && <span>Detector</span>}
               </header>
               <ul>
                 {rows.map((row) => (
@@ -269,17 +267,9 @@ function Row({ hub, found }: { hub: Catalog; found: Found }) {
       <span className="hub-with">
         {entry.kind === "samples"
           ? null
-          : entry.kind === "evaluator"
-            ? (entry.labels.find(({ group }) => group === hub.groups[0])?.labels ?? [])
-                .slice(0, 2)
-                .map((label) => (
-                  <span key={label} className="hub-label">
-                    {label}
-                  </span>
-                ))
-            : detectors
-                .slice(0, 2)
-                .map((detector) => <DetectorLabel key={detector.model} of={detector} />)}
+          : detectors
+              .slice(0, 2)
+              .map((detector) => <DetectorLabel key={detector.model} of={detector} />)}
       </span>
     </a>
   );

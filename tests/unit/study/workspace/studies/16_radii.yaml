@@ -1,0 +1,37 @@
+k4opt: 1
+title: Radii of the vertex layers, searched as gaps
+include: [configurations/cld.yaml, samples/muons.yaml]
+
+parameters:
+  r1: {sets: geometry.VertexBarrel_r1, min: 10 mm}
+  gap12: {min: 5 mm}
+  gap23: {min: 5 mm}
+  r2: {formula: r1 + gap12, sets: geometry.VertexBarrel_r2}
+  r3: {formula: r2 + gap23, sets: geometry.VertexBarrel_r3}
+  pitch: {title: Pixel pitch, sets: geometry.Vertex_pitch, min: 5 um}
+  point_resolution: {formula: pitch / sqrt(12), sets: {reconstruction.VXDBarrelDigitiser.ResolutionU: um}}
+
+measurements:
+  resolution:
+    use: measurements/tracking.py:MomentumResolution
+    with: {muons: muons, tracks: SiTracks_Refitted}
+  worst:
+    use: measurements/tracking.py:Worst
+    with: {values: resolution.multiple_scattering}
+
+seed: 7
+events_per_point: 5000
+
+optimize:
+  parameters:
+    r1: {min: 12 mm, max: 20 mm}
+    gap12: {min: 8 mm, max: 40 mm}
+    gap23: {min: 8 mm, max: 60 mm}
+    pitch: {min: 10 um, max: 50 um}
+  objectives:
+    - {minimize: worst.worst}
+  constraints:
+    - {metric: resolution.multiple_scattering, at: every, max: 0.01}
+  strategy: optuna
+  trials: 100
+  confirm: {candidates: 5}

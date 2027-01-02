@@ -631,9 +631,8 @@ def _identity(spec: TaskSpec) -> dict[str, Any]:
 
 
 def _given(spec: TaskSpec) -> set[Path | None]:
-    """The input the caller gave the task ``spec`` describes: a file supplied for a stage, a
-    geometry given ready."""
-    return {spec.supplied, None if spec.geometry is None else spec.geometry.given}
+    """The input the caller gave the task ``spec`` describes: a geometry given ready."""
+    return {None if spec.geometry is None else spec.geometry.given}
 
 
 def _named(outcome: TaskOutcome, given: Collection[Path | None]) -> list[tuple[str, Path]]:
