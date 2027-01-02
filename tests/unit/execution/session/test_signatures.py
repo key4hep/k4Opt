@@ -19,6 +19,7 @@ from k4opt.record import CheckedRecord, RecordError
 from k4opt.record.read import check_summary
 from k4opt.record.signature import digest
 from tests.support import simulation
+from tests.support.alone import evaluate_in
 from tests.support.evaluators import cell_count
 from tests.support.problems import EVENTS, GAMMA, SEED, statistics
 from tests.unit.execution.session.conftest import RADIUS
@@ -32,7 +33,7 @@ def signature(record: dict[str, Any], stage: str = "simulation") -> dict[str, An
 
 
 def evaluate(session: EvaluationSession, radius: float, output: Path) -> dict[str, Any]:
-    outcome = session.evaluate({RADIUS: radius}, output, statistics(session.spec))
+    outcome = evaluate_in(session, {RADIUS: radius}, output, statistics(session.spec))
     data: dict[str, Any] = json.loads(outcome.summary_path.read_text())
     return data
 
@@ -87,8 +88,8 @@ def test_other_statistics_make_another_signature_and_the_same_ones_the_same(
     with EvaluationSession.open(problem_file, {"test.cell_count": cell_count()}) as session:
         first = evaluate(session, 450.0, tmp_path / "a")
         given = statistics(session.spec, events=events, seed=seed)
-        other = session.evaluate({RADIUS: 450.0}, tmp_path / "b", given)
-        again = session.evaluate({RADIUS: 460.0}, tmp_path / "c", given)
+        other = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", given)
+        again = evaluate_in(session, {RADIUS: 460.0}, tmp_path / "c", given)
     made = json.loads(other.summary_path.read_text())
     assert signature(first)["sha256"] != signature(made)["sha256"]
     defined = signature(made)["document"]["definition"]

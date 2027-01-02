@@ -90,7 +90,7 @@ describe("the surroundings of a figure", () => {
     const part = draw(results, quantities, { ...choice, x: "parameter:ecal_cell_size" }, color);
     expect(imageLayoutOf(part, color)).toMatchObject({
       xaxis: { title: { text: "ECAL cell size [mm]" } },
-      yaxis: { title: { text: "Fired cells, minimize" } },
+      yaxis: { title: { text: "ecal_barrel.fired_cells, minimize" } },
       showlegend: true,
       annotations: [{ text: "Pareto front of its 2 objectives, projected on these axes" }],
     });

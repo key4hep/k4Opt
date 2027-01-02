@@ -6,7 +6,6 @@ import copy
 import dataclasses
 import errno
 import hashlib
-import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
@@ -334,37 +333,6 @@ def test_a_stage_whose_file_cannot_be_read_fails_with_the_reason(
     assert outcome.provenance == {"file": str(missing)}
 
 
-def test_a_supplied_stage_reads_nothing_even_where_the_problem_gives_the_stage_before_it(
-    spec: ProblemSpec, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    requested = EVENTS  # the study's, which the supplied file holds
-    simulation.install(monkeypatch, events_with(*[[1]] * requested))
-    events_file = tmp_path / "mine.root"
-    events_file.write_bytes(b"fake")
-    # another evaluator reads generation, a file; the supplied simulation never needs it
-    stages = {**spec.samples["gamma"].stages, "generation": Stage("generation", file="gone.hepmc")}
-    readers = [
-        EvaluatorSpec("a", stage="generation", samples=("gamma",)),
-        EvaluatorSpec("b", stage="simulation", samples=("gamma",)),
-    ]
-    plan = plan_tasks(
-        {"gamma": Sample("gamma", stages)},
-        readers,
-        {stage_task("simulation", "gamma")},
-        references=(),
-    )
-    simulated = plan[stage_task("simulation", "gamma")]
-    assert (simulated.needs, simulated.given) == ((), "supplied")
-    assert plan[stage_task("generation", "gamma")] == Task(
-        stage_task("generation", "gamma"), given="file"
-    )
-    outcome, events = make_stage(
-        context(spec), "simulation", inputs={}, workdir=None, supplied=events_file
-    )
-    assert outcome.error is None and events == events_file
-    assert outcome.provenance["provided"] == str(events_file)
-
-
 def test_a_failed_stage_blocks_only_the_tasks_that_read_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -409,7 +377,7 @@ def test_a_failed_stage_blocks_only_the_tasks_that_read_it(
         EvaluatorSpec("on_left", stage="last", samples=("s",)),
         EvaluatorSpec("on_right", stage="after_right", samples=("s",)),
     ]
-    plan = plan_tasks({"s": Sample("s")}, readers, references=())
+    plan = plan_tasks({"s": Sample("s")}, readers)
     results = run_in_order(plan, run)
     assert ran == ["left", "right", "after_right"]
     status = {task.label: (r.status, r.message) for task, r in results.items()}
@@ -463,9 +431,9 @@ def test_a_generation_file_is_given_hashed_and_resolved_from_the_problem_directo
         "bytes": path.stat().st_size,
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
-    # given by the problem, not supplied by the caller: it reads nothing
+    # given by the problem: it reads nothing
     reader = EvaluatorSpec("reader", stage="generation", samples=("gamma",))
-    plan = plan_tasks(file_spec.samples, [reader], references=())
+    plan = plan_tasks(file_spec.samples, [reader])
     assert plan[stage_task("generation", "gamma")].given == "file"
 
 
@@ -680,11 +648,6 @@ def test_the_files_a_problem_names_are_those_its_stages_read(
     assert input_files(ctx, "generation") == {
         "samples.gamma.generation.file": tmp_path / "zh.hepmc"
     }
-    # a supplied simulation reads neither: it does not run, and nothing else needs the event file
-    assert input_files(ctx, "simulation", provided={"simulation"}) == {}
-    assert input_files(ctx, "simulation", provided={"generation"}) == {
-        "samples.gamma.simulation.physics.pdgfile": tmp_path / "particles.tbl"
-    }
 
 
 # --- the bridge runs the required stage once and hands the file to the evaluator ---
@@ -772,98 +735,11 @@ def test_a_failed_stage_blocks_the_evaluator_which_never_runs(
 
 
 @pytest.mark.parametrize(
-    ("label", "message"),
+    ("found", "message"),
     [
-        # a misspelled stage would name a task the plan never makes: the file would be dropped
-        ("gamma/simulaton", "input 'gamma/simulaton': expected SAMPLE/STAGE"),
-        ("pion/simulation", "input 'pion/simulation': expected SAMPLE/STAGE"),
-        ("simulation", "input 'simulation': expected SAMPLE/STAGE"),
-    ],
-)
-def test_an_input_that_names_no_stage_of_a_sample_is_refused(
-    spec: ProblemSpec, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str, message: str
-) -> None:
-    fake = simulation.install(monkeypatch)
-    events_file = tmp_path / "mine.root"
-    events_file.write_bytes(b"fake")
-    with pytest.raises(EvaluationContractError, match=re.escape(message)):
-        evaluate(spec, {CELL: 6}, Reader, inputs={label: events_file}, workdir=tmp_path / "run")
-    assert fake.calls == [] and not (tmp_path / "run").exists()
-
-
-def test_an_input_of_a_stage_no_evaluator_reads_is_refused(
-    spec: ProblemSpec, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = simulation.install(monkeypatch)
-    events_file = tmp_path / "mine.root"
-    events_file.write_bytes(b"fake")
-    # the simulation, supplied too, reads no generation: a generation file would go unread
-    inputs = {"gamma/simulation": events_file, "gamma/generation": events_file}
-    with pytest.raises(
-        EvaluationContractError,
-        match="input 'gamma/generation': no evaluator of the problem reads that stage of gamma",
-    ):
-        evaluate(spec, {CELL: 6}, Reader, inputs=inputs, workdir=tmp_path / "run")
-    assert fake.calls == [] and not (tmp_path / "run").exists()
-
-
-def test_an_input_supplied_by_the_caller_skips_the_stage(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    requested = EVENTS  # the study's, which the supplied file holds
-    fake = simulation.install(monkeypatch, events_with(*[[1]] * requested))
-    events_file = tmp_path / "mine.root"
-    events_file.write_bytes(b"fake")
-    reader = fresh(Reader)
-    candidate = evaluate(spec, {CELL: 6}, reader, inputs={"gamma/simulation": events_file})
-    assert fake.calls == []
-    assert reader.calls[0].inputs["simulation"] == events_file
-    # not run, but identified: the file is recorded with its content hash, and generation,
-    # which only the supplied simulation would have needed, does not appear
-    assert provenance(candidate) == {
-        "simulation": {
-            "provided": str(events_file),
-            "bytes": 4,
-            "sha256": hashlib.sha256(b"fake").hexdigest(),
-            "events_read": requested,
-        }
-    }
-    # a simulation the caller supplied was not made with the candidate's geometry
-    assert candidate.supplied == {"gamma/simulation"}
-    assert not candidate.represents_candidate
-
-
-def test_a_supplied_generation_still_represents_the_candidate(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    simulation.install(monkeypatch)
-    hepmc = tmp_path / "mine.hepmc"
-    hepmc.write_bytes(b"HepMC::Version 3\n")
-    candidate = evaluate(
-        spec,
-        {CELL: 6},
-        Reader,
-        inputs={"geometry": geometry, "gamma/generation": hepmc},
-        workdir=tmp_path / "run",
-    )
-    # the candidate's geometry was simulated; the events do not depend on it
-    assert candidate.supplied == {"gamma/generation"} and candidate.represents_candidate
-
-
-@pytest.mark.parametrize(
-    ("supplied", "found", "message"),
-    [
-        (False, 2, f"incomplete simulation: 2 of {EVENTS} events"),
-        (False, 0, f"incomplete simulation: 0 of {EVENTS}"),
-        (False, EVENTS + 1, f"incomplete simulation: {EVENTS + 1} of {EVENTS} events"),
-        # a file the caller supplies is never sliced: it must hold the events the study asks for
-        (
-            True,
-            2,
-            f"mine.root holds 2 events, but the study evaluates {EVENTS} of gamma; to evaluate "
-            "this file, give events: {gamma: 2} in the study",
-        ),
-        (True, 0, f"mine.root holds 0 events, but the study evaluates {EVENTS} of gamma"),
+        (2, f"incomplete simulation: 2 of {EVENTS} events"),
+        (0, f"incomplete simulation: 0 of {EVENTS}"),
+        (EVENTS + 1, f"incomplete simulation: {EVENTS + 1} of {EVENTS} events"),
     ],
 )
 def test_a_simulation_output_without_the_requested_events_fails_before_the_evaluator(
@@ -871,16 +747,12 @@ def test_a_simulation_output_without_the_requested_events_fails_before_the_evalu
     geometry: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    supplied: bool,
     found: int,
     message: str,
 ) -> None:
     simulation.install(monkeypatch, events_with(*[[1]] * found))
     reader = fresh(Reader)
     inputs = {"geometry": geometry}
-    if supplied:
-        inputs["gamma/simulation"] = tmp_path / "mine.root"
-        inputs["gamma/simulation"].write_bytes(b"fake")
     candidate = evaluate(spec, {CELL: 6}, reader, inputs=inputs, workdir=tmp_path / "run")
     (record,) = candidate.records
     assert reader.calls == []
@@ -1147,38 +1019,6 @@ def test_a_generation_file_the_filesystem_cannot_read_is_a_loss_never_a_failed_s
 # --- a supplied generation file is authoritative (review finding) ---
 
 
-def test_a_supplied_generation_file_replaces_the_particle_gun(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = simulation.install(monkeypatch)
-    hepmc = tmp_path / "mine.hepmc"
-    hepmc.write_bytes(b"HepMC::Version 3\n")
-    # the problem describes a gun, yet the caller's file is what is simulated; preflight agrees
-    assert check_stages(context(spec), "simulation", provided={"generation"}) == ["simulation"]
-    reader = fresh(Reader)
-    candidate = evaluate(
-        spec,
-        {CELL: 6},
-        reader,
-        inputs={"geometry": geometry, "gamma/generation": hepmc},
-        workdir=tmp_path / "run",
-    )
-    ((argv, _),) = fake.calls
-    assert f"--inputFiles={hepmc}" in argv
-    assert not any(a.startswith(("--gun", "--enableGun")) for a in argv)
-    assert candidate.records[0].result.status is Status.VALID
-    stages = provenance(candidate)
-    assert list(stages) == ["generation", "simulation"]
-    assert stages["generation"]["provided"] == str(hepmc)
-    assert stages["generation"]["sha256"] == hashlib.sha256(hepmc.read_bytes()).hexdigest()
-    assert "argv" in stages["simulation"]
-
-
-def test_a_supplied_generation_file_needs_no_generation_in_the_problem(spec: ProblemSpec) -> None:
-    alone = StageContext({"simulation": spec.samples["gamma"].stages["simulation"]})
-    assert check_stages(alone, "simulation", provided={"generation"}) == ["simulation"]
-
-
 def test_the_request_carries_the_events_and_seed_of_its_stage(
     spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1187,19 +1027,6 @@ def test_the_request_carries_the_events_and_seed_of_its_stage(
     evaluate_one(spec, {CELL: 6}, reader, inputs={"geometry": geometry}, workdir=tmp_path / "run")
     seed = stage_seed(SEED, spec.samples["gamma"], "simulation")
     assert (reader.calls[0].events, reader.calls[0].seed) == (EVENTS, seed)
-
-
-def test_events_the_caller_supplies_reach_their_readers_without_a_seed(
-    doc: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # they were not made from a seed k4opt gave: never the one the stage would have run with
-    simulation.install(monkeypatch, events_with(*[[1]] * EVENTS))
-    events_file = tmp_path / "mine.root"
-    events_file.write_bytes(b"fake")
-    reader = fresh(Reader)
-    evaluate(parse_problem(doc), {CELL: 6}, reader, inputs={"gamma/simulation": events_file})
-    # the study's events, which the file holds; no seed
-    assert (reader.calls[0].events, reader.calls[0].seed) == (EVENTS, None)
 
 
 class OwnWorkflow(Evaluator):
@@ -1391,22 +1218,20 @@ def test_an_artifact_must_be_a_file_of_the_evaluation_and_as_declared(
 
 
 def test_an_artifact_needs_a_directory_of_the_evaluation(
-    spec: ProblemSpec, geometry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    doc: dict[str, Any], tmp_path: Path
 ) -> None:
-    requested = EVENTS  # the study's, which the supplied file holds
-    simulation.install(monkeypatch, events_with(*[[1]] * requested))
-
-    class Without(Reader):
+    class Without(Evaluator):
+        name = "calo.single_particle_shower"
+        metrics: ClassVar[Any] = {"a.rms": "mm", "a.cells": "1"}
         artifacts = ("plot",)
+        collection: str = ""  # which the tests' problem sets
 
         def evaluate(self) -> Returned:
             plot = written(tmp_path / "p.txt")
             return Result({"a.rms": 1.0, "a.cells": 5}, artifacts={"plot": plot})
 
-    events = tmp_path / "events.root"
-    events.write_bytes(b"x")
     with pytest.raises(EvaluationContractError, match="has no directory of its own to write it"):
-        evaluate(spec, {CELL: 6}, Without, inputs={"gamma/simulation": events})
+        evaluate(without_stages(doc), {CELL: 6}, Without)
 
 
 @pytest.mark.parametrize("name", ["metrics", "artifacts", "total"])

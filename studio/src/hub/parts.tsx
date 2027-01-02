@@ -22,7 +22,8 @@ export function Sign({ entry, size = 18 }: { entry: Entry; size?: number }) {
   return <Tile kind={entry.kind} icon={icon} size={size} />;
 }
 
-const combines = (evaluator: Evaluator) => evaluator.roles.length > 0;
+const combines = (evaluator: Evaluator) =>
+  evaluator.inputs.some(({ reads }) => reads === "results");
 
 function Tile({ kind, icon, size }: { kind: string; icon: string; size: number }) {
   return (

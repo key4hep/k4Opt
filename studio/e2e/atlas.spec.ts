@@ -4,7 +4,7 @@ import { manyOf } from "../tests/many";
 
 const hub = JSON.parse(readFileSync(new URL("../tests/hub.json", import.meta.url)).toString());
 const many = manyOf(hub);
-const PROBLEM = "problems/cld-ecal-granularity.yaml";
+const PROBLEM = "problems/tracker/radius.yaml";
 const PROBLEM_TITLE = hub.problems.find(({ key }: { key: string }) => key === PROBLEM).title;
 
 const problems: string[] = [];
@@ -145,7 +145,7 @@ test("Page Down reaches every entry, and Page Up goes back", async ({ page }) =>
   await page.goto("./?hub&view=groups");
   await map(page).focus();
   const said = page.locator("main > [role=status]");
-  const all = [hub.studies, hub.problems, hub.evaluators, hub.samples].flat().length;
+  const all = [hub.studies, hub.problems, hub.measurements, hub.samples].flat().length;
   const seen: string[] = [];
   for (let i = 0; i < all; i++) {
     await page.keyboard.press("PageDown");
@@ -244,7 +244,7 @@ test("a kind is highlighted, and the address says so", async ({ page }) => {
   await page.goto("./?hub");
   const kind = page
     .getByRole("group", { name: "Highlight" })
-    .getByRole("button", { name: "Evaluators" });
+    .getByRole("button", { name: "Measurements" });
   await kind.click();
   await expect(kind).toHaveAttribute("aria-pressed", "true");
   expect(query(page)).toBe("?hub&view=map&kind=evaluator");
@@ -401,6 +401,13 @@ test("with less motion wanted, the map stands still at once", async ({ page }) =
 
 test("the Hub as it was on a day", async ({ page }) => {
   const strip = page.getByRole("group", { name: "The Hub over time" });
+  const oneDay = Object.fromEntries(
+    ["studies", "problems", "samples", "measurements"].map((name) => [
+      name,
+      hub[name].map((each: object) => ({ ...each, added: "2026-12-01" })),
+    ]),
+  );
+  await publish(page, { ...hub, ...oneDay });
   await page.goto("./?hub&view=map");
   await expect(map(page)).toBeVisible();
   await expect(strip).toHaveCount(0); // all came on one day
@@ -429,13 +436,15 @@ test("the Hub as it was on a day", async ({ page }) => {
 });
 
 test("on a day before, an entry is not found by what it was used with later", async ({ page }) => {
+  const CLD = "FCCee/CLD/compact/CLD_o2_v09/CLD_o2_v09.xml";
   const dated = (all: object[], added: string) => all.map((each) => ({ ...each, added }));
   await publish(page, {
     ...hub,
-    evaluators: dated(hub.evaluators, "2026-01-01"),
+    measurements: dated(hub.measurements, "2026-01-01"),
     ...Object.fromEntries(
       ["studies", "problems", "samples"].map((name) => [name, dated(hub[name], "2026-02-01")]),
     ),
+    problems: dated(hub.problems, "2026-02-01").map((problem) => ({ ...problem, geometry: CLD })),
   });
   await page.goto("./?hub");
   await find(page).fill("CLD");
@@ -446,11 +455,11 @@ test("on a day before, an entry is not found by what it was used with later", as
   await expect(page.locator(".atlas-found")).toContainText("Nothing found");
   await expect(page.getByRole("listbox")).toHaveCount(0);
   // nor does its panel say so
-  const { key } = hub.evaluators.find(({ title }: { title: string }) => !title.includes("CLD"));
+  const { key } = hub.measurements.find(({ title }: { title: string }) => !title.includes("CLD"));
   await page.goto(`./?hub&focus=${encodeURIComponent(key)}`);
-  await expect(panel(page)).toContainText("Evaluator · CLD");
+  await expect(panel(page)).toContainText("Measurement · CLD");
   await strip.getByRole("slider", { name: "Day" }).fill("0");
-  await expect(panel(page)).toContainText("Evaluator");
+  await expect(panel(page)).toContainText("Measurement");
   await expect(panel(page)).not.toContainText("CLD");
   await find(page).fill("CLD");
   await strip.getByRole("button", { name: "Now" }).click();
@@ -493,7 +502,7 @@ test("the day stays while an entry is read, and leads to none that was not there
       problem.samples.some(({ key }: { key: string }) => key === each.key) &&
       each.added < problem.added,
   );
-  const all = [many.studies, many.problems, many.samples, many.evaluators].flat().map(day).sort();
+  const all = [many.studies, many.problems, many.samples, many.measurements].flat().map(day).sort();
   const since = (Date.parse(sample.added) - Date.parse(all[0] ?? "")) / 86_400_000;
   await publish(page, many);
   await page.goto(`./?hub&view=map&focus=${encodeURIComponent(problem.key)}`);
@@ -644,14 +653,14 @@ test("what is picked in the search stays picked while days are played", async ({
 
 test("a long group shows its first entries, and all when asked", async ({ page }) => {
   await publish(page, many);
-  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.evaluators[0].key)}`);
+  await page.goto(`./?hub&view=map&focus=${encodeURIComponent(many.measurements[0].key)}`);
   const problems = panel(page).locator("section").first();
   await expect(problems.getByRole("link")).toHaveCount(5);
   await problems.getByRole("button", { name: /^All/ }).click();
   expect(await problems.getByRole("link").count()).toBeGreaterThan(50);
   // the picture leads to what it shows, too
   await panel(page).locator("svg [data-key]").first().click();
-  await expect.poll(() => focusOf(page)).not.toBe(many.evaluators[0].key);
+  await expect.poll(() => focusOf(page)).not.toBe(many.measurements[0].key);
 });
 
 test("a press stops the map where it is, and keeps the choice", async ({ page }) => {

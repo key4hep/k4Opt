@@ -31,30 +31,23 @@ from k4opt.evaluation import (
 )
 from k4opt.execution import EvaluationSession
 from k4opt.problem import (
-    Constraint,
     Criteria,
     EvaluatorSpec,
-    Objective,
     Reference,
     parse_problem,
 )
 from k4opt.problem.contract import check_entries
 from k4opt.problem.plan import Judging
 from k4opt.record import CheckedRecord, RecordError
+from tests.support.alone import evaluate_in
 from tests.support.evaluators import by_name
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
 from tests.support.problems import statistics
 
 RADIUS = "radius"
 ECHO = "candidate.first_value"
-# what a study judges a candidate by: the echoed value as its objective, limited in ``1``
-JUDGING = Judging(
-    Criteria(
-        (Objective("test.echo", ECHO, "minimize"),),
-        (Constraint("test.echo", ECHO, max=500, unit="1"),),
-    )
-)
-LIMITED = Judging(Criteria((), JUDGING.criteria.constraints))  # by its limit alone
+# what a study judges a candidate by: the echo, required
+JUDGING = Judging(Criteria(("test.echo",)))
 ECHOED = "evaluations/test.echo"  # the work of the test.echo binding in a record
 DECLARED = "implementations/test.echo"  # what its implementation declares, in a record
 
@@ -127,15 +120,6 @@ def _set(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
 # (what the live implementation declares or does, how the record is edited to say the same)
 CASES: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], None]]] = {
     "another stage": ({"events": Events("simulation")}, _set(f"{DECLARED}/stage", "simulation")),
-    "an objective metric it does not declare": (
-        {"metrics": {"other": "1"}},
-        _set(f"{DECLARED}/metrics", [{"metric": "other", "unit": "1"}]),
-    ),
-    "a constraint unit it does not declare": (
-        {"metrics": {ECHO: "mm"}},
-        _set(f"{DECLARED}/metrics/0/unit", "mm"),
-    ),
-    "an objective metric without a unit": ({"metrics": None}, _set(f"{DECLARED}/metrics", None)),
     "a valid result without the metric the problem names": (
         {"evaluate": Silent.evaluate},
         _set(f"{ECHOED}/measurements", []),
@@ -161,12 +145,14 @@ def test_a_record_is_refused_with_the_words_a_live_session_refuses_it_with(
         pytest.raises(EvaluationContractError) as live,
         EvaluationSession.open(problem_file, by_name(variant), judgings=[JUDGING]) as session,
     ):
-        session.evaluate({RADIUS: 450.0}, tmp_path / "live", statistics(session.spec))
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "live", statistics(session.spec))
     with EvaluationSession.open(problem_file, by_name(Echo), judgings=[JUDGING]) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "recorded", statistics(session.spec))
+        outcome = evaluate_in(
+            session, {RADIUS: 450.0}, tmp_path / "recorded", statistics(session.spec)
+        )
         spec = session.spec
     summary = json.loads(outcome.summary_path.read_text())
-    assert CheckedRecord.from_summary(spec, summary).assessment.feasible is True  # as it was made
+    CheckedRecord.from_summary(spec, summary)  # as it was made, it holds up
     edit(summary)
     with pytest.raises(RecordError) as recorded:
         CheckedRecord.from_summary(spec, summary)
@@ -177,7 +163,7 @@ def test_a_record_of_a_measurement_in_another_unit_than_declared_is_refused(
     tmp_path: Path, problem_file: Path
 ) -> None:
     with EvaluationSession.open(problem_file, by_name(Echo), judgings=[JUDGING]) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     summary = json.loads(outcome.summary_path.read_text())
     _set(f"{ECHOED}/measurements/0/unit", "mm")(summary)
     with pytest.raises(RecordError, match=r"has unit 'mm' but evaluator .* declares '1'"):
@@ -203,7 +189,7 @@ def test_a_record_is_read_back_without_its_implementation(
     )
     loaded = load_evaluator(f"{source}:Echo")
     with EvaluationSession.open(problem_file, by_name(loaded), judgings=[JUDGING]) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         spec = session.spec
     for name in [name for name, m in sys.modules.items() if m is sys.modules[loaded.__module__]]:
         del sys.modules[name]
@@ -211,24 +197,7 @@ def test_a_record_is_read_back_without_its_implementation(
     source.unlink()
     summary = json.loads(outcome.summary_path.read_text())
     assert summary["implementations"]["test.echo"]["source"]["path"] == str(source)
-    assessment = CheckedRecord.from_summary(spec, summary).assessment
-    assert assessment.to_dict() == summary["assessment"] and assessment.feasible is True
-
-
-@pytest.mark.parametrize("judging", [JUDGING, LIMITED])
-def test_a_metric_without_a_unit_is_refused_when_a_study_opens_and_the_message_says_what_to_add(
-    problem_file: Path, judging: Judging
-) -> None:
-    """Or one candidate could be measured in mm, the next in cm, and 40 cm count as less than
-    100 mm. Evaluated alone, a candidate is compared with none."""
-
-    class Free(Echo):
-        metrics = None
-
-    with pytest.raises(EvaluationContractError) as refused:
-        EvaluationSession.open(problem_file, by_name(Free), judgings=[judging])
-    assert f"add metrics = {{{ECHO!r}: '<unit>'}} to its class" in str(refused.value)
-    EvaluationSession.open(problem_file, by_name(Free)).close()
+    assert CheckedRecord.from_summary(spec, summary).status == "valid"
 
 
 @pytest.mark.parametrize(

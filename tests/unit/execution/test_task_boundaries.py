@@ -582,7 +582,7 @@ def test_an_evaluator_s_data_directory_the_filesystem_cannot_look_at_is_no_file_
     data.mkdir()
     (data / "table.txt").write_text("1\n")
     binding: Any = SimpleNamespace(contexts={}, targets={}, data={"cells": {"table": data}})
-    assert set(_session._named(binding, {})) == {"evaluators.cells.settings.table/table.txt"}
+    assert set(_session._named(binding)) == {"evaluators.cells.settings.table/table.txt"}
     stat = os.stat
 
     def failing(path: Any, *args: Any, **more: Any) -> Any:
@@ -592,7 +592,7 @@ def test_an_evaluator_s_data_directory_the_filesystem_cannot_look_at_is_no_file_
 
     monkeypatch.setattr(os, "stat", failing)
     with pytest.raises(OSError, match="Stale file handle"):
-        _session._named(binding, {})
+        _session._named(binding)
 
 
 def failing_twice(

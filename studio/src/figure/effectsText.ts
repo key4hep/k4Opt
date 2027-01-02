@@ -20,9 +20,9 @@ const REASONS: Record<string, string> = {
   constant: "No averages: every trial gave the same value.",
   skill: "No averages: a model cannot predict these trials well enough.",
   unavailable:
-    "No averages: scikit-learn was missing or did not work. Install it and export or publish again.",
+    "No averages: scikit-learn was missing. Install it, then run or publish the study again.",
   failed: "No averages: no model could be fitted to the trials.",
-  size: "No averages: they would make the file too large to open.",
+  size: "No averages: the file would be too large to open with them.",
 };
 
 const listed = new Intl.ListFormat("en-GB");
@@ -35,14 +35,13 @@ export interface Asked {
   results: Results;
 }
 
-/** What there is, as the page names it; none while it is on its way. */
-export function statusOf({ averages, effect }: Asked): Status | null {
-  return averages.state === "loading" ? null : (effect?.status ?? "measured");
+/** What there is, as the page names it. */
+export function statusOf({ effect }: Asked): Status {
+  return effect?.status ?? "measured";
 }
 
 /** Why the panels hold measurements only; none if they do not. */
 export function reasonOf({ averages, effect }: Asked): string | null {
-  if (averages.state === "loading") return "Loading the averages…";
   if (averages.state === "none") return averages.said;
   if (effect === null) return NONE;
   if (effect.status !== "measured") return null;
@@ -87,14 +86,18 @@ export function notesOf(asked: Asked, flat: string[], hasCuts: boolean): string[
         `${parameter.called} was always ${parameterText(parameter, value)}: effect unknown`,
       );
   }
-  const invalid = results.trials.filter((t) => ["invalid", "rejected"].includes(t.outcome)).length;
+  const invalid = results.trials.filter((t) => t.outcome === "invalid").length;
   if (isShown && invalid > 0)
     notes.push(
       `${invalid} of ${count(results.trials.length, "trial")} invalid: averages may include designs that do not work`,
     );
   const hasSurfaces = effect?.averages.some((a) => a.parameters.length === 2);
   if (isShown && !hasSurfaces)
-    notes.push("Too many parameters or values for averages by two parameters");
+    notes.push(
+      effect.reason === "size"
+        ? "No averages by two parameters: the file would be too large to open with them"
+        : "Too many parameters or values for averages by two parameters",
+    );
   if (isShown && hasSurfaces && flat.length > 0)
     notes.push(
       `Nearly flat for ${listed.format(flat)}: check the two-parameter plots for interactions`,
@@ -132,7 +135,7 @@ export function explained(asked: Asked): Explained {
       caution: null,
     };
   return {
-    summary: `A model fitted to the trials predicts the objective. Its predictions are averaged over the full ranges of ${othersOf(effect)}.`,
+    summary: `A model fitted to the trials predicts the values. Its predictions are averaged over the full ranges of ${othersOf(effect)}.`,
     facts: [
       measured,
       ...quality,

@@ -16,6 +16,7 @@ from k4opt.evaluation import EvaluationContractError, Evaluator, Events
 from k4opt.execution import EvaluationSession, ProvenanceError
 from k4opt.record import CheckedRecord, RecordError
 from tests.support import simulation
+from tests.support.alone import evaluate_in
 from tests.support.evaluators import calibrated
 from tests.support.problems import statistics
 from tests.support.simulation import COLLECTION
@@ -50,7 +51,7 @@ def test_an_evaluator_reads_the_data_the_problem_names_as_the_session_identified
 ) -> None:
     problem = with_data(problem_file, {"calibration": "data/calibration.txt"})  # from the root
     with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         identity = session.identity()
         record = CheckedRecord.from_summary(session.spec, dict(outcome.summary))
     assert outcome.candidate.status == "valid"
@@ -83,7 +84,7 @@ def test_the_metrics_can_depend_on_a_file_whatever_directory_the_run_starts_in(
     problem = with_data(problem_file, given)
     monkeypatch.chdir(tmp_path / "data")
     with EvaluationSession.open(problem, {"test.calibrated": PerLine}) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         record = CheckedRecord.from_summary(session.spec, dict(outcome.summary))
     assert {ref.metric for ref in record.measurements} == {"at_low", "at_high"}
 
@@ -98,7 +99,7 @@ def test_each_evaluation_records_the_data_it_read_by_content(
     (calibration.parent / "reference.txt").write_text("1")
     problem = with_data(problem_file, {"calibration": str(calibration), "tables": "data"})
     with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     data = outcome.summary["samples"]["gamma"]["evaluations"]["test.calibrated"]["data"]
     assert data == {
         "calibration": {"path": str(calibration), "bytes": 3, "sha256": _sha256("2.0")},
@@ -135,7 +136,7 @@ def test_a_record_without_a_well_formed_identity_of_the_data_read_is_refused(
 ) -> None:
     problem = with_data(problem_file, {"calibration": str(calibration)})
     with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     summary = copy.deepcopy(dict(outcome.summary))
     change(summary["samples"]["gamma"]["evaluations"]["test.calibrated"]["data"])
     with pytest.raises(RecordError, match=message):
@@ -160,7 +161,7 @@ def test_a_record_cannot_leave_out_a_file_the_problem_names(
 ) -> None:
     problem = with_data(problem_file, {"calibration": str(calibration)})
     with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     summary = copy.deepcopy(dict(outcome.summary))
     evaluation = summary["samples"]["gamma"]["evaluations"]["test.calibrated"]
     del evaluation["data"]["calibration"]
@@ -175,7 +176,7 @@ def test_an_evaluation_that_was_not_called_names_no_data(
     problem = with_data(problem_file, {"calibration": str(calibration)})
     fake.returncode = 1  # the simulation fails: the evaluation is blocked
     with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     summary = copy.deepcopy(dict(outcome.summary))
     evaluation = summary["samples"]["gamma"]["evaluations"]["test.calibrated"]
     assert evaluation["status"] == "blocked" and evaluation["data"] == {}
@@ -190,10 +191,10 @@ def test_data_changed_between_two_candidates_stops_the_session(
 ) -> None:
     problem = with_data(problem_file, {"calibration": str(calibration)})
     with EvaluationSession.open(problem, {"test.calibrated": calibrated()}) as session:
-        session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         calibration.write_text("999.0")
         with pytest.raises(ProvenanceError, match=rf"{LABEL}\.calibration: .* changed"):
-            session.evaluate({RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
+            evaluate_in(session, {RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
     assert not (tmp_path / "b" / "summary.json").exists()
 
 
@@ -211,7 +212,7 @@ def test_a_directory_of_data_is_identified_file_by_file(
         ]
         (calibration.parent / "added.txt").write_text("new")
         with pytest.raises(ProvenanceError, match=rf"{LABEL}\.tables/added\.txt appeared"):
-            session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+            evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
 
 
 def test_data_that_is_not_there_is_refused_when_the_session_opens(
@@ -267,7 +268,7 @@ def test_a_default_is_relative_to_the_workspace_too(
     with EvaluationSession.open(
         with_data(problem_file, {}), {"test.calibrated": Default}
     ) as session:
-        outcome = session.evaluate({RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
+        outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         record = CheckedRecord.from_summary(session.spec, dict(outcome.summary))
         assert f"{LABEL}.calibration" in session.identity()["inputs"]
     assert [m.value for m in record.measurements.values()] == [6.0]

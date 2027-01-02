@@ -1,122 +1,122 @@
 # Run large studies
 
-## Know the cost before you start
+## Know the cost first
 
 ```bash
-k4opt explain examples/workspace/studies/cld-pi0-grid.yaml
+k4opt explain studies/cell_size.yaml
 ```
 
-`explain` prints how many simulations, reconstructions and evaluations a study runs at most and
-how many events it simulates. Then run **one candidate** with the study's events to learn the
-time and memory of each stage:
+prints how many simulations, reconstructions and events a study needs. Run it once with few events, to learn how
+long an event takes and how much memory `ddsim` needs: set `events_per_point: 50` in a copy of the study.
+This also shows what `k4opt check` cannot know: whether the events that the reconstruction writes hold what a class
+reads.
 
-```bash
-k4opt evaluate examples/workspace/studies/cld-pi0-check.yaml --output runs/one-candidate
-```
+For scale: a CLD simulation of 1,000 photons of 10 GeV took five minutes on one core of lxplus and needed 2.2 GB of
+memory. About 45 s of it are the start of `ddsim`, whatever the number of events.
 
-Its `summary.json` holds the elapsed time and peak memory of every stage; in a study,
-`k4opt study trial DIR N` prints the times.
-
-For scale: a CLD simulation of 1000 photons of 10 GeV took about 6.5 minutes on one core, of
-which about 3 minutes are Geant4 starting up (Key4hep nightly of 2026-12-04, lxplus).
+`k4opt run STUDY --max-events 100000` refuses a study that simulates more events than you meant.
 
 ## Use several cores
 
 ```bash
-k4opt optimize STUDY --workers 16 --output runs/my-study
+k4opt run studies/cell_size.yaml --workers 4
 ```
 
-`--workers N` runs up to N tasks at once: simulations, reconstructions and evaluations of one or
-several trials. It limits processes, not memory: choose N so that N simulations fit in memory.
-A CLD simulation needed about 3 GB; `k4opt evaluate` prints an estimate per task.
-`--workers auto` uses every core the process may use; on a shared machine such as lxplus, give a
-number. A simulation with `numberOfThreads: T` holds T workers.
-`--workers inline` runs every task in the k4opt process itself, one after another: for
-debugging, where a crash of an evaluator ends the study.
+`--workers 4` runs up to four simulations, reconstructions or measurements at once. The results are the same for any
+number, but a search goes another way: its strategy knows less when several candidates run at once. Each simulation
+needs memory of its own, about 2.2 GB for CLD. `--workers auto` uses every core you may use; on a machine you share,
+such as lxplus, give a number.
 
-With a grid, more workers change nothing but the time. With Optuna, the next candidate is chosen
-from the trials that have ended, so more workers make the search less informed at the start and
-the proposals depend on the order in which trials end.
-
-## Simulate once
-
-k4opt never runs a stage twice if an identical one already ran: in the same study, a candidate
-that differs only in the reconstruction or in evaluator settings reuses the simulation.
-`--reuse DIR` extends this to earlier runs and studies:
+If one machine is not enough, the same study runs on [HTCondor](run-on-htcondor.md) or [Slurm](run-on-slurm.md):
 
 ```bash
-k4opt optimize examples/workspace/studies/cld-pi0-focused.yaml --reuse runs/cld-pi0-explore --output runs/cld-pi0-focused
+k4opt run studies/cell_size.yaml --on condor --output /eos/user/j/jdoe/runs/cell_size
 ```
 
-A stage is reused only if everything it was made from is identical: definition, inputs, geometry,
-events, seed, files, programs and software. See [Reuse](../concepts/reuse.md).
+## Stop and go on
 
-## Resume
+Ctrl-C stops a study. **The same command goes on with it**, also after a crash or in another shell. What is finished
+is not repeated: each simulation, reconstruction and measurement is kept as soon as it ends.
 
-A study that was interrupted (Ctrl-C, a closed session, a crash) continues where it stopped. The
-trials that had no result yet are evaluated again, with the same values and events, before any new
-one. Simulations and reconstructions they had finished are
-[reused](../concepts/reuse.md#what-survives-an-interruption), not run again:
+- A study goes on only as it was started. If you changed the study file or a class, k4opt says what changed. Give
+  the changed study another `--output`. Only the `trials` of a search may change, to go on for longer.
+- `--repeat-failed` measures again what failed, for example after a full disk.
+- Five candidates in a row that fail stop a study, since the cause is then most likely not the detector.
 
-```bash
-k4opt optimize STUDY --resume --output runs/my-study
-k4opt optimize STUDY --resume --trials 60 --output runs/my-study   # also: run to 60 trials in all
-```
-
-While a study runs, the file `.lock` in its directory names the machine and the process that work
-on it. A k4opt that was killed (`kill -9`, out of memory, a machine that went down) leaves the file
-behind, and `--resume` then says whose it is. Make sure that nothing works on the study any more,
-remove the file, and resume, on that machine or on another. To stop a study you have no terminal
-for, run `kill <pid>` on that machine with the process in `.lock`: it ends as with Ctrl-C.
-
-A study resumes on what it was started with, from any shell: its own copies of your files and
-Python packages, and the environment of the shell you started it in. To run changed code, start a
-new study, and use `--reuse` to keep what still applies.
-
-A candidate that may hang needs a `timeout` in the problem: otherwise it is evaluated again after
-every resume, since stopping it is no verdict on it.
+If `k4opt` was killed, or its machine went down, it could not remove the file `.lock` in the results. The next start
+then says which process on which machine was working on the study. Make sure that nothing does any more, and delete
+the file.
 
 ## Keep working while it runs
 
-`k4opt optimize` and `k4opt evaluate` first copy your workspace, k4opt, your Python packages, your
-own builds of Key4hep packages (`k4_local_repo`), and your own k4geo and CLDConfig (`K4GEO`,
-`CLDCONFIG`), then run from the copies. So you can edit an evaluator, install a package, rebuild a
-library or switch the Git branch while a study runs. It does not notice, and your change takes effect in the next study you start.
+When a study starts, k4opt copies what it runs: your workspace, k4opt, your Python packages, and your own builds of
+Key4hep packages, k4geo and CLDConfig. You can edit a class or rebuild a library meanwhile. The running study does not
+notice.
 
-The copies are in `.k4opt/snapshots/` beside the output. Studies with the same code share them. The
-first copy takes seconds on a local disk and a few minutes on EOS. A study can resume, its trials can
-be checked, and `--reuse` can use its simulations, only while its copies are there. Delete the
-directory once you need none of these. A study that reused simulations of another also needs the
-other's copies to resume. A file that an evaluator writes beside its own code goes into the copy,
-where later trials find it too.
+The copies are in `.k4opt/snapshots/` beside the results. Studies with the same code share them. A study needs them to
+go on. Delete them when your studies are finished.
 
 Not everything is copied:
 
-- **Files that Git ignores**, such as large data files. Name them in the problem by their absolute
-  path. They are read where they are.
-- **Input files outside the workspace**, such as event files. They can be too large to copy.
-  Changing one stops the study.
-- **The software of a batch profile with its own `environment`**. Only your workspace is copied.
-  Changing k4opt, a package or a build that the study uses stops it.
-- **A few local builds**, whose copy might still use the original. k4opt names them as it starts.
-  Changing one stops the study, so install a rebuild into another directory while it runs.
-- **Credentials.** A variable such as `HF_TOKEN` stays set, but k4opt never writes it down.
+- **Files that Git ignores**, unless the study names them, such as with `{file: ...}`. The copy holds at most 1 GB:
+  name large data by its absolute path.
+- **Files outside the workspace**. Do not change them while the study runs. Events of existing files are copied once,
+  into the results: see [below](#save-disk-space).
+- **A few local builds** that only work where they are. k4opt names them as it starts.
 
-[What k4opt copies and what it does not](../reference/profiles.md#what-is-settled-automatically)
-has the details. A study you start from Python (`k4opt.optimization.optimize`) runs in that Python,
-without copies: do not change its code or packages until it has ended.
+[Execution profiles](../reference/profiles.md#what-is-settled-automatically) has the details.
+
+## Save disk space
+
+Simulated events need the most space: 1,000 photons of 10 GeV in CLD take 40 MB. To delete them as soon as everything that reads them has finished:
+
+```bash
+k4opt run studies/cell_size.yaml --delete-events
+```
+
+The results and the logs stay. If you raise the `trials` of a search later, events that its designs share are simulated
+once more.
+
+Events of existing files take space as well. The first candidate copies those that the study reads, all of them unless
+`events_per_point` says how many. `k4opt explain` names them under Cost.
+
+## Use what another study made
+
+If you change a class or a threshold and start again with another `--output`, the events are the same. Name the study
+that made them:
+
+```bash
+k4opt run studies/cell_size.yaml --output runs/cell_size_new_class --reuse runs/cell_size
+```
+
+A simulation or reconstruction of the other study is taken over where it was made from the same things: the same
+detector, options, files, seed and number of events, on the same Key4hep build with the same k4opt. Everything else
+runs. The measurements always run again, so their results come from the class as it is now. `--reuse` can be given
+several times. The events taken over stay in the other study: keep it as long as the new one, and do not run it with
+`--delete-events`, whose events cannot be taken over.
+
+After an update of Key4hep or of k4opt nothing is taken over. To measure the events of an older study all the same,
+name its files as a sample:
+
+```yaml
+samples:
+  photons:
+    simulated: runs/cell_size/candidates/000001/samples/photons/simulation/attempts/8d1727d7f40702e5/events.edm4hep.root
+```
+
+`results.jsonl` names these files under `events`. Each point becomes a sample of its own, with what the class asks
+for, such as `at: {energy: 10 GeV}`. The geometry has to be the one they were simulated in.
 
 ## Run in the background
 
-On lxplus, run long studies inside `tmux`, started through `systemd-run` so that it survives your
-logout (a `tmux` started on its own is ended with your session):
+On lxplus, start long studies inside `tmux`, through `systemd-run`: a `tmux` started on its own ends when you log
+out.
 
 ```bash
 loginctl enable-linger    # once: what you start may outlive your login
 systemd-run --scope --user tmux -L k4opt new -s my-study
 ```
 
-`-L k4opt` starts a `tmux` apart from one you may have running, which could end with your login.
 To come back to the study, log in to the same machine and run:
 
 ```bash
@@ -125,55 +125,25 @@ tmux -L k4opt attach -t my-study
 
 ## Keep your Kerberos ticket valid
 
-A study that uses EOS or AFS, or submits to HTCondor at CERN, needs a valid Kerberos ticket for as
-long as it runs. A ticket lasts one day, or up to five if it can be renewed. To keep it valid for
-longer, run once, on lxplus:
+A study that uses EOS or AFS, or submits to HTCondor at CERN, needs a valid Kerberos ticket for as long as it runs. A
+ticket lasts one day, or up to five if it can be renewed. To keep it valid for longer, run once, on lxplus:
 
 ```bash
 k4opt auth setup
 ```
 
-It asks for your CERN password and keeps a key made from it (a *keytab*) in
-`~/.config/k4opt/kerberos`, readable by you alone; the password itself is not kept. From then on
-every `k4opt optimize` and `k4opt evaluate` renews its ticket, however long it runs, and says so as
-it starts:
+It asks for your CERN password and keeps a key made from it (a *keytab*) in `~/.config/k4opt/kerberos`, readable by
+you alone. The password itself is not kept. From then on, `k4opt run` renews its ticket and says so as it starts:
 
-```
+```text
   ✔ Kerberos ticket of jdoe@CERN.CH, renewed automatically
 ```
 
 - **Your password changed:** run `k4opt auth setup` again. Running studies pick up the new key.
 - **Check that it works:** `k4opt auth status`.
 - **Stop using it:** `k4opt auth disable` removes the key.
-- **You have a keytab already**, or your site is not CERN: `k4opt auth setup --keytab FILE`.
-  k4opt keeps a copy of the whole file, so give it one that holds only your own account.
+- **You have a keytab already**, or your site is not CERN: `k4opt auth setup --keytab FILE`. k4opt keeps a copy of
+  the whole file, so give it one that holds only your own account.
 
-Keep the key as safe as your password: whoever reads it can act as you until your password changes.
-If that may have happened, change your password, then run `k4opt auth setup` again.
-
-To keep a study running after you log out, you also need `tmux`, as [above](#run-in-the-background).
-
-## Disk space
-
-Put the output on a disk with enough space: each trial of the
-[first study](../getting-started/first-study.md) (1000 photons of 10 GeV in CLD) takes about
-40 MB, and nothing in a study directory is deleted.
-
-## Time limits
-
-`timeout` (seconds) in a problem limits every stage and evaluation; a stage or evaluator can set
-its own. A candidate that exceeds it ends as `failed`, and the study goes on. An evaluation that
-cannot be stopped, since it waits for a filesystem that does not respond, is tried again instead.
-Time limits need worker processes.
-
-## Use a batch system
-
-When one machine is not enough, the same study runs its tasks as jobs of a batch system,
-HTCondor or Slurm:
-
-```bash
-k4opt optimize STUDY --on condor --output /eos/user/j/jdoe/runs/my-study
-k4opt optimize STUDY --on slurm --output $SCRATCH/runs/my-study
-```
-
-See [Run on HTCondor](run-on-htcondor.md) and [Run on Slurm](run-on-slurm.md).
+Keep the key as safe as your password: whoever reads it can act as you until your password changes. If that may have
+happened, change your password, then run `k4opt auth setup` again.
