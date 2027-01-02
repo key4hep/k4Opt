@@ -2,31 +2,35 @@
 (``simulation: {files: "/eos/.../zbb_*.root"}``) instead of being run.
 
 The files are one sequence of events, in the order they are listed, those a pattern stands for in
-the order of their names. A study evaluates its ``events`` of them, a replicate the ones after those
-of the replicates before it (:func:`k4opt.problem.statistics.first_event`). :func:`find` looks into
-the files before anything runs, and only into as many as the study needs. :func:`copy_events` then
-writes the events one stage stands for into one file, exactly as they are, so that whatever reads
-the stage reads those events and no others. Both run in a process of their own."""
+the order of their names. A study evaluates its ``events`` of them, from the first or from the one
+its statistics give (``first``). :func:`find` looks into the files before anything runs, and only
+into as many as the study needs. :func:`copy_events` then writes the events one stage stands for
+into one file, exactly as they are, so that whatever reads the stage reads those events and no
+others. Both run in a process of their own."""
 
 from __future__ import annotations
 
+import bz2
 import fnmatch
+import gzip
 import json
+import lzma
 import os
 import re
 import resource
 import subprocess
 import sys
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+import zlib
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Any
 
 from k4opt import xrootd
 from k4opt.errors import K4OptError
 from k4opt.frozen import Json
 from k4opt.hashing import Stat, stat_of
-from k4opt.program import ProgramError, Settable, crashed, ended, peak
+from k4opt.program import ProgramError, crashed, ended, peak
 from k4opt.xrootd import Place
 
 FILES = "files"
@@ -35,6 +39,8 @@ INPUT = re.compile(r"samples\.(?P<sample>[^.]+)\.[^.]+\.files\[(?P<index>\d+)\]"
 SUFFIXES = (".root", ".sio")
 """What the files podio reads are called."""
 
+_PACKED = {".gz": gzip, ".bz2": bz2, ".xz": lzma}
+_TEXT = (".hepmc", ".hepmc3")
 _PATTERN = re.compile(r"[*?\[]")
 _COMPACT = re.compile(r"[^'\"\[\],]+\.xml")
 
@@ -49,12 +55,14 @@ class EventFile:
     ``compacts``, the paths of the compact files its runs were simulated with, each once (``None``
     for a run that does not say). ``stat`` is its :data:`~k4opt.hashing.Stat` before it was opened,
     by which a session tells whether the file it identifies is the one that was looked into
-    (``None``: not known)."""
+    (``None``: not known). ``collections`` are those of its first event, each with the type of its
+    elements (``edm4hep::Track``)."""
 
     path: Place
     events: int
     compacts: tuple[str | None, ...] = ()
     stat: Stat | None = field(default=None, compare=False)
+    collections: Mapping[str, str] = field(default_factory=dict, compare=False)
 
 
 def texts(options: Mapping[str, Json]) -> tuple[str, ...]:
@@ -64,28 +72,17 @@ def texts(options: Mapping[str, Json]) -> tuple[str, ...]:
     return tuple(str(text) for text in listed)
 
 
-def checker(stage: str) -> Callable[[Mapping[str, Json], Collection[str]], None]:
-    """What checks the options of a ``stage`` read from files: ``files``, and nothing else."""
-
-    def check(options: Mapping[str, Json], pending: Collection[str]) -> None:
-        others = [key for key in options if key != FILES]
-        if others:
-            raise ProgramError(
-                f"{stage}: its events are read from files, so it takes no {', '.join(others)}"
-            )
-        written = options.get(FILES)
-        listed = [written] if isinstance(written, str) else written
-        if not isinstance(listed, (list, tuple)) or not listed:
-            raise ProgramError(
-                f"{stage}.{FILES}: must be a path, a pattern such as events/zbb_*.root, or a list "
-                f"of them, got {written!r}"
-            )
-        for i, text in enumerate(listed):
-            where = f"{stage}.{FILES}" + ("" if isinstance(written, str) else f"[{i}]")
-            if (problem := _wrong(text)) is not None:
-                raise ProgramError(f"{where}: {problem}")
-
-    return check
+def check_files(written: Sequence[object], where: str) -> None:
+    """Raise :class:`~k4opt.program.ProgramError` unless each of the paths and patterns
+    ``written`` at the key ``where`` names EDM4hep files; the message names the key and quotes
+    the path."""
+    if not written:
+        raise ProgramError(
+            f"{where}: must be a path, a pattern such as events/zbb_*.root, or a list of them"
+        )
+    for text in written:
+        if (problem := _wrong(text)) is not None:
+            raise ProgramError(f"{where}: {problem}")
 
 
 def _wrong(text: object) -> str | None:
@@ -118,14 +115,6 @@ def _wrong(text: object) -> str | None:
         )
         return f"{text!r} is no EDM4hep file ({' or '.join(SUFFIXES)}){hint}"
     return None
-
-
-def settable(option: str) -> Settable:
-    """No parameter chooses the events: every candidate is measured on the same."""
-    raise ProgramError(
-        f"{option}: a parameter cannot set anything of events read from files: they are the same "
-        "for every candidate"
-    )
 
 
 def listed(
@@ -181,19 +170,41 @@ def find(paths: Sequence[Place], enough: int) -> list[EventFile]:
     for path, each in zip(paths, said, strict=False):
         if "error" in each:
             raise EventFilesError(f"{path} {each['error']}")
-        if others := set(each["collections"]) ^ set(said[0]["collections"]):
+        held = each["collections"]
+        if others := set(held) ^ set(said[0]["collections"]):
             raise EventFilesError(
                 f"{path} and {paths[0]} do not hold the same collections: only one of them has "
                 f"{', '.join(sorted(others))}"
             )
         size, mtime, ctime, inode = each["stat"]
         stat = (size, mtime, ctime, inode)
-        found.append(EventFile(path, each["events"], tuple(each["compacts"]), stat))
+        found.append(EventFile(path, each["events"], tuple(each["compacts"]), stat, held))
     if failed and len(found) < len(paths) and sum(file.events for file in found) < enough:
         raise EventFilesError(f"{paths[len(found)]} cannot be read: {failed}")
     if failed:
         raise EventFilesError(f"after {found[-1].path} was read, {failed}")
     return found
+
+
+def held(path: Path, enough: int) -> int | None:
+    """How many events the HepMC text file ``path`` holds, counted up to ``enough``; ``None`` for
+    a file of another format, one without any event as HepMC writes them, or one that cannot be
+    read."""
+    packed = path.suffix if path.suffix in _PACKED else ""
+    if not path.name.removesuffix(packed).endswith(_TEXT):
+        return None
+    opened: Callable[..., IO[bytes]] = _PACKED[packed].open if packed else open
+    count = 0
+    try:
+        with opened(path, "rb") as lines:
+            for line in lines:
+                if line.startswith(b"E "):
+                    count += 1
+                    if count == enough:
+                        break
+    except (OSError, EOFError, lzma.LZMAError, zlib.error):
+        return None
+    return count or None
 
 
 def copy_events(files: Sequence[tuple[Place, int, int]], output: Path) -> int | None:
@@ -208,8 +219,7 @@ def copy_events(files: Sequence[tuple[Place, int, int]], output: Path) -> int | 
             raise EventFilesError(f"writing {output} failed: {failed}")
         raise EventFilesError(
             f"copying from {said[-1]['reading']} to {output} failed: {failed}. If the first is "
-            "damaged, replace it and start a new study, with --reuse to keep what this one has "
-            "simulated"
+            "damaged, replace it and start the study again with another --output"
         )
     memory: int | None = said[-1]["memory"]
     return memory
@@ -280,9 +290,39 @@ def _look(paths: Sequence[str], enough: int) -> Iterator[dict[str, Any]]:
             return
 
 
+_ELEMENT = r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)?"
+# EDM4hep's associations: podio::Link<From, To> (ReconstructedParticle to MCParticle, say)
+_LINK = re.compile(rf"(?:podio::)?Link<\s*(?P<a>{_ELEMENT})\s*,\s*(?P<b>{_ELEMENT})\s*>")
+# what a collection of plain numbers holds
+_NUMBERS = {"float", "double", "int", "bool"} | {
+    f"{sign}int{bits}_t" for sign in ("", "u") for bits in (8, 16, 32, 64)
+}
+
+
+def is_type(name: str) -> bool:
+    """Whether ``name`` can be the type of the elements of a collection."""
+    return bool(re.fullmatch(_ELEMENT, name) or _LINK.fullmatch(name))
+
+
+def podio_type(name: str) -> str:
+    """The type ``name`` of a collection's elements as podio writes it: ``Track`` is
+    ``edm4hep::Track``, and ``Link<Track,MCParticle>``
+    ``podio::Link<edm4hep::Track,edm4hep::MCParticle>``."""
+    if (link := _LINK.fullmatch(name)) is not None:
+        return f"podio::Link<{podio_type(link['a'])},{podio_type(link['b'])}>"
+    if name == "int":
+        return "int32_t"
+    return name if "::" in name or name in _NUMBERS else f"edm4hep::{name}"
+
+
+def type_name(name: Any) -> str:
+    """The text of a podio type name, which is a C++ ``string_view`` (not a ``str``) in PyROOT."""
+    return name if isinstance(name, str) else str(name.data())[: int(name.size())]
+
+
 def _opened(path: str) -> dict[str, Any]:
-    """How many events ``path`` holds, the first one read whole, the names of its collections, and
-    the compact files of the detectors."""
+    """How many events ``path`` holds, the first one read whole, its collections with the types of
+    their elements, and the compact files of the detectors."""
     from podio.reading import get_reader
 
     _strict()
@@ -291,13 +331,19 @@ def _opened(path: str) -> dict[str, Any]:
     events: Any = reader.get("events") if "events" in categories else ()
     if not len(events):
         return {"error": "holds no events; move it away, or list the others"}
-    collections = [str(name) for name in events[0].getAvailableCollections()]
-    for name in collections:
-        len(events[0].get(name))
+    collections = {}
+    for name in map(str, events[0].getAvailableCollections()):
+        collection = events[0].get(name)
+        len(collection)
+        collections[name] = type_name(collection.getValueTypeName())
     compacts: dict[str | None, None] = {}  # a file merged from others has the runs of each
     for run in reader.get("runs") if "runs" in categories else ():
         # ddsim writes the list of its compact files as text: "['/path/of/CLD_o2_v07.xml']"
-        named = _COMPACT.search(str(run.get_parameter("compactFile") or ""))
+        try:
+            said = str(run.get_parameter("compactFile"))
+        except KeyError:  # not every program says it
+            said = ""
+        named = _COMPACT.search(said)
         compacts[None if named is None else named[0]] = None
     return {"events": len(events), "collections": collections, "compacts": list(compacts)}
 

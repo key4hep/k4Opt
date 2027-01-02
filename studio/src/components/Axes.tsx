@@ -18,6 +18,7 @@ export function Axes({ quantities, axes, onChange }: Props) {
   const isFirst = first.length === axes.length && first.every((key) => held.has(key));
   const groups = [
     ["Objectives", (q: Quantity) => q.kind === "objective"],
+    ["Measured", (q: Quantity) => q.kind === "measured"],
     ["Parameters", (q: Quantity) => q.kind === "parameter" && q.varies],
     ["The same for every trial", (q: Quantity) => q.kind === "parameter" && !q.varies],
     ["Order", (q: Quantity) => q.kind === "trial"],

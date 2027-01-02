@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from k4opt.ddsim import simulate
-from k4opt.evaluation import count_events
+from k4opt.edm4hep import count_events
 from k4opt.k4run import dry_run, properties, reconstruct
 from k4opt.software.observe import observe
 from k4opt.xmlio import Edit

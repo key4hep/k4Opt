@@ -55,7 +55,7 @@ describe("the trials a filter keeps", () => {
 
   it("are compared by what was recorded, not by how it reads", () => {
     const close = structuredClone(synthetic);
-    const first = close.trials[0]?.assessment?.objectives?.[0];
+    const first = close.candidates[0]?.objectives?.[0];
     if (!first) throw new Error("no objective");
     first.value = 299.99999;
     const { trials } = readResults(close);
@@ -113,24 +113,18 @@ describe("a cut in words", () => {
 
   it("tells an objective from a parameter of the same title, and only then", () => {
     const alike = structuredClone(synthetic);
-    Object.assign(alike.study.optimization.objectives[0] ?? {}, { title: "Radius" });
-    Object.assign(alike.study.problem.definition.parameters.radius, { title: "Radius" });
+    Object.assign(alike.parameters[0] ?? {}, { title: "a" });
     const study = readResults(alike);
     const found = quantitiesOf(study);
-    expect(found.map((q) => q.apart)).toEqual([
-      "Radius (objective)",
-      "b",
-      "Radius (parameter)",
-      "Trial",
-    ]);
-    expect(found.map((q) => q.called)).toEqual(["Radius", "b", "Radius", "Trial"]); // as k4opt does
+    expect(found.map((q) => q.apart)).toEqual(["a (objective)", "b", "a (parameter)", "Trial"]);
+    expect(found.map((q) => q.called)).toEqual(["a", "b", "a", "Trial"]);
     const texts = [a, radius].map((key) => {
       const filter = cut([key, { low: 250, high: 390 }]);
       return filterText(filter, found, study.trials, new Set());
     });
     expect(texts).toEqual([
-      "0 of 8 trials match: Radius (objective) 250 to 390 mm",
-      "0 of 8 trials match: Radius (parameter) 250 to 390",
+      "0 of 8 trials match: a (objective) 250 to 390 mm",
+      "0 of 8 trials match: a (parameter) 250 to 390",
     ]);
   });
 

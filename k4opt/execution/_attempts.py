@@ -10,7 +10,7 @@ made an accepted stage:
   evicted job again under its id) finds it and writes nothing;
 * ``<attempt>/``: the attempt's own directory, where the task makes its files, created by the
   task as it always created its directory
-  (:func:`~k4opt.problem.plan.attempt_directory`);
+  (:func:`~k4opt.execution.tasks.attempt_directory`);
 * ``<attempt>.outcome.json``: what the attempt left (:func:`encode`), written last and never over
   another (:func:`publish_outcome`). The first one written is the attempt's, whoever writes it:
   what ran the attempt, once it ended, or the coordinator, which gives up an attempt that left
@@ -76,7 +76,6 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from k4opt.errors import K4OptError, exists, make_dirs, realpath
-from k4opt.evaluation import Artifact, EvaluationResult, Measurement, Status
 from k4opt.execution._tasks import Observations, TaskOutcome, TaskSpec
 from k4opt.execution._worker import RefusedError, RemoteTraceback, TaskError
 from k4opt.execution.errors import (
@@ -90,9 +89,10 @@ from k4opt.execution.errors import (
     UnexplainedLossError,
     UnfencedLossError,
 )
+from k4opt.execution.results import Artifact, EvaluationResult, Status
+from k4opt.execution.tasks import ATTEMPT_ID, ATTEMPTS, Kind, Plan, TaskId, attempt_directory
 from k4opt.frozen import FrozenMap, Json, same_json, thaw
 from k4opt.jsonio import publish, replace
-from k4opt.problem.plan import ATTEMPT_ID, ATTEMPTS, Kind, Plan, TaskId, attempt_directory
 from k4opt.record.results import DONE, PeakMemory
 
 ACCEPTED = "accepted.json"
@@ -631,9 +631,8 @@ def _identity(spec: TaskSpec) -> dict[str, Any]:
 
 
 def _given(spec: TaskSpec) -> set[Path | None]:
-    """The input the caller gave the task ``spec`` describes: a file supplied for a stage, a
-    geometry given ready."""
-    return {spec.supplied, None if spec.geometry is None else spec.geometry.given}
+    """The input the caller gave the task ``spec`` describes: a geometry given ready."""
+    return {None if spec.geometry is None else spec.geometry.given}
 
 
 def _named(outcome: TaskOutcome, given: Collection[Path | None]) -> list[tuple[str, Path]]:
@@ -771,15 +770,6 @@ def _result(result: EvaluationResult) -> dict[str, Any]:
     return {
         "status": result.status.value,
         "message": result.message,
-        "measurements": [
-            {
-                "metric": m.metric,
-                "value": m.value,
-                "unit": m.unit,
-                "uncertainty": m.uncertainty,
-            }
-            for m in result.measurements
-        ],
         "artifacts": {name: path.as_posix() for name, path in result.artifacts.items()},
     }
 
@@ -787,15 +777,6 @@ def _result(result: EvaluationResult) -> dict[str, Any]:
 def _from_result(data: Mapping[str, Any]) -> EvaluationResult:
     return EvaluationResult(
         Status(_str(data["status"])),
-        tuple(
-            Measurement(
-                _str(m["metric"]),
-                _num(m["value"]),
-                _str(m["unit"]),
-                _opt_num(m["uncertainty"]),
-            )
-            for m in data["measurements"]
-        ),
         _from_paths(data["artifacts"]),
         _opt_str(data["message"]),
     )

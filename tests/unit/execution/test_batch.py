@@ -39,10 +39,10 @@ from tests.support.batch import SECRET, FakeJobs, recipe_for_this_process
 from tests.support.common import accepted, scientific
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated, statistics
+from tests.support.specs import open_spec
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
-    classes_of,
     probe,
     verified,
     write_problem,
@@ -96,17 +96,13 @@ def on_batch(
         preflight=batch.pop("preflight", False),  # no job but the tasks', unless a test asks
         **batch,
     )
-    session = EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=given, observe="none"
-    )
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers=given, observe="none")
     sessions.append(session)
     return session
 
 
 def local(problem: Path, sessions: list[EvaluationSession]) -> EvaluationSession:
-    session = EvaluationSession.open(
-        problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=2, observe="none"
-    )
+    session = open_spec(problem, judgings=[GAMMA_CELLS], workers=2, observe="none")
     sessions.append(session)
     return session
 
@@ -148,14 +144,13 @@ def test_a_candidate_whose_tasks_ran_as_batch_jobs_has_the_record_of_one_a_worke
 
 
 def _task(summary: dict[str, Any], label: str) -> dict[str, Any]:
-    """The part of ``summary`` of the task ``label`` (``geometry``, ``gamma/simulation``,
-    ``gamma/p``)."""
+    """The part of ``summary`` of the task ``label`` (``geometry``, ``gamma/simulation``, ``p``)."""
     if label == "geometry":
         return summary["geometry"]  # type: ignore[no-any-return]
+    if "/" not in label:
+        return summary["evaluations"][label]  # type: ignore[no-any-return]
     sample, name = label.split("/")
-    part = summary["samples"][sample]
-    found = part["stages"].get(name) or part["evaluations"][name]
-    return found  # type: ignore[no-any-return]
+    return summary["samples"][sample]["stages"][name]  # type: ignore[no-any-return]
 
 
 def evaluate_with(
@@ -178,9 +173,9 @@ def evaluate_with(
     [
         ("gamma/simulation", {"evict": 0.0, "restart": True}, "was evicted"),
         ("gamma/simulation", {"evict": 0.0}, "was removed (evicted)"),
-        ("gamma/p", {"hold": 0.0, "reason": "memory over request"}, "held (memory over request)"),
+        ("p", {"hold": 0.0, "reason": "memory over request"}, "held (memory over request)"),
         ("gamma/simulation", {"kill": True}, "without an outcome"),
-        ("gamma/p", {"lose": True}, "without an outcome"),
+        ("p", {"lose": True}, "without an outcome"),
         ("gamma/simulation", {"truncate": True}, "cannot be read"),
         ("geometry", {"node": {"HOME": "/nowhere"}}, "HOME"),
     ],
@@ -303,7 +298,7 @@ def test_a_batch_system_unreachable_for_a_while_loses_nothing(
     outcome = evaluate_with(tmp_path, problem, jobs, sessions)
     assert outcome.candidate.status == "valid"
     summary = verified(outcome)
-    assert not any("lost" in _task(summary, t) for t in ("geometry", "gamma/simulation", "gamma/p"))
+    assert not any("lost" in _task(summary, t) for t in ("geometry", "gamma/simulation", "p"))
 
 
 def test_a_batch_system_unreachable_past_patience_loses_the_attempts_under_way(
@@ -333,7 +328,7 @@ def test_a_task_lost_every_time_stops_its_candidate_without_a_record(
 ) -> None:
     stack.install(monkeypatch)
     probe(monkeypatch)
-    jobs.faults = {"gamma/p": [{"node": {"HOME": "/nowhere"}}] * 3}
+    jobs.faults = {"p": [{"node": {"HOME": "/nowhere"}}] * 3}
     session = on_batch(problem, jobs, sessions)
     with session.owned(None, OWNER), pytest.raises(LostError) as raised:
         evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
@@ -382,12 +377,8 @@ def test_a_recipe_that_makes_what_cannot_trace_programs_is_refused_when_it_opens
     given = Batch(
         jobs, recipe_for_this_process(), 2, tmp_path / "batch", timing=FAST, preflight=False
     )
-    with pytest.raises(RunError, match=r"Operation not permitted.*--observe libraries"):
-        sessions.append(
-            EvaluationSession.open(
-                problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=given, observe="files"
-            )
-        )
+    with pytest.raises(RunError, match=r"Operation not permitted.*needs strace"):
+        sessions.append(open_spec(problem, judgings=[GAMMA_CELLS], workers=given, observe="files"))
     assert jobs.submitted == []
 
 
@@ -577,7 +568,7 @@ def test_a_completion_of_an_attempt_given_up_is_never_taken(
 
     stack.install(monkeypatch)
     probe(monkeypatch)
-    session = EvaluationSession.open(problem, classes_of(problem), judgings=[GAMMA_CELLS])
+    session = open_spec(problem, judgings=[GAMMA_CELLS])
     sessions.append(session)
     stale = Stale(InlineBackend(session._context, dict(session._binding.evaluations)))
     session._backend = stale  # type: ignore[assignment]
@@ -943,8 +934,8 @@ def scripted(
 def _attempt(number: int) -> Any:
     """The description of attempt ``number`` of a simulation, as the coordinator hands it out."""
     from k4opt.execution._tasks import TaskSpec
-    from k4opt.problem.plan import Task as Planned
-    from k4opt.problem.plan import stage_task
+    from k4opt.execution.tasks import Task as Planned
+    from k4opt.execution.tasks import stage_task
 
     task = Planned(stage_task("simulation", "gamma"), (), "samples/gamma/simulation")
     return TaskSpec("w", task, attempt=f"{number:016x}")
@@ -1366,7 +1357,7 @@ def test_a_job_beyond_its_memory_stops_the_study_with_what_it_used_and_what_to_g
     ((_, lost, _),) = backend._poll()
     assert isinstance(lost, ResourceLossError) and lost.final and lost.cause == "resources"
     assert "used 6.0 GB of 3.0 GB" in str(lost)
-    assert "k4opt optimize --resume --memory 9GB" in str(lost)  # half as much again as it used
+    assert "run the same command with --memory 9GB" in str(lost)  # half as much again as it used
     assert ("the batch system's default" in str(lost)) == (profile is None)
     # never the profile's memory: a resume keeps the study's, whatever the profile says now
     assert "profile" not in str(lost)
@@ -1453,7 +1444,7 @@ def test_a_limit_takes_precedence_over_an_outcome_only_where_the_outcome_is_no_s
         ProvenanceError,
         ResourceLossError,
     )
-    from k4opt.problem.plan import stage_task
+    from k4opt.execution.tasks import stage_task
 
     lost = ResourceLossError("its job went beyond its memory")
     task = stage_task("simulation", "gamma")
@@ -1528,7 +1519,7 @@ def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rul
 
     from k4opt.execution._tasks import TaskOutcome
     from k4opt.execution.errors import ResourceLossError
-    from k4opt.problem.plan import stage_task
+    from k4opt.execution.tasks import stage_task
 
     task_id = stage_task("simulation", "gamma")
     lost = ResourceLossError("its job went beyond its memory")
@@ -1563,7 +1554,7 @@ def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rul
         ("disk", "resources: disk"),
         (
             "runtime",
-            "allows of 3600 s; give every job longer: k4opt optimize --resume --runtime 2h",
+            "allows of 3600 s; give every job longer: run the same command with --runtime 2h",
         ),
     ],
 )

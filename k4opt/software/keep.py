@@ -103,15 +103,6 @@ def salt(directory: Path) -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
-def known_salt(directory: Path) -> str | None:
-    """The salt of the study that keeps in ``directory``, ``None`` if it has none (it never opened
-    a session, or the salt was removed)."""
-    try:
-        return (directory / SALT).read_text(encoding="utf-8").strip() or None
-    except OSError:
-        return None
-
-
 def commitment(salt: str, sha256: str) -> str:
     """``sha256(salt ‖ sha256(file))`` of the hex ``salt`` and the file's hex SHA-256: it binds a
     published record to the file, and without the salt no one can test a guess of it."""

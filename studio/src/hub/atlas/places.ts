@@ -301,7 +301,7 @@ function columnsPlan({ marks, size }: Network): Plan {
   put(problems, "Problems", gap);
   put(
     [...used("samples"), ...used("evaluator")],
-    "Samples and evaluators",
+    "Samples and measurements",
     isFew ? 420 : size === "some" ? 400 : 260,
   );
   put(marks.filter(({ isUnused }) => isUnused).sort(byKind), "Not used yet", 0);

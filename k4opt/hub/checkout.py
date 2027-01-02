@@ -1,45 +1,23 @@
-"""A k4OptHub checkout as the catalog reads it: the files git tracks, and what their texts say."""
+"""A k4OptHub checkout as ``k4opt hub export`` reads it: the files git tracks, their history, and
+what the comments of its files say."""
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
-from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
-
-import yaml
 
 from k4opt.errors import K4OptError
 
 FORMAT = "k4opt.hub/1"
 REPOSITORY = "https://github.com/key4hep/k4OptHub"
-HOLDS = ("evaluators", "problems", "samples", "studies")
-"""The directories whose every file is of the catalog; what they refer to may be elsewhere."""
-
-type Entry = dict[str, Any]
+HOLDS = ("measurements", "problems", "studies")
+"""The directories whose files are entries of the Hub."""
 
 
 class HubError(K4OptError):
-    """The checkout holds something no catalog can be made from; the message names the file."""
-
-
-def read_yaml(text: str, path: str) -> Any:
-    """The YAML ``text`` of the file ``path``, ``{}`` for an empty one."""
-    try:
-        return yaml.safe_load(text) or {}
-    except (yaml.YAMLError, ValueError) as exc:  # a date that is none is a ValueError
-        raise HubError(f"{path}: {exc}") from exc
-
-
-def read_labels(text: str) -> dict[str, list[str]]:
-    """The labels an evaluator may have, by group: labels.yaml."""
-    held = read_yaml(text, "labels.yaml")
-    if not isinstance(held, dict) or not all(isinstance(each, list) for each in held.values()):
-        raise HubError("labels.yaml: must hold a list of labels for each group")
-    return {str(group): [str(label) for label in labels] for group, labels in held.items()}
+    """The checkout holds something no ``hub.json`` can be made from; the message names the file."""
 
 
 @dataclass
@@ -50,9 +28,7 @@ class Hub:
     revision: str
     modified: bool  # tracked files differ from the revision: it does not describe them
     tracked: frozenset[str]
-    titles: Mapping[str, str] = field(default_factory=dict)
-    labels: Mapping[str, list[str]] = field(default_factory=dict)
-    added: Mapping[str, str] = field(default_factory=dict)  # the day each file was first committed
+    added: dict[str, str] = field(default_factory=dict)  # the day each file was first committed
     warnings: list[str] = field(default_factory=list)
 
     def files(self, directory: str, name: str) -> list[str]:
@@ -66,30 +42,7 @@ class Hub:
         except UnicodeDecodeError as exc:
             raise HubError(f"{path}: must be text in UTF-8: {exc}") from exc
 
-    def part(self, path: Path, what: str) -> list[str]:
-        """The files of the checkout that ``path`` names, itself or those of a directory; none for
-        a path elsewhere. Refuses one that is not there or that git does not track: a catalog of a
-        revision must not depend on it. Refuses a link to a directory, too. ``what``
-        names it in the message."""
-        path = Path(os.path.abspath(path))
-        if not path.is_relative_to(self.root):
-            return []
-        if not path.exists():
-            raise HubError(f"{what} is no file of k4OptHub")
-        below = [path, *sorted(path.rglob("*"))] if path.is_dir() else [path]
-        for each in below:  # a run reads what is behind it, which git knows by other paths
-            if each.is_symlink() and each.is_dir():
-                link = each.relative_to(self.root).as_posix()
-                raise HubError(
-                    f"{what}: {link} is a link to a directory; put the files themselves there"
-                )
-        if path.is_dir():
-            below = [p for p in below if p.is_file() and p.suffix != ".pyc"]
-        files = [p.relative_to(self.root).as_posix() for p in below]
-        self.check_tracked(files, what)
-        return sorted(files)
-
-    def check_tracked(self, files: Iterable[str], what: str) -> None:
+    def check_tracked(self, files: list[str], what: str) -> None:
         if lost := sorted(set(files) - self.tracked):
             raise HubError(f"{what}: git does not track {', '.join(lost)}; 'git add' it")
 
@@ -142,26 +95,13 @@ def open_hub(root: Path) -> Hub:
     listed = _git(root, "ls-files", "-z").split("\0")
     others = _git(root, "ls-files", "-z", "--others", "--exclude-standard", "--", *HOLDS)
     unknown = sorted(path for path in others.split("\0") if path)
-    below = tuple(f"{directory}/" for directory in HOLDS)
-    tracked = frozenset(path for path in listed if path and (root / path).is_file())
     hub = Hub(
         root=root,
         revision=_git(root, "rev-parse", "HEAD").strip(),
         modified=bool(_git(root, "status", "--porcelain", "--untracked-files=no")),
-        tracked=tracked,
+        tracked=frozenset(path for path in listed if path and (root / path).is_file()),
         added=_added(root),
     )
-    if "titles.yaml" in tracked:
-        titles = read_yaml(hub.text("titles.yaml"), "titles.yaml")
-        if not isinstance(titles, dict) or not all(isinstance(t, str) for t in titles.values()):
-            raise HubError("titles.yaml: must map the path of a problem to its title")
-        hub.titles = titles
-    if "labels.yaml" in tracked:
-        hub.labels = read_labels(hub.text("labels.yaml"))
-    if other := [
-        path for path in sorted(tracked) if path.startswith(below) and path.endswith(".yml")
-    ]:
-        hub.warnings.append(f"left out: {', '.join(other)}: name a study or a problem .yaml")
     if hub.modified:
         hub.warnings.append(f"the checkout has changes that are not in {hub.revision[:7]}")
     if unknown:
@@ -176,22 +116,14 @@ def pin(hub: Hub) -> str | None:
     return found[1] if found else None
 
 
-def paragraphs(text: str) -> list[str]:
-    """The paragraphs of a comment, each on one line, its literals written as in Markdown."""
-    text = text.replace("``", "`")
-    return [" ".join(p.split()) for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
-
-
 def note(text: str) -> str | None:
-    """What the comment at the top of a YAML file says, without its indented lines (commands)."""
+    """What the comment at the top of a YAML file says, its paragraphs each on one line, without
+    its indented lines (commands)."""
     lines = []
     for line in text.splitlines():
         if not line.startswith("#"):
             break
         lines.append("" if line.startswith("#  ") else line.lstrip("#").strip())
-    return "\n\n".join(paragraphs("\n".join(lines))) or None
-
-
-def first_sentence(text: str | None) -> str | None:
-    """The first sentence of ``text``, which stands in for a title."""
-    return re.split(r"(?<=[.?!])\s", text)[0].rstrip(".") if text else None
+    said = "\n".join(lines).replace("``", "`")
+    paragraphs = [" ".join(p.split()) for p in re.split(r"\n\s*\n", said.strip()) if p.strip()]
+    return "\n\n".join(paragraphs) or None

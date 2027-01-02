@@ -21,6 +21,7 @@ import {
   objectivesOf,
   optimized,
   spoken,
+  strategiesOf,
   toneOf,
 } from "../src/catalog/words";
 import catalog from "./catalog.json";
@@ -162,7 +163,7 @@ describe("a search", () => {
   it("says which building block it found, where the card does not", () => {
     const [pairs] = ALL;
     if (!pairs) throw new Error("no study");
-    expect(reasons(pairs, "PfoPi0")).toEqual([{ kind: "Evaluator", called: "PfoPi0" }]);
+    expect(reasons(pairs, "PfoPi0")).toEqual([{ kind: "Measurement", called: "PfoPi0" }]);
     expect(reasons(pairs, "threshold")).toEqual([]); // the card says it
     expect(reasons(pairs, "")).toEqual([]);
     const said = indexed(made("Cells", { topics: ["tracking"] }));
@@ -192,7 +193,7 @@ describe("the suggestions", () => {
       ({ facet, value, n, rest }) => `${facet} ${value} ${n}${rest && ` after ${rest}`}`,
     );
 
-  it("start with the detectors, samples, evaluators and parameters most studies have", () => {
+  it("start with the detectors, samples, measurements and parameters most studies have", () => {
     const all = offered("");
     expect(all[0]).toBe("detector CLD 4");
     expect(all).toContain("evaluator HitCount 1");
@@ -211,9 +212,9 @@ describe("the suggestions", () => {
   });
 
   it("offer every value of what is named itself", () => {
-    expect(offered("evaluator")).toContain("evaluator PfoPi0 1");
-    expect(offered("evaluator pfo")).toEqual(["evaluator PfoPi0 1"]);
-    expect(offered("evaluators")).toEqual(offered("evaluator"));
+    expect(offered("measurement")).toContain("evaluator PfoPi0 1");
+    expect(offered("measurement pfo")).toEqual(["evaluator PfoPi0 1"]);
+    expect(offered("measurements")).toEqual(offered("measurement"));
     expect(offered("sample e+")).toEqual(["sample e+ 1"]);
     // whichever words name them, those of a facet stand together
     const facets = offered("cld pi").map((each) => each.split(" ")[0]);
@@ -338,7 +339,33 @@ describe("what a card says", () => {
     expect(spoken(quickstart)).toBe(
       "Angular residual and Fired cells: 2 trials, 2 on the Pareto front",
     );
-    expect(spoken({ ...quickstart, preview: null })).toBe("No results yet");
+    expect(spoken({ ...quickstart, preview: null, trials: 0 })).toBe("No results yet: 0 trials");
+    expect(spoken({ ...quickstart, preview: null, trials: 1 })).toBe("No plot: 1 trial");
+    const scanned = quickstart.preview && {
+      ...quickstart.preview,
+      kind: "dots" as const,
+      axes: [
+        { title: "hits.count", unit: null, direction: null, ends: [1, 4] as const, choices: null },
+      ],
+      front: 0,
+    };
+    expect(spoken({ ...quickstart, preview: scanned })).toBe("hits.count: 2 trials");
+  });
+
+  it("names how each level proposes its trials", () => {
+    const levels = ["scan", "evaluation", "grid", "optuna"].map((strategy) => ({
+      strategy,
+      class: null,
+    }));
+    expect(strategiesOf({ ...quickstart, levels })).toEqual([
+      "Scan",
+      "One evaluation",
+      "Grid",
+      "Optuna",
+    ]);
+    expect(strategiesOf({ ...quickstart, levels: [{ strategy: "own", class: "Mine" }] })).toEqual([
+      "Mine",
+    ]);
   });
 
   it("gives the detectors of k4geo tones that differ, and none without a concept", () => {

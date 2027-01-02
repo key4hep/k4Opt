@@ -121,7 +121,7 @@ function PartRows({ parts }: { parts: Parts }) {
       ))}
       {parts.others.map((implementation) => (
         <li key={implementation}>
-          <Unlinked name={implementation} says="Evaluator, not from the Hub" />
+          <Unlinked name={implementation} says="Measurement, not from the Hub" />
         </li>
       ))}
     </>

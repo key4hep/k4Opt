@@ -13,7 +13,7 @@ import {
   triedAxes,
 } from "../figure/draw";
 import { EffectsPlot } from "../figure/EffectsPlot";
-import { chosenOf, flatOf, inputsOf, matrixOf } from "../figure/effects";
+import { chosenOf, flatOf, goalsOf, inputsOf, matrixOf } from "../figure/effects";
 import { notesOf as effectNotesOf, STATUS, statusOf } from "../figure/effectsText";
 import { pageColors, type Theme } from "../figure/figure";
 import { ParallelPlot } from "../figure/ParallelPlot";
@@ -94,11 +94,11 @@ export function FigurePanel(props: Props) {
     () => (view === "parallel" ? parallelOf(results, quantities, axes, shade) : null),
     [view, results, quantities, axes, shade],
   );
-  const goals = useMemo(() => quantities.filter(({ kind }) => kind === "objective"), [quantities]);
+  const goals = useMemo(() => goalsOf(quantities), [quantities]);
   const goal = goals.find(({ key }) => key === chosen.effectOn) ?? goals[0];
   const effects = useMemo(() => {
     if (view !== "effects" || !goal) return null;
-    const label = goal.key.replace(/^objective:/, "");
+    const label = goal.key.replace(/^(objective|measured):/, "");
     const effect =
       (averages.state === "there" && averages.effects.studies.get(results.id)?.get(label)) || null;
     const inputs = inputsOf(results, effect);
@@ -147,7 +147,7 @@ export function FigurePanel(props: Props) {
         {view === "effects" && goal && (
           <>
             <Axis
-              label="Objective"
+              label={goal.kind === "objective" ? "Objective" : "Value"}
               quantities={goals}
               trials={results.trials}
               value={goal.key}
@@ -420,7 +420,12 @@ function ScaleBar({ title, low, high, wanted }: Scale) {
   );
 }
 
-const KINDS = { objective: "Objectives", parameter: "Parameters", trial: "Order" };
+const KINDS = {
+  objective: "Objectives",
+  measured: "Measured",
+  parameter: "Parameters",
+  trial: "Order",
+};
 
 /** The title of an axis, which is also the choice of what it shows. */
 function Axis(props: {
@@ -450,7 +455,7 @@ function Axis(props: {
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >
-        {(["objective", "parameter", "trial"] as const).map((kind) => {
+        {(["objective", "measured", "parameter", "trial"] as const).map((kind) => {
           const found = options(kind);
           return (
             found.length > 0 && (

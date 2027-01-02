@@ -1,6 +1,6 @@
 """Internal: a copy of what a study runs, beside its output.
 
-A study runs from copies of its workspace (its problem, its evaluators' files) and, unless a profile
+A study runs from copies of its workspace (its study file, its classes' files) and, unless a profile
 sets them up, of k4opt and the Python packages, programs and local builds of its environment. They
 are a *snapshot*, made of parts, each a directory named by what it holds (``workspace-<digest>``,
 ``python-<digest>``), so that the same files are copied once however many studies run them, and a
@@ -435,8 +435,8 @@ def verified(part: Path) -> dict[str, str]:
         named = ", ".join(differ[:3]) or "whether files can be executed"
         raise RunError(
             f"{part} was changed since it was made ({named}{', ...' if len(differ) > 3 else ''})"
-            ": undo that, or remove the copy and start a new study (those that run from it can "
-            "then not be resumed)"
+            ": undo that, or remove the copy and start again with another --output (a study that "
+            "runs from it can then not go on)"
         )
     return then
 
@@ -445,9 +445,9 @@ def _raise(error: OSError) -> None:
     raise error
 
 
-def changed(part: Path, workspace: Path) -> int:
-    """How many files differ between the part in ``part`` and the ``workspace`` it was made from, as
-    it is now: other bytes, added or gone."""
+def changed(part: Path, workspace: Path) -> list[Path]:
+    """The files of the ``workspace`` as it is now that differ from the ``part`` made from it: other
+    bytes, added or gone."""
     then, files = recorded(part), workspace_files(workspace)
     for name in then:  # one the command named is copied though git ignores it
         if (workspace / name).is_file():
@@ -455,7 +455,7 @@ def changed(part: Path, workspace: Path) -> int:
     if ROOT_MARKER not in files:  # every copy has one
         then.pop(ROOT_MARKER, None)
     _, now, _ = digest_of(files)
-    return sum(1 for name in {*then, *now} if then.get(name) != now.get(name))
+    return [workspace / name for name in {*then, *now} if then.get(name) != now.get(name)]
 
 
 def _too_large(files: Mapping[str, Path], size: int, limit: int) -> str:

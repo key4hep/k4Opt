@@ -15,11 +15,14 @@ to by its own name, as ``realpath`` gives it; ``look`` looks whether each path o
 and may be read, without opening it (``stat``, ``access``); ``append`` opens each file of a list
 to append to it, if it may; ``connect`` tries to connect to that port of this host;
 ``kill`` sends SIGKILL to ``"self"`` or to its ``"parent"`` (the worker that started it), only
-the first time if ``once`` names a file, which it then creates; ``crash`` crashes it (SIGSEGV);
+the first time if ``once`` names a file, which it then creates (and so for ``exit``);
+``crash`` crashes it (SIGSEGV);
 ``sleep`` sleeps that many seconds; ``burn`` keeps a processor busy that many seconds of its
 time; ``allocate`` holds that many MiB for a moment; ``hits``
-gives the cells of each event; ``say`` is what it writes to its standard error; ``exit`` is its
-exit status.
+gives the cells of each event, and ``others`` the collections they are found under as well;
+``say`` is what it writes to its standard error; ``exit`` is its exit status.
+``--dumpSteeringFile`` lists the options of :data:`STEERING`, and those ``"dump"`` names as
+``more``; ``"dump"`` may also give an ``exit`` status and a ``dir`` that marks each time it runs.
 """
 
 import contextlib
@@ -31,6 +34,31 @@ import sys
 import time
 from pathlib import Path
 
+# what ddsim offers, as --dumpSteeringFile writes it: those of ddsim of Key4hep, and "dump" more
+STEERING = (
+    "compactFile crossingAngleBoost enableDetailedShowerMode enableG4GPS enableG4Gun enableGun "
+    "inputFiles macroFile numberOfEvents numberOfThreads outputFile physicsList printLevel "
+    "runType skipNEvents steeringFile vertexOffset vertexSigma disableSignalHandler "
+    "action.calo action.tracker action.run action.event action.track action.step action.stack "
+    "action.mapActions field.eps_min field.eps_max field.stepper gun.particle gun.energy "
+    "gun.distribution gun.position gun.direction meta.eventParameters meta.runParameters "
+    "meta.eventNumberOffset meta.runNumberOffset part.keepAllParticles part.minimalKineticEnergy "
+    "part.userParticleHandler part.saveProcesses physics.decays physics.list physics.pdgfile "
+    "physics.rangecut physics.rejectPDGs physics.zeroTimePDGs random.seed random.type "
+    "random.enableEventSeed ui.commandsConfigure ui.commandsInitialize ui.commandsPostRun "
+    "ui.commandsPreRun ui.commandsTerminate output.part output.kernel"
+)
+if "--dumpSteeringFile" in sys.argv:
+    told = json.loads(os.environ.get("PYTEST_FAKE_DDSIM", "{}")).get("dump", {})
+    if "dir" in told:  # a mark of each time it is asked
+        Path(told["dir"], f"dump.{os.getpid()}").touch()
+    if told.get("exit"):
+        print("fake ddsim: cannot dump", file=sys.stderr)
+        sys.exit(told["exit"])
+    print("from DDSim.DD4hepSimulation import DD4hepSimulation\nSIM = DD4hepSimulation()")
+    for name in [*STEERING.split(), *told.get("more", ())]:
+        print(f"## what {name} does\nSIM.{name} = None")
+    sys.exit(0)
 options = dict(arg[2:].split("=", 1) for arg in sys.argv[1:] if arg.startswith("--") and "=" in arg)
 control = json.loads(os.environ.get("PYTEST_FAKE_DDSIM", "{}"))
 here = Path.cwd()
@@ -76,11 +104,11 @@ for name in told.get("append", ()):
 if "connect" in told:
     with socket.socket() as connection:
         connection.connect_ex(("127.0.0.1", told["connect"]))
-if "once" in told and told.get("kill"):  # killed the first time alone
+if "once" in told:  # killed the first time alone
     try:
         Path(told["once"]).touch(exist_ok=False)
     except FileExistsError:  # nor the sleep that kept it there to be killed
-        told = {key: value for key, value in told.items() if key not in ("kill", "sleep")}
+        told = {key: value for key, value in told.items() if key not in ("kill", "sleep", "exit")}
 if told.get("crash"):
     os.kill(os.getpid(), signal.SIGSEGV)
 if told.get("kill") == "parent":  # the worker: above the strace that may observe this
@@ -99,7 +127,9 @@ if "allocate" in told:
     held[:: 1 << 12] = b"x" * len(held[:: 1 << 12])  # every page resident
     del held
 events = told.get("hits") or [[1]] * int(options.get("numberOfEvents", "1"))
-Path(options["outputFile"]).write_text(json.dumps({"events": events}))
+Path(options["outputFile"]).write_text(
+    json.dumps({"events": events, "others": told.get("others", [])})
+)
 if marks is not None:
     (marks / f"{run}.{sample}.ended").write_text(str(os.getpid()))
 if "say" in told:

@@ -34,9 +34,9 @@ from k4opt.execution._attempts import (
     read_outcome,
 )
 from k4opt.execution._tasks import TaskOutcome
+from k4opt.execution.tasks import ATTEMPTS, Kind, TaskId, attempt_directory
 from k4opt.frozen import Json, thaw
 from k4opt.jsonio import publish
-from k4opt.problem.plan import ATTEMPTS, Kind, TaskId, attempt_directory
 from k4opt.record.results import DONE
 from k4opt.record.signature import digest
 

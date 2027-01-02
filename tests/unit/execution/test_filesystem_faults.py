@@ -40,10 +40,12 @@ import k4opt
 from k4opt.execution import EvaluationSession, Rejected, RunOutcome
 from k4opt.execution.errors import LostError
 from tests.support import simulation, stack
-from tests.support.evaluators import reco_cells
+from tests.support.alone import evaluate_in
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
+from tests.support.measurements import beside, entry
 from tests.support.problems import statistics
-from tests.support.simulation import COLLECTION, events_with
+from tests.support.simulation import events_with
+from tests.support.specs import open_spec
 from tests.support.stack import install_k4run
 from tests.unit.execution.test_parallel import RADIUS
 
@@ -232,16 +234,11 @@ def problem(tmp_path: Path, doc: dict[str, Any], geometry: Path) -> Path:
     doc["parameters"] = {
         RADIUS: {
             "targets": {"geometry": "InnerTracker_Barrel_radius_1"},
-            "type": "continuous",
-            "unit": "mm",
         },
         "cut": {
-            "type": "continuous",
             "targets": {"reconstruction": {"file": SETTINGS, "xpath": CUT}},
         },
         "display": {
-            "type": "categorical",
-            "choices": ["display.xml", "display_alt.xml"],
             "targets": {"geometry": DISPLAY},
         },
     }
@@ -255,11 +252,10 @@ def problem(tmp_path: Path, doc: dict[str, Any], geometry: Path) -> Path:
         "geometry": "compactFile",
         "data": {"dataFolder": str(inputs / "calibration")},
     }
-    doc["evaluators"] = {
-        "test.reco_cells": {"stage": "reconstruction", "collections": {"hits": COLLECTION}}
-    }
+    doc["evaluators"] = {"test.reco_cells": entry("RecoCells", {"events": "gamma"})}
     path = tmp_path / "problem.yaml"
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    beside(tmp_path)
     return path
 
 
@@ -280,7 +276,7 @@ def opening(
     opened: list[EvaluationSession] = []
 
     def open_() -> EvaluationSession:
-        session = EvaluationSession.open(problem, {"test.reco_cells": reco_cells()}, observe="none")
+        session = open_spec(problem, observe="none")
         opened.append(session)
         return session
 
@@ -300,7 +296,7 @@ def _evaluate(session: EvaluationSession, run: Path) -> RunOutcome | Rejected:
         "cut": 1.0 + step * 0.001,
         "display": "display_alt.xml",
     }
-    return session.evaluate(candidate, run, statistics(session.spec))
+    return evaluate_in(session, candidate, run, statistics(session.spec))
 
 
 def _verdict(session: EvaluationSession, run: Path) -> str | None:
@@ -413,7 +409,7 @@ def test_a_dry_run_the_filesystem_failed_keeps_no_answer_for_the_candidate(
     with monkeypatch.context() as patched:
         patched.setattr(io, "open", failing)
         with pytest.raises(LostError, match="Input/output error"):
-            session.evaluate(candidate, tmp_path / "a", statistics(session.spec))
+            evaluate_in(session, candidate, tmp_path / "a", statistics(session.spec))
     assert failed
-    outcome = session.evaluate(candidate, tmp_path / "b", statistics(session.spec))
+    outcome = evaluate_in(session, candidate, tmp_path / "b", statistics(session.spec))
     assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "valid"

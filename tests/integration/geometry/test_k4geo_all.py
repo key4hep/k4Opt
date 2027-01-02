@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from k4opt.geometry import GeometrySource, IncludeError, parse_reference
-from k4opt.geometry.xmlio import find_by_locator, parse_xml_file
+from k4opt.geometry.xmlio import find_by_locator, parse_xml_bytes
 
 pytestmark = pytest.mark.integration
 
@@ -54,7 +54,12 @@ def test_every_entry_point_discovers_and_keeps_its_identities(k4geo_root: Path) 
         for parameter in catalog[::PARAMETER_STRIDE]:
             checked += 1
             assert parse_reference(parameter.target).text == parameter.target
-            tree = trees.setdefault(parameter.file, parse_xml_file(k4geo_root / parameter.file))
+            tree = trees.setdefault(
+                parameter.file,
+                parse_xml_bytes(
+                    (k4geo_root / parameter.file).read_bytes(), label=str(parameter.file)
+                ),
+            )
             element = find_by_locator(tree, parameter.locator)
             assert element.get(parameter.attribute) == parameter.value
     assert checked > 1_000

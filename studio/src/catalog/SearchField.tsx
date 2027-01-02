@@ -93,7 +93,7 @@ export function SearchField({ studies, asked, onAsk, onOpen, onNear }: Props) {
           type="search"
           className="shown"
           value={query}
-          placeholder="Search detector, sample, evaluator, author …"
+          placeholder="Search detector, sample, measurement, author …"
           autoComplete="off"
           role="combobox"
           aria-autocomplete="list"

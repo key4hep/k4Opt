@@ -35,11 +35,11 @@ from k4opt.errors import K4OptError, is_io_failure
 from k4opt.execution._binding import _Binding, _implementations
 from k4opt.execution._stages import Resolved
 from k4opt.execution._work import content
+from k4opt.execution.candidate import Configuration
 from k4opt.execution.errors import ChangedError, ProvenanceError, RunError, as_loss
+from k4opt.execution.spec import ProblemSpec, ResolvedProblem
 from k4opt.frozen import FrozenMap, Json, freeze, thaw
 from k4opt.hashing import file_identity, readable_identity, sha256_of
-from k4opt.problem.candidate import Configuration
-from k4opt.problem.models import ProblemSpec, ResolvedProblem
 from k4opt.program import identify
 from k4opt.record.results import TaskResult
 from k4opt.revision import code_identity, code_unchanged, stage_fingerprint
@@ -125,10 +125,6 @@ class Baseline:
     def spec(self) -> ProblemSpec:
         return self.problem.spec
 
-    @property
-    def path(self) -> Path:
-        return self.problem.path
-
     @classmethod
     def take(
         cls,
@@ -208,14 +204,8 @@ class Baseline:
         assert isinstance(process, dict)
         return {
             "problem": {
-                "path": str(self.path),
-                # where its workspace is, and the files it was composed of: locations and
-                # provenance, never compared
+                # where its workspace is: a location, never compared
                 "root": str(self.problem.root),
-                "sources": [
-                    {"name": s.name, "path": s.path, "bytes": s.bytes, "sha256": s.sha256}
-                    for s in self.problem.sources
-                ],
                 "definition": self.spec.to_dict(),
             },
             "inputs": {
@@ -230,7 +220,7 @@ class Baseline:
                 "externals": thaw(self.externals),
                 "targets": self.targets(),
                 # what geometry.set writes for every candidate, resolved; none without one
-                **({"set": self.set_targets()} if self.spec.geometry_values else {}),
+                **({"set": self.set_targets()} if self.spec.geometry_set else {}),
             },
             # where the values parameters set in files of the stages are, if any
             **({"edits": [found.to_dict() for found in self.edits]} if self.edits else {}),
@@ -271,7 +261,7 @@ class Baseline:
                 "new_value": text,
             }
             for target, text in zip(
-                self.problem.set_targets, self.spec.geometry_values.values(), strict=True
+                self.problem.set_targets, self.spec.geometry_set.values(), strict=True
             )
         ]
 
