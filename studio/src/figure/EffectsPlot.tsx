@@ -436,7 +436,7 @@ function Key({ matrix, at, kept }: { matrix: Matrix; at: Places; kept: Kept | nu
       {key.groups
         .filter(({ group }) => group === "none")
         .map(({ called, mark: { trial } }) => {
-          const isDrawn = ["invalid", "rejected"].includes(trial.outcome); // the others as a circle
+          const isDrawn = trial.outcome === "invalid"; // the others as a circle
           return entry(called, <Shape kind={isDrawn ? trial.outcome : "none"} />);
         })}
       {key.band && entry(key.band, <i className="swatch" data-of="band" />)}

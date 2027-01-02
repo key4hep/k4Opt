@@ -105,7 +105,7 @@ def test_the_container_serves_studio_and_passes_on_the_publication_alone(tmp_pat
     study = f"studies/{uuid.uuid4()}"
     snapshot = f"{study}/snapshots/0123456789abcdef.json"
     # each kind of file k4opt publishes that Studio asks for: one not passed on is a 404 there alone
-    beside = [f"{study}/{kind}/fedcba9876543210.json" for kind in ("effects", "commands")]
+    beside = [f"{study}/commands/fedcba9876543210.json"]
     files = {"catalog.json": "{}", snapshot: '{"a": "study"}'}
     files |= {path: f'{{"of": "{path}"}}' for path in beside}
     files["private/notes.json"] = "secret"

@@ -1,4 +1,4 @@
-// The small plot of a study in the catalog, as `k4opt/publication/preview.py` writes it: what is
+// The small plot of a study in the catalog, as `k4opt/run/publish.py` writes it: what is
 // plotted, and which trials are best, is decided there.
 
 import type { Scalar } from "../results/format";

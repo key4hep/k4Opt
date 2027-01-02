@@ -61,7 +61,7 @@ def in_place(
 ) -> None:
     """A command a test gives in its own process runs there, as a program that calls k4opt does: it
     does not become the k4opt started from copies, which ends the test. A test marked ``copies``
-    looks at that start itself (tests/unit/optimization/test_frozen_studies.py runs it whole)."""
+    looks at that start itself (tests/unit/run/test_copies.py runs it whole)."""
     from k4opt import revision, workspace
     from k4opt.execution import _where, cli
 

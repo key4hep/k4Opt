@@ -1,0 +1,16 @@
+k4opt: 1
+title: Photon direction in CLD
+description: Which readout measures the direction of a photon best?
+include: configurations/cld.yaml
+
+samples:
+  photons:
+    particle: gamma
+    energy: [1 GeV, 10 GeV, 100 GeV]
+    theta: {min: 80 deg, max: 100 deg}
+    distribution: uniform
+
+measurements:
+  shower:
+    use: measurements/calorimeter.py:PhotonShower
+    with: {photons: photons, hits: ECalBarrelCollection, threshold: 70 keV}

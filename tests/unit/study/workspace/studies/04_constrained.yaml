@@ -1,0 +1,33 @@
+k4opt: 1
+title: Finer ECAL cells against readout channels
+include: [configurations/cld.yaml, samples/photons.yaml]
+
+measurements:
+  overlaps:
+    use: measurements/geometry.py:NoOverlaps
+    with: {volume: ECalBarrel}
+  readout:
+    use: measurements/geometry.py:CylinderChannels
+    with: {radius: 2150 mm, length: 4420 mm, layers: 40, cell: {geometry: ECal_cell_size}}
+  shower:
+    use: measurements/calorimeter.py:PhotonShower
+    with: {photons: photons, hits: ECalBarrelCollection, threshold: 70 keV}
+  resolution:
+    use: measurements/calorimeter.py:EnergyResolution
+    with: {showers: photons, hits: ECalBarrelCollection}
+
+seed: 42
+events_per_point: 500
+
+optimize:
+  parameters:
+    cell_size: {min: 2.5 mm, max: 20 mm}
+  objectives:
+    - {minimize: shower.residual, at: {energy: 10 GeV, theta: {min: 85 deg, max: 95 deg}}}
+    - {minimize: readout.channels}
+  constraints:
+    - {metric: resolution.stochastic_term, at: {theta: {min: 85 deg, max: 95 deg}}, max: 18 % sqrt(GeV)}
+    - {metric: shower.residual, at: {energy: 1 GeV, theta: {min: 65 deg, max: 75 deg}}, max: 5 mrad}
+  strategy: optuna
+  trials: 40
+  confirm: {candidates: 3}

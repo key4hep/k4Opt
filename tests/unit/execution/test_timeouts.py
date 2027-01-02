@@ -12,6 +12,7 @@ import os
 import signal
 import subprocess
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ import yaml
 from k4opt.evaluation import Status
 from k4opt.execution import EvaluationSession, RunError, RunOutcome, _describe, _process
 from k4opt.execution.errors import InfrastructureLossError
+from k4opt.problem.plan import Judging
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
 from tests.support.common import accepted
@@ -65,9 +67,7 @@ def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
             write_problem(tmp_path / "probe.yaml", doc, ("p",)), evaluator, simulation, default
         )
         opened.append(
-            EvaluationSession.open(
-                problem, classes_of(problem), judgings=[GAMMA_CELLS], workers=workers
-            )
+            EvaluationSession.open(problem, classes_of(problem), judgings=[PROBED], workers=workers)
         )
         return opened[-1]
 
@@ -75,6 +75,11 @@ def session(tmp_path: Path, doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     for each in opened:
         each.close()
     assert stack.workers() == []  # no worker, nor any process of one, outlives its session
+
+
+assert GAMMA_CELLS.criteria is not None
+PROBED = Judging(replace(GAMMA_CELLS.criteria, required=("p",)))
+"""The probe ``p`` has to succeed as well."""
 
 
 def limited(

@@ -61,6 +61,8 @@ Which rules Studio shares with k4Opt, and how it is deployed, is in
 [the documentation](https://key4hep.github.io/k4Opt/contributing/studio/).
 
 `tests/fixtures/nested.json` is a study of three levels that k4opt ran with made-up measurements.
-`quickstart.json` is a real run of `examples/workspace/studies/quickstart.yaml`, of 50
-photons, `grid.json` one of `cld-pi0-grid.yaml`, and `synthetic.json` holds made-up numbers. None is part of
-the website.
+`quickstart.json` is a real run of a scan of two ECAL cell sizes, of 50 photons, `grid.json` one of
+`cld-pi0-grid.yaml`, and `synthetic.json` holds made-up numbers. These four were written by an earlier k4opt and
+converted to `results.json`, every number kept, so they also hold a map, effects and commands.
+`confirmed.json` is a real run of `examples/workspace/studies/fewest_channels.yaml`, with its best candidate
+measured again on new events. None is part of the website.

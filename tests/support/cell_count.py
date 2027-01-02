@@ -1,5 +1,5 @@
 """``test.cell_count``: the distinct cells hit per event, a minimal evaluator for the
-framework's tests. Loaded from its file, as ``k4opt evaluate --evaluator`` loads one."""
+framework's tests. Loaded from its file, as k4opt loads one."""
 
 from k4opt.evaluation import Evaluator, Events, Mean
 

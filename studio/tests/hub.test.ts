@@ -324,7 +324,7 @@ describe("the search", () => {
     const explained = indexHub(
       readHub(
         changed((catalog) => {
-          const { definition } = catalog.problems[0].map.study.problem;
+          const definition = catalog.problems[0].map.map;
           const { geometry } = definition;
           definition.geometry = {
             file: typeof geometry === "string" ? geometry : geometry.file,
@@ -828,7 +828,7 @@ describe("the maps", () => {
     expect(heads).not.toContain("Decide");
     expect(model.params.map(({ held, fixed }) => [held, fixed])).toEqual([
       ["from the geometry", null],
-      ["default", "0.5"],
+      ["fixed", "0.5"],
     ]);
     const stages = model.passes.flatMap(({ strips }) => strips.flatMap(({ stages }) => stages));
     expect(stages.map(({ planned }) => planned).filter((says) => says === "once, for all")).toEqual(

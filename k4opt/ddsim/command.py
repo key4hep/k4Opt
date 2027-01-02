@@ -22,7 +22,7 @@ from k4opt.frozen import Json
 from k4opt.program import Settable
 
 # ddsim's own --gun.distribution values that are driven by theta and phi ranges
-DIRECTION_DISTRIBUTIONS = ("cos(theta)", "uniform")
+DIRECTION_DISTRIBUTIONS = ("cos(theta)", "uniform", "eta")
 
 _ENERGY_UNITS = ("MeV", "GeV", "TeV")
 _LENGTH_UNITS = ("mm", "cm", "m")
@@ -146,7 +146,7 @@ def _quantity(value: int | float, unit: str) -> str:
 
 def _range(value: Json, path: str) -> tuple[int | float, int | float]:
     if not isinstance(value, (list, tuple)) or len(value) != 2:
-        raise _fail(path, f"must be a list [low, high], for a fixed angle [90, 90], got {value!r}")
+        raise _fail(path, f"must be a list [low, high], for one value [90, 90], got {value!r}")
     low, high = _number(value[0], f"{path}[0]"), _number(value[1], f"{path}[1]")
     if low > high:
         raise _fail(path, f"low must not be larger than high, got {value!r}")
@@ -162,14 +162,21 @@ def _particle(value: Json) -> tuple[str, ...]:
 
 
 def _momentum(value: Json, key: str) -> tuple[str, ...]:
-    """The momentum of the primary, from ``generation.<key>``: a photon's ``energy`` is one."""
+    """The momentum of the primary, from ``generation.<key>``: a photon's ``energy`` is one.
+    From ``min`` to ``max`` it is filled evenly."""
     path = f"generation.{key}"
-    given = _mapping(value, path, ("value", "unit"), ("value", "unit"))
-    number = _number(given["value"], f"{path}.value")
-    if number <= 0:
-        raise _fail(f"{path}.value", f"must be positive, got {number!r}")
-    momentum = _quantity(number, _unit(given["unit"], f"{path}.unit", _ENERGY_UNITS))
-    return (f"--gun.momentumMin={momentum}", f"--gun.momentumMax={momentum}")
+    ends: tuple[str, ...] = ("value",)
+    if isinstance(value, Mapping) and "value" not in value and {"min", "max"} & value.keys():
+        ends = ("min", "max")
+    given = _mapping(value, path, (*ends, "unit"), (*ends, "unit"))
+    unit = _unit(given["unit"], f"{path}.unit", _ENERGY_UNITS)
+    numbers = [_number(given[end], f"{path}.{end}") for end in ends]
+    if numbers[0] <= 0:
+        raise _fail(f"{path}.{ends[0]}", f"must be positive, got {numbers[0]!r}")
+    if numbers[0] > numbers[-1]:
+        raise _fail(path, f"min must not be larger than max, got {numbers[0]!r}")
+    low, high = _quantity(numbers[0], unit), _quantity(numbers[-1], unit)
+    return (f"--gun.momentumMin={low}", f"--gun.momentumMax={high}")
 
 
 def _vertex(value: Json) -> tuple[str, ...]:
@@ -360,8 +367,8 @@ def _option_text(value: Json, path: str) -> str:
         return "True" if value else "False"
     if isinstance(value, (int, float)):
         return repr(_number(value, path))
-    if isinstance(value, str) and value.strip():
-        return value
+    if isinstance(value, str) and (value.strip() or not value):
+        return value  # an empty text switches the user particle handler off
     if isinstance(value, Mapping):
         raise _fail(path, _NESTED)
     raise _fail(path, f"must be a text, a number or a boolean, got {value!r}")
