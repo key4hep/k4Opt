@@ -101,7 +101,7 @@ def test_a_record_says_how_little_was_observed(
     assert not observed.get("undeclared")
 
 
-def test_a_record_holds_one_digest_of_the_variables_and_holds_up(
+def test_a_record_holds_one_digest_of_the_variables(
     tmp_path: Path, problem_file: Path, calibration: Path
 ) -> None:
     evaluated(problem_file, tmp_path / "a")

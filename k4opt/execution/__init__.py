@@ -29,9 +29,10 @@ Typical use::
 The engine's model (:mod:`~k4opt.execution.spec`, :mod:`~k4opt.execution.stages`,
 :mod:`~k4opt.execution.statistics`, :mod:`~k4opt.execution.tasks`,
 :mod:`~k4opt.execution.results`, :mod:`~k4opt.execution.candidate`,
-:mod:`~k4opt.execution.contract`, :mod:`~k4opt.execution.resolve`) imports nothing of the
-engine, and neither does importing this package: the names below are loaded when first asked for,
-so that what reads records may use the model.
+:mod:`~k4opt.execution.contract`, :mod:`~k4opt.execution.resolve`,
+:mod:`~k4opt.execution.errors`) imports nothing of the engine, and neither does importing this
+package: the names below are loaded when first asked for, so that what reads records may use the
+model.
 """
 
 from __future__ import annotations

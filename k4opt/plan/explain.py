@@ -26,7 +26,7 @@ def explain(plan: Plan, cost: Cost) -> str:
     """What ``plan`` measures, on which events, and what it costs, as text."""
     document = plan.document
     title = document.data.get("title")
-    several = plan.search is not None or "scan" in document.data
+    several = _several(plan)
     many = "one evaluation"
     if several:
         many = f"scan of {_count(cost.candidates, 'candidate')}"
@@ -89,8 +89,13 @@ def _set_by(plan: Plan, place: str) -> str | None:
     return None
 
 
+def _several(plan: Plan) -> bool:
+    """Whether ``plan`` evaluates several candidates: a scan or a search."""
+    return plan.search is not None or "scan" in plan.document.data
+
+
 def _events(plan: Plan) -> Iterator[tuple[str, str]]:
-    several = plan.search is not None or "scan" in plan.document.data
+    several = _several(plan)
     for name, points in _used(plan).items():
         sample = plan.samples[name]
         events = f"{_count(sample.events, 'event')} each" if sample.events else "all events"
@@ -370,7 +375,7 @@ def _sample(plan: Plan, sample: Sample, points: list[Point]) -> Json:
         "changes_with": {
             stage: changed_by(plan, sample.name, stage)
             for stage in ("simulation", "reconstruction")
-            if stage in stages
+            if _several(plan) and stage in stages
         },
     }
 

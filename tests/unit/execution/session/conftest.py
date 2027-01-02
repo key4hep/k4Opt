@@ -121,18 +121,6 @@ def declare(problem_file: Path, names: list[str], metrics: list[str]) -> Judging
     return Judging(Criteria(tuple(dict.fromkeys(OWNERS[metric] for metric in metrics))))
 
 
-def change(data: dict[str, Any], path: str, value: Any) -> None:
-    """Set the entry at ``path`` of ``data``, its keys separated by ``/`` (list items by index),
-    to ``value``."""
-    *parents, last = path.split("/")
-    for key in parents:
-        data = data[int(key)] if isinstance(data, list) else data[key]
-    if isinstance(data, list):
-        data[int(last)] = value
-    else:
-        data[last] = value
-
-
 def two_samples(problem_file: Path, **pion: Any) -> dict[str, Any]:
     """Give the problem a second sample, ``pion`` (negative pions, unless ``pion`` says other
     stages), whose cells ``pion.cells`` counts (:data:`EACH_SAMPLE` judges both); the

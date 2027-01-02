@@ -44,6 +44,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import json
+import math
 import os
 import pwd
 import shlex
@@ -160,6 +161,16 @@ def _when(seconds: float | None) -> str:
     return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%S")
 
 
+def _mebibytes(memory: str) -> int:
+    """``--mem`` in MiB, as Slurm reads it: a number with ``K``, ``M`` (the default), ``G`` or
+    ``T``."""
+    unit = memory[-1:].upper()
+    scale = {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024**2}
+    if unit not in scale:
+        return int(memory)
+    return math.ceil(float(memory[:-1]) * scale[unit])
+
+
 def _options(args: list[str]) -> tuple[dict[str, str], list[str]]:
     """``--name=value`` options (``--flag`` alone: ``""``), until the first other argument."""
     options: dict[str, str] = {}
@@ -225,8 +236,8 @@ class _Command:
         if not rest or not os.access(rest[0], os.R_OK):  # read where sbatch runs, as Slurm reads it
             print(f"sbatch: error: Unable to open file {rest[:1]}", file=sys.stderr)
             return 1
-        most, asked = self.config.get("max_memory"), options.get("mem", "0").rstrip("M")
-        if most is not None and int(asked) > most:
+        most, asked = self.config.get("max_memory"), _mebibytes(options.get("mem", "0"))
+        if most is not None and asked > most:
             print("sbatch: error: Memory specification can not be satisfied", file=sys.stderr)
             return 1
         if "test-only" in options:
@@ -280,7 +291,7 @@ class _Command:
             ("/bin/sh", *rest),  # the script, and the command it runs
             Path(options.get("output", "/dev/null")),
             int(options.get("cpus-per-task", "1")),
-            None if memory is None else int(memory.rstrip("M")) * 1024**2,
+            None if memory is None else _mebibytes(memory) * 1024**2,
         )
         self.fake.faults = self.config["faults"]
         self.fake._made = state.setdefault("made", {})

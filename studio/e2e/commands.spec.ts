@@ -45,7 +45,7 @@ test("the steps of a trial, each to copy as it is shown", async ({ page, context
   await unfold(page);
   await expect(steps(page).getByRole("heading")).toHaveText([
     "Prepare a folder",
-    "Add the changed files",
+    "Add the files",
     "Simulate",
     "Reconstruct",
   ]);
@@ -64,7 +64,7 @@ test("the commands k4opt wrote, with a file of the study to copy by hand", async
   await expect(section(page)).toContainText("The simulation was reused from trial 1.");
   await expect(steps(page).getByRole("heading")).toHaveText([
     "Prepare a folder",
-    "Add the changed files",
+    "Add the files",
     "Simulate",
     "Reconstruct",
   ]);
@@ -223,7 +223,7 @@ test.describe("of a published study", () => {
     await expect(whole).toContainText("ddsim");
     await expect(whole).toContainText("k4run");
     await expect(section(page)).toContainText("Simulate and reconstruct");
-    await expect(section(page)).toContainText("Downloads what k4Opt changed: ECalBarrel");
+    await expect(section(page)).toContainText("Downloads the files: ECalBarrel");
     await expect(section(page)).not.toContainText("not checked");
     await page.locator("tbody tr").filter({ hasText: /^1\D/ }).first().click();
     await expect(section(page)).toContainText("cd trial-1-pi0_50gev");
@@ -244,7 +244,7 @@ test.describe("of a published study", () => {
     await publish(page, held, digest(held));
     await unfold(page);
     await expect(steps(page)).toHaveCount(4);
-    await expect(steps(page).first()).toContainText("Downloads what k4Opt changed: k4opt.opts.py.");
+    await expect(steps(page).first()).toContainText("Downloads the files: k4opt.opts.py.");
     await expect(steps(page).nth(1)).toContainText("Set by hand before you run");
     await expect(page.getByRole("button", { name: /^Download k4opt/ })).toHaveCount(0);
   });

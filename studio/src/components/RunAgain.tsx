@@ -157,7 +157,7 @@ function Downloads({ run: { isFetching, files } }: { run: Run }) {
   const fetched = files.filter(({ content }) => content !== null);
   return (
     <>
-      <p className="note">Downloads what k4Opt changed: {fetched.map(nameOf).join(", ")}.</p>
+      <p className="note">Downloads the files: {fetched.map(nameOf).join(", ")}.</p>
       {fetched.map(
         (file) =>
           file.said && (
@@ -185,12 +185,12 @@ function Steps({ run, study }: { run: Run; study: string }) {
       </li>
       {files.length > 0 && (
         <li>
-          <h4>Add the changed files</h4>
+          <h4>Add the files</h4>
           {check && <p className="note">Put each at the path shown, inside the folder.</p>}
           {files.map((file) => (
             <Changed key={file.path} file={file} />
           ))}
-          {check && <Command title="Check the downloaded files" text={check} isMinor />}
+          {check && <Command title="Check the files" text={check} isMinor />}
         </li>
       )}
       {steps.map((step) => (
@@ -228,7 +228,7 @@ const Reused = ({ step: { stage, reused }, study }: { step: Step; study: string 
 
 const nameOf = ({ path }: ChangedFile) => path.slice(path.lastIndexOf("/") + 1);
 
-/** One file k4opt changed: to download, or what to change in it by hand. */
+/** One file the commands need: to download, or what to change in it by hand. */
 function Changed({ file }: { file: ChangedFile }) {
   const { path, content, sha256, said, values } = file;
   const name = nameOf(file);

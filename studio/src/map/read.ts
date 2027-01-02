@@ -34,7 +34,7 @@ export interface MapNode {
   kind: NodeKind;
   level: number | null;
   sample: string | null;
-  /** The name of a parameter, of a stage, or of the measurement a measurement makes. */
+  /** The name of a parameter, of a stage, or of the study's measurement a binding runs. */
   name: string | null;
   /** Whether a candidate needs it to succeed; one that does not decides nothing. */
   required: boolean;

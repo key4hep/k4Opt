@@ -700,7 +700,11 @@ STUDY = Section(
         "samples": Key(Entries(SAMPLE), "the physics events"),
         "parameters": Key(Entries(PARAMETER), "what can change"),
         "measurements": Key(Entries(MEASUREMENT), "what is measured, on which events", True),
-        "seed": Key(Whole(0), "decides all random numbers"),
+        "seed": Key(
+            Whole(0),
+            "decides the random numbers of the events and measurements, and of the strategy "
+            "unless it has a seed of its own",
+        ),
         "events_per_point": EVENTS,
         "scan": Key(DOMAIN, "measure every combination of these values"),
         "optimize": Key(OPTIMIZE, "search for the best values"),

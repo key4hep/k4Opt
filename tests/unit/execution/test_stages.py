@@ -918,8 +918,8 @@ def test_what_a_task_reads_is_looked_at_once_missing_or_changed(
 
 def test_a_file_that_goes_while_a_measurement_reads_it_is_no_verdict(tmp_path: Path) -> None:
     # read by the measurement's own reader, by k4opt's look at its collections, or as the file of
-    # a role of a combined measurement: not there where it is read is the filesystem's, whether
-    # a task made the file or it was supplied, and whether or not it is seen again afterwards
+    # a role of the measurement: not there where it is read is the filesystem's, whether a task
+    # made the file or it was supplied, and whether or not it is seen again afterwards
     from k4opt.errors import FileUnread
     from k4opt.execution._files import unless_read_lost
     from k4opt.execution._tasks import Observations, TaskSpec
@@ -937,7 +937,7 @@ def test_a_file_that_goes_while_a_measurement_reads_it_is_no_verdict(tmp_path: P
     # a file of the measurement's own choosing, which it was never given: its verdict is its own
     unless_read_lost(FileUnread("cannot open", path=tmp_path / "mine.root"), "gamma/eval", {})
 
-    # the files of the roles of a combined measurement are what it is given to read
+    # the files of the roles of a measurement are what it is given to read
     role_file = tmp_path / "run" / "sim.root"
     role_file.parent.mkdir()
     role_file.write_bytes(b"events")

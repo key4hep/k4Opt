@@ -1099,15 +1099,16 @@ def recopied(
             checkouts[at] = said
             continue
         below = at.removeprefix(copy.workspace)  # empty, or /DIR of a checkout of its own
-        mine = [
-            name.removeprefix(f"{below[1:]}/")
+        mine = {
+            name.removeprefix(f"{below[1:]}/"): name not in then
             for name in differ
             if f"/{name}".startswith(f"{below}/")
-        ]
-        if mine:
+        }
+        if mine:  # a file the copy did not have is none of the commit either
             changed = tuple(sorted({*said.origin.changed, *mine}))
+            new = tuple(sorted({*said.new, *(name for name, added in mine.items() if added)}))
             git, origin = GitInfo(said.git.commit, True), replace(said.origin, changed=changed)
-            said = replace(said, git=git, origin=origin)
+            said = replace(said, git=git, origin=origin, new=new)
         checkouts[part.name + below] = said
     counts = {**copy.counts, "workspace": (part.files, part.size)}
     return replace(copy, workspace=part.name, counts=counts, checkouts=checkouts)

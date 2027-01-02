@@ -63,6 +63,24 @@ def _rng(seed: int) -> Any:
     return np.random.default_rng(seed)
 
 
+def proposals_in(text: str, path: Path) -> tuple[list[dict[str, Any]], bool]:
+    """The values of each proposal in ``text``, the ``proposals.jsonl`` at ``path``, and whether
+    its last line says the strategy has nothing more. A line not written in full is left out."""
+    found: list[dict[str, Any]] = []
+    *lines, _ = text.split("\n")
+    for number, line in enumerate(lines, 1):
+        try:
+            data = json.loads(line)
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and data.get("stopped") is True and number == len(lines):
+            return found, True
+        if not isinstance(data, dict) or not isinstance(data.get("values"), dict):
+            raise ResultsError(f"{path}:{number} is damaged")
+        found.append(data["values"])
+    return found, False
+
+
 class Search:
     """The search ``told`` of ``plan``, whose proposals are in ``directory``."""
 
@@ -89,19 +107,13 @@ class Search:
         except (OSError, ValueError) as exc:
             raise ResultsError(f"{self._path} cannot be read: {exc}") from None
         found = []
-        *lines, rest = text.split("\n")
-        for number, line in enumerate(lines, 1):
+        lines, self.stopped = proposals_in(text, self._path)
+        for number, values in enumerate(lines, 1):
             try:
-                data = json.loads(line)
-                if not isinstance(data, dict):
-                    raise ValueError
-                if data.get("stopped") is True and number == len(lines):
-                    self.stopped = True
-                    continue
-                values = data["values"]
                 found.append({name: value_of(values[name], NOWHERE) for name in self._level})
             except (ValueError, KeyError, TypeError):
                 raise ResultsError(f"{self._path}:{number} is damaged") from None
+        rest = text.rsplit("\n", 1)[-1]
         if rest:  # a line that was never written in full: nothing was measured for it
             os.truncate(self._path, len(text.encode()) - len(rest.encode()))
         return found

@@ -314,10 +314,7 @@ class ProcessBackend:
                 )
                 ended.append((handle, lost, Observations()))
                 continue
-            how = (
-                f"{task.label} ran longer than its timeout ({duration(spec.timeout)}) and was "
-                "stopped"
-            )
+            how = f"ran longer than its timeout ({duration(spec.timeout)}) and was stopped"
             ended.append((handle, _died(spec, root, how, elapsed), Observations()))
         return ended
 

@@ -547,16 +547,16 @@ def elsewhere(
         if not (path := output.with_name(f"{output.name}-{number}")).exists()
     )
     words = _run(document, new, command)
-    return _typed([*words, *(("--reuse", _shown(output)) if reuse else ())])
+    return _typed([*words, *(("--reuse", shown_path(output)) if reuse else ())])
 
 
 def _run(document: Document, output: Path, command: Sequence[str]) -> list[str]:
     """``k4opt run`` of ``document`` into ``output`` (named unless it is the one of no
     ``--output``), with the ``--on``, ``--max-events`` and ``--delete-events`` of ``command``."""
-    words = ["k4opt", "run", _shown(document.root / document.name)]
+    words = ["k4opt", "run", shown_path(document.root / document.name)]
     default = as_given(str(document.root / RUNS / Path(document.name).stem))
     if os.path.realpath(as_given(str(output))) != os.path.realpath(default):
-        words += ["--output", _shown(output)]
+        words += ["--output", shown_path(output)]
     if command:
         from k4opt.cli import build_parser
 
@@ -578,10 +578,10 @@ def _typed(words: Sequence[str]) -> str:
     )
 
 
-def _shown(path: Path) -> str:
+def shown_path(path: Path) -> str:
     """``path`` as a person has it: relative to here if it is below, else with ``~``."""
     given, here = as_given(str(path)), as_given(os.getcwd())
     return os.path.relpath(given, here) if given.startswith(f"{here}/") else homed(given)
 
 
-__all__: Sequence[str] = ("RUNS", "Running", "Told", "again", "elsewhere")
+__all__: Sequence[str] = ("RUNS", "Running", "Told", "again", "elsewhere", "shown_path")

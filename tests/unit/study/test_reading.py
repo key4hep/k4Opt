@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -119,6 +120,55 @@ def test_an_error_in_a_merged_value_also_names_where_it_is_merged() -> None:
     assert str(b.places["r"].merged) == str(r.places["u"].merged) == "study.yaml:2:5"
     error = StudyError("value-invalid", "wrong", b.places["r"], "write 2")
     assert str(error) == "study.yaml:1:8: wrong\n    write 2; merged by << at study.yaml:2:5"
+
+
+def test_an_error_in_an_aliased_value_also_names_the_alias() -> None:
+    document = parse("a: &x {r: {u: 1}}\nb: *x\nc: [*x]\n", "study.yaml")
+    a, b, c = document["a"], document["b"], document["c"]
+    assert isinstance(a, Map) and isinstance(b, Map) and isinstance(c, List)
+    assert a.places["r"].used is None
+    error = StudyError("value-invalid", "wrong", b.places["r"], "write 2")
+    assert str(error) == "study.yaml:1:8: wrong\n    write 2; used by *x at study.yaml:2:4"
+    assert str(StudyError("value-invalid", "wrong", c.places[0])).endswith(
+        "used by *x at study.yaml:3:5"
+    )
+
+
+def test_an_error_in_a_value_of_aliases_inside_each_other_names_the_outermost() -> None:
+    document = parse("a: &x {r: 1}\nb: &y {s: *x}\nc: *y\n", "study.yaml")
+    b, c = document["b"], document["c"]
+    assert isinstance(b, Map) and isinstance(c, Map)
+    s_of_b, s_of_c = b["s"], c["s"]
+    assert isinstance(s_of_b, Map) and isinstance(s_of_c, Map)
+    said = [str(StudyError("value-invalid", "wrong", s.places["r"])) for s in (s_of_b, s_of_c)]
+    assert said == [
+        "study.yaml:1:8: wrong\n    used by *x at study.yaml:2:11",
+        "study.yaml:1:8: wrong\n    used by *y at study.yaml:3:4",
+    ]
+
+
+def test_a_long_chain_of_aliases_is_read_at_once() -> None:
+    text = "a0: &a0 1\n" + "".join(f"a{n}: &a{n} [*a{n - 1}]\n" for n in range(1, 301))
+    began = time.process_time()
+    last = parse(text + "b: [*a300]\n", "study.yaml")["b"]
+    assert time.process_time() - began < 1
+    assert isinstance(last, List) and isinstance(last[0], List)
+    used = last[0].places[0].used
+    assert used is not None and used[0] == "*a300"
+
+
+@pytest.mark.parametrize(
+    ("text", "column"), [("a: &x 1\nb: &x 2", "2:4"), ("a: &x [1, &x 2]", "1:11")]
+)
+def test_an_anchor_given_twice_names_the_first(text: str, column: str) -> None:
+    assert str(refused(text)) == f"study.yaml:{column}: &x is given twice, first at study.yaml:1:4"
+
+
+@pytest.mark.parametrize(
+    ("text", "column"), [("a: &a [*a]", 8), ("a: &a {b: *a}", 11), ("a: &a {<<: *a}", 12)]
+)
+def test_an_anchor_used_inside_itself_is_refused_at_the_alias(text: str, column: int) -> None:
+    assert str(refused(text)) == f"study.yaml:1:{column}: *a is used inside &a itself"
 
 
 def test_a_mapping_merges_the_first_of_several_and_its_own_keys_win() -> None:

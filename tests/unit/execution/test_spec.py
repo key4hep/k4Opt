@@ -1,4 +1,4 @@
-"""The engine's immutable models: freezing, serialization and aliasing."""
+"""The problem's spec (k4opt.execution.spec) and its frozen values: serialization and aliasing."""
 
 from __future__ import annotations
 
@@ -279,6 +279,19 @@ def test_equal_specs_hash_equally_whatever_the_key_order(doc: dict[str, Any]) ->
     assert list(second.measurements[0].settings) == ["y", "x"]
     measurements: Any = second.to_dict()["measurements"]
     assert list(measurements["calo.single_particle_shower"]["settings"]) == ["y", "x"]
+
+
+def test_the_order_of_what_the_geometry_sets_means_nothing(doc: dict[str, Any]) -> None:
+    written = {"ECal_cell_size": "5*mm", "HCal_cell_size": "30*mm", "Solenoid_field": "2*tesla"}
+    made = []
+    for order in (list(written), list(reversed(written))):
+        doc["geometry"] = {"file": doc["geometry"], "set": {key: written[key] for key in order}}
+        made.append(spec_of(doc))
+        doc["geometry"] = doc["geometry"]["file"]
+    first, second = made
+    assert first == second and hash(first) == hash(second)
+    assert first.to_dict() == second.to_dict()
+    assert list(first.to_dict()["geometry"]["set"]) == list(second.to_dict()["geometry"]["set"])
 
 
 def test_different_specs_are_still_different(doc: dict[str, Any]) -> None:

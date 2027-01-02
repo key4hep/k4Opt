@@ -2,16 +2,15 @@
 
 :func:`_drive` runs the tasks of candidates prepared by :mod:`k4opt.execution._binding` (their
 geometry, every stage of each sample that their measurements read, each once, and each measurement
-once: a measurement on one of its samples, or on the candidate, with the outputs of the tasks it
-reads). Each task that is ready, when the scheduler (:mod:`k4opt.execution._schedule`) gives it a
-slot, is described as plain data from the results of the tasks it reads
-(:mod:`k4opt.execution._describe`) and handed to a backend
-(:mod:`k4opt.execution._backends`); what it left behind becomes its result. A task whose needs did
-not all succeed is ``blocked`` and not run. Each ``valid`` result must carry the metrics and
-the artifacts its measurement declares; every artifact
-must be a file in the measurement's own directory, and is hashed once, when the measurement
-returns. A task whose input files changed since they were made fails. Once all its tasks ended,
-:func:`_finish_plan` makes the candidate's :class:`~k4opt.record.CandidateRecord`.
+once, with the outputs of the tasks it reads: the events of stages, the results of other
+measurements). Each task that is ready, when the scheduler (:mod:`k4opt.execution._schedule`) gives
+it a slot, is described as plain data from the results of the tasks it reads
+(:mod:`k4opt.execution._describe`) and handed to a backend (:mod:`k4opt.execution._backends`); what
+it left behind becomes its result. A task whose needs did not all succeed is ``blocked`` and not
+run. Each ``valid`` result must carry the artifacts its measurement declares; every artifact must be
+a file in the measurement's own directory, and is hashed once, when the measurement returns. A task
+whose input files changed since they were made fails. Once all its tasks ended, :func:`_finish_plan`
+makes the candidate's :class:`~k4opt.record.CandidateRecord`.
 
 Each time a task is handed out it runs as a new attempt, and the coordinator follows the attempt
 it handed out last, alone: a completion of any other is dropped before anything is taken from it.

@@ -26,7 +26,7 @@ from k4opt.execution.results import Status
 from k4opt.execution.tasks import Judging
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
-from tests.support.alone import evaluate_in
+from tests.support.alone import evaluate_in, written
 from tests.support.common import accepted
 from tests.support.problems import statistics
 from tests.support.specs import open_spec
@@ -36,7 +36,6 @@ from tests.unit.execution.test_parallel import (  # noqa: F401 - mini_k4geo is a
     RADIUS,
     mini_k4geo,
     probe,
-    verified,
     write_problem,
 )
 
@@ -117,8 +116,8 @@ def test_a_measurement_that_runs_too_long_fails_and_its_worker_is_replaced(
     # an execution failure of the candidate, recorded: never a framework error
     assert outcome.candidate.status == Status.FAILED
     message = outcome.candidate.message or ""
-    assert "p failed: p ran longer than its timeout (1 s) and was stopped" in message
-    summary = verified(outcome)  # the record holds up, read back without the session
+    assert "p failed: ran longer than its timeout (1 s) and was stopped" in message
+    summary = written(outcome)  # the record on disk, as the session gave it back
     log = tmp_path / "a" / summary["measurements"]["p"]["log"]
     assert log.is_file()  # its log is kept
     stopped = int((marks / "a").read_text())
@@ -235,7 +234,7 @@ def test_a_simulation_that_runs_too_long_is_stopped_by_its_stage_with_its_logs(
     control = {"gamma": {"sleep": 600}}
     monkeypatch.setenv("PYTEST_FAKE_DDSIM", json.dumps(control))
     outcome = evaluated(session(simulation=1.0), tmp_path / "a")
-    simulated = verified(outcome)["samples"]["gamma"]["stages"]["simulation"]
+    simulated = written(outcome)["samples"]["gamma"]["stages"]["simulation"]
     assert "ddsim ran longer than 1 s and was killed" in simulated["message"]
     assert (simulated["timeout"], simulated["returncode"]) == (1.0, None)
     assert (accepted(tmp_path / "a", "samples/gamma/simulation") / "ddsim.stderr.log").is_file()

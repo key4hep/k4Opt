@@ -19,7 +19,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from k4opt.errors import MACHINE, ContractError, Verdict, exists, is_dir
+from k4opt.errors import MACHINE, Verdict, exists, is_dir
 from k4opt.execution._conditions import StageOutcome
 from k4opt.execution._files import (
     Made,
@@ -692,7 +692,7 @@ def _check_result(task: TaskId, measuring: Measuring, result: MeasurementResult)
     """The result of the measurement ``task`` against what its implementation declares
     (:func:`~k4opt.execution.contract.check_result`), raising
     :class:`~k4opt.errors.ContractError`."""
-    check_result(task, measuring.declaration, result.status, list(result.artifacts), ContractError)
+    check_result(task, measuring.declaration, result.status, list(result.artifacts))
 
 
 def asked(spec: TaskSpec, root: Path | None) -> MeasurementRequest:

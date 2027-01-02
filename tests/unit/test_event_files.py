@@ -29,7 +29,7 @@ COMPACT = "/cvmfs/somewhere/ALLEGRO_o1_v03.xml"
         ("events", "is no EDM4hep file .*; for the files of a directory, write events/"),
         ("events/zbb_*", r"is no EDM4hep file .*; write events/zbb_\*\.root$"),
         ("events/*.txt", r"is no EDM4hep file \(\.root or \.sio\)$"),
-        ("zh.hepmc", "is no EDM4hep file .*; a generator file is the generation's"),
+        ("zh.hepmc", "is no EDM4hep file .*; a generator file is a generated sample: generated: "),
         ("$DATA/a.root", "variables are not replaced here"),
         ("a/**/b.root", "a pattern stands for files of one directory"),
         ("a/*/b.root", "a pattern stands for files of one directory"),

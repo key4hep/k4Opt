@@ -35,6 +35,7 @@ from k4opt.execution.errors import LostError, UnexplainedLossError, UnfencedLoss
 from k4opt.record import SUMMARY_NAME
 from k4opt.software.recipe import Recipe
 from tests.support import stack
+from tests.support.alone import written
 from tests.support.batch import SECRET, FakeJobs, recipe_for_this_process
 from tests.support.common import accepted, scientific
 from tests.support.geometry import MINI_GEO
@@ -44,7 +45,6 @@ from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
     probe,
-    verified,
     write_problem,
 )
 
@@ -123,7 +123,7 @@ def test_a_candidate_whose_tasks_ran_as_batch_jobs_has_the_record_of_one_a_worke
     assert isinstance(here, RunOutcome) and isinstance(there, RunOutcome)
     assert there.candidate.status == "valid", there.candidate.message
     # the same configuration, results and statuses: only how and where it ran differ
-    assert scientific(verified(here)) == scientific(verified(there))
+    assert scientific(written(here)) == scientific(written(there))
     summary = json.loads(there.summary_path.read_text())
     assert summary["environment"]["observed"]["execution"]["backend"] == "batch"
     # every task that writes ran as a job, from a file only its owner reads, as the one accepted
@@ -199,8 +199,8 @@ def test_an_attempt_the_infrastructure_lost_runs_again_and_its_record_names_it(
     jobs.faults = {label: [fault]}
     outcome = evaluate_with(tmp_path, problem, jobs, sessions)
     assert outcome.candidate.status == "valid", outcome.candidate.message
-    summary = verified(outcome)
-    assert scientific(summary) == scientific(verified(clean))
+    summary = written(outcome)
+    assert scientific(summary) == scientific(written(clean))
     (lost,) = _task(summary, label)["lost"]
     assert says in lost["message"], lost
     assert lost["cause"] == ("environment" if "node" in fault else "infrastructure")
@@ -231,7 +231,7 @@ def test_a_duplicate_execution_of_a_job_writes_nothing_and_loses_no_attempt(
     jobs.faults = {"gamma/simulation": [{"duplicate": True}]}
     outcome = evaluate_with(tmp_path, problem, jobs, sessions)
     assert outcome.candidate.status == "valid"
-    assert "lost" not in _task(verified(outcome), "gamma/simulation")
+    assert "lost" not in _task(written(outcome), "gamma/simulation")
     assert [r.tags.task for r in jobs.submitted].count("gamma/simulation") == 1
 
 
@@ -255,7 +255,7 @@ def test_a_submission_without_an_answer_that_made_its_job_is_found_and_never_mad
     assert outcome.candidate.status == "valid"
     first = jobs.submitted[0]
     assert len(jobs.find(OWNER, first.tags.attempt)) == 1  # one job, never submitted again
-    summary = verified(outcome)
+    summary = written(outcome)
     assert all("lost" not in _task(summary, label) for label in ("geometry", "gamma/simulation"))
 
 
@@ -278,7 +278,7 @@ def test_a_submission_without_an_answer_that_made_no_job_runs_as_a_new_attempt(
     assert outcome.candidate.status == "valid"
     first = jobs.submitted[0]
     assert first.tags.attempt != jobs.submitted[1].tags.attempt
-    summary = verified(outcome)
+    summary = written(outcome)
     (lost,) = _task(summary, first.tags.task)["lost"]
     assert lost["attempt"] == first.tags.attempt and "had no answer" in lost["message"]
     assert not jobs.live()  # a late one was removed, at the latest once the owner was disowned
@@ -297,7 +297,7 @@ def test_a_batch_system_unreachable_for_a_while_loses_nothing(
     jobs.call_timeout = 0.2
     outcome = evaluate_with(tmp_path, problem, jobs, sessions)
     assert outcome.candidate.status == "valid"
-    summary = verified(outcome)
+    summary = written(outcome)
     assert not any("lost" in _task(summary, t) for t in ("geometry", "gamma/simulation", "p"))
 
 
@@ -315,7 +315,7 @@ def test_a_batch_system_unreachable_past_patience_loses_the_attempts_under_way(
     timing = Timing(poll=0.05, patience=0.3, grace=0.2, overrun=60.0)
     outcome = evaluate_with(tmp_path, problem, jobs, sessions, timing=timing)
     assert outcome.candidate.status == "valid"
-    lost = _task(verified(outcome), "geometry")["lost"]  # its retry, too, if the outage lasted
+    lost = _task(written(outcome), "geometry")["lost"]  # its retry, too, if the outage lasted
     assert lost and all("could not be reached" in each["message"] for each in lost)
 
 
@@ -574,7 +574,7 @@ def test_a_completion_of_an_attempt_given_up_is_never_taken(
     session._backend = stale  # type: ignore[assignment]
     outcome = evaluated(session, {RADIUS: 450.0}, tmp_path / "a")
     assert outcome.candidate.status == "valid", outcome.candidate.message
-    (lost,) = verified(outcome)["geometry"]["lost"]
+    (lost,) = written(outcome)["geometry"]["lost"]
     assert lost["attempt"] == stale.first.attempt
     assert accepted(tmp_path / "a", "geometry").name != stale.first.attempt
     given_up = tmp_path / "a" / "geometry" / "attempts" / f"{stale.first.attempt}.outcome.json"
@@ -599,7 +599,7 @@ def test_a_job_the_batch_system_cannot_say_anything_of_is_lost_after_its_patienc
     assert outcome.candidate.status == "valid", outcome.candidate.message
     # while the searches fail nothing more is asked in a look, so the attempt that follows may
     # wait out its own patience too: the first is the one whose job could not be found
-    lost = _task(verified(outcome), "gamma/simulation")["lost"]
+    lost = _task(written(outcome), "gamma/simulation")["lost"]
     assert "could not say what became of its job" in lost[0]["message"]
     assert all(each["cause"] == "infrastructure" for each in lost)
     assert not jobs.live()
@@ -645,7 +645,7 @@ def test_an_outcome_that_is_incomplete_or_cannot_be_read_loses_its_attempt(
         monkeypatch.setattr(Path, "read_bytes", read_bytes)
     outcome = evaluate_with(tmp_path, problem, jobs, sessions)
     assert outcome.candidate.status == "valid", outcome.candidate.message
-    (lost,) = verified(outcome)["geometry"]["lost"]
+    (lost,) = written(outcome)["geometry"]["lost"]
     assert lost["cause"] == "infrastructure"
     assert ("is incomplete" if damage == "incomplete" else "Input/output error") in lost["message"]
     assert accepted(tmp_path / "a", "geometry").name != lost["attempt"]
@@ -738,7 +738,7 @@ def test_an_outcome_that_is_there_and_never_found_is_a_loss_after_a_few_looks(
     # any loss is
     assert len(asked) == 4 and len(set(asked)) == 1
     assert outcome.candidate.status == "valid"
-    (lost,) = verified(outcome)["geometry"]["lost"]
+    (lost,) = written(outcome)["geometry"]["lost"]
     assert "is there, and cannot be found" in json.dumps(lost)
 
 
@@ -762,7 +762,7 @@ def test_an_outcome_file_the_filesystem_cannot_say_is_there_is_looked_for_again(
     monkeypatch.setattr(_batch, "exists", exists)
     outcome = evaluate_with(tmp_path, problem, jobs, sessions)
     assert outcome.candidate.status == "valid" and len(failed) == 3
-    assert "lost" not in verified(outcome)["geometry"]
+    assert "lost" not in written(outcome)["geometry"]
 
 
 def test_an_attempt_interrupted_as_it_is_submitted_is_given_up_and_its_late_job_runs_nothing(
@@ -1529,8 +1529,8 @@ def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rul
     monkeypatch.setattr(_drive, "abandon", there)
     failed = TaskOutcome(task_id, "failed", message="k4run exited with 134")
     made = TaskOutcome(task_id, "done")
-    for written in (failed, made, UnexplainedLossError("ddsim was killed (SIGKILL)")):
-        monkeypatch.setattr(_drive, "_taken", lambda *given, w=written: (w, Observations()))
+    for came in (failed, made, UnexplainedLossError("ddsim was killed (SIGKILL)")):
+        monkeypatch.setattr(_drive, "_taken", lambda *given, w=came: (w, Observations()))
         run = SimpleNamespace(
             specs={task_id: SimpleNamespace(attempt="0" * 16)},
             workspace=SimpleNamespace(root=tmp_path),
@@ -1539,7 +1539,7 @@ def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rul
         )
         task = SimpleNamespace(id=task_id, directory="samples/gamma/simulation")
         taken, _ = _drive._left(run, task, lost, Observations())  # type: ignore[arg-type]
-        if written is made:
+        if came is made:
             assert taken is made and run.outcomes  # a success stands, and is accepted
         else:
             assert isinstance(taken, ResourceLossError) and "beyond its memory" in str(taken)
@@ -1553,7 +1553,7 @@ def test_an_outcome_seen_only_after_its_limit_was_said_is_judged_by_the_same_rul
         ("disk", "resources: disk"),
         (
             "runtime",
-            "allows of 3600 s; give every job longer: run the same command with --runtime 2h",
+            "allows of 1 h; give every job longer: run the same command with --runtime 2h",
         ),
     ],
 )

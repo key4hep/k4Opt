@@ -114,7 +114,6 @@ def test_the_record_is_assembled_from_the_task_results_alone(
         configure(session.spec, {RADIUS: 450.0}, statistics(session.spec)),
         session._execution,
         statistics(session.spec),
-        identified={},  # its measurement reads no data
     )
     assert json.loads(json.dumps(again)) == written
     tasks = [

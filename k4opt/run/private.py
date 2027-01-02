@@ -223,13 +223,20 @@ def _quoted(found: re.Match[str]) -> str:
     return f"{quote}{without_paths(found[1] if found[1] is not None else found[2])}{quote}"
 
 
+PATHS_READ = 4_000_000
+"""So many bytes of a file are looked at for paths of this machine: those of a warning."""
+
+
 def private_paths(data: bytes) -> list[str]:
-    """The absolute paths outside :data:`PUBLIC` that the text ``data`` names; none if it is no
-    text."""
+    """The absolute paths outside :data:`PUBLIC` that the text ``data`` names in its first
+    :data:`PATHS_READ` bytes; none if it is no text."""
+    head = data[:PATHS_READ]
     try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return []
+        text = head.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        if len(head) == len(data) or exc.start < len(head) - 3:
+            return []
+        text = head[: exc.start].decode("utf-8")  # a character cut at the end
     for public in reversed(_public_remote(text)):
         text = f"{text[: public.start()]} {text[public.end() :]}"
     found = [m[0] for m in (*_PRIVATE.finditer(text), *_ABSOLUTE.finditer(text))]

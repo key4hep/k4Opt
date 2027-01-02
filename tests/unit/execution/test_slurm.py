@@ -1134,3 +1134,15 @@ def test_a_job_found_by_its_name_under_an_id_given_to_another_since_is_waited_fo
     (ended,) = other.find(OWNER, "A")
     assert (ended.state, ended.exit_code, ended.tags.attempt) == (JobState.ENDED, 3, "A")
     assert other._tags["100"] is b and "100" not in other._final and "100" not in other._ending
+
+
+def test_the_fake_sbatch_reads_memory_as_slurm_does() -> None:
+    from tests.support.fake_slurm import _mebibytes
+
+    assert [_mebibytes(each) for each in ("4G", "4096", "4096M", "512K", "1T")] == [
+        4096,
+        4096,
+        4096,
+        1,
+        1024**2,
+    ]

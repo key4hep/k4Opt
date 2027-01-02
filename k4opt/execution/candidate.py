@@ -142,7 +142,7 @@ class Configuration:
     :attr:`~k4opt.execution.spec.ProblemSpec.geometry_destinations`), every sample with each of its
     stages complete (``samples``) and every measurement entry with its settings complete
     (``measurements``, in problem order). Made from the problem and the candidate alone
-    (:func:`configure`), so a record is checked against it without anything that ran."""
+    (:func:`configure`)."""
 
     geometry: tuple[str, ...]
     samples: Mapping[str, Sample]

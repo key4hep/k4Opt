@@ -593,7 +593,7 @@ function modelOf(map: MapData, results: Recorded): Model {
     const [first = ""] = members;
     const own = [...nodes.values()].filter((n) => n.level === level && n.sample === first);
     const of = (name: string) => members.map((member) => `${level}/${member}/${name}`);
-    /** The measurements of `member` that make the measurement `name`. */
+    /** The bindings of `member` that make the measurement `name`. */
     const measuring = (member: string, name: string | null) =>
       [...nodes.values()]
         .filter(

@@ -8,7 +8,7 @@ runs/cell_size/
 ├── results.jsonl     one line for each candidate, with its values and their keys
 ├── results.json      all of it in one file, with the map of the study and the commands to run a candidate again, for k4Opt Studio and other programs
 ├── proposals.jsonl   in a search: what the strategy proposed, in this order; last `{"stopped": true}` once it has no more
-├── study.json        the study as it was started: the text of its files, its event files; whether it ended
+├── study.json        the study as it was started: the text of its files, its event files; whether it ended, and whether a fixed class still measures its results again
 ├── launch.json       the environment it was started in; it goes on in the same one
 ├── software/         what is needed to know the software again
 ├── candidates/

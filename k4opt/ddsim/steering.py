@@ -57,6 +57,7 @@ ELECTROMAGNETIC = (
     "_LIV",
     "_PEN",
     "__GS",
+    "__LE",
     "__SS",
     "_WVI",
 )

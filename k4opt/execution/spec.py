@@ -474,19 +474,16 @@ class ProblemSpec:
 
 
 def untimed(definition: Mapping[str, object]) -> dict[str, object]:
-    """``definition`` without the ``timeout`` of the problem, of its stages and of its measurements:
-    how long each may take changes nothing that it makes."""
-    found = {key: value for key, value in definition.items() if key != "timeout"}
+    """``definition`` (:meth:`ProblemSpec.to_dict`) without the ``timeout`` of its stages and of its
+    measurements: how long each may take changes nothing that it makes."""
+    found = dict(definition)
     samples, measurements = found.get("samples"), found.get("measurements")
-    if isinstance(samples, Mapping):  # its stages, beside its title and properties
+    if isinstance(samples, Mapping):
         found["samples"] = {
-            name: {
-                key: item if key in ("title", "properties") else _untimed(item)
-                for key, item in sample.items()
-            }
-            if isinstance(sample, Mapping)
-            else sample
-            for name, sample in samples.items()
+            name: {stage: _untimed(entry) for stage, entry in stages.items()}
+            if isinstance(stages, Mapping)
+            else stages
+            for name, stages in samples.items()
         }
     if isinstance(measurements, Mapping):
         found["measurements"] = {name: _untimed(entry) for name, entry in measurements.items()}

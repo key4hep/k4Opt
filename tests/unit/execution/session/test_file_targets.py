@@ -16,7 +16,7 @@ from k4opt.errors import ContractError, XmlError
 from k4opt.execution import EvaluationSession, ProvenanceError, Rejected, RunError, _session
 from k4opt.record import SUMMARY_NAME
 from tests.support import simulation
-from tests.support.alone import evaluate_in
+from tests.support.alone import evaluate_alone, evaluate_in, written
 from tests.support.common import accepted
 from tests.support.measurements import entry
 from tests.support.problems import statistics
@@ -166,6 +166,15 @@ def test_only_the_reconstruction_runs_again_for_other_values_in_its_files(
         for name in "abc"
     ]
     assert [("reused" in each) for each in simulations] == [False, True, True]
+
+
+def test_the_record_of_one_candidate_gives_each_value_in_a_file_the_candidate_s(
+    tmp_path: Path, reco_file: Path, fake: simulation.FakeDdsim
+) -> None:
+    candidate = {RADIUS: 450.0, "cut": 2.25}
+    outcome = evaluate_alone(reco_file, candidate, tmp_path / "run", observe=OBSERVE)
+    [edit] = written(outcome)["samples"]["gamma"]["stages"]["reconstruction"]["edits"]
+    assert (edit["file"], edit["new_value"]) == (SETTINGS, "2.25")
 
 
 def test_where_strace_cannot_trace_values_in_files_need_a_lower_observation_asked_for(

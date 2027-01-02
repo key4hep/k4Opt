@@ -20,10 +20,10 @@ The two talk by request and response, each message a tuple whose first item says
   which the coordinator kills if the worker dies, and ends with ``("done", outcome, observed)``
   or ``("failed", Failure)``.
 
-A measurement creates its one instance of its measurement class and calls its ``measure()`` with
-the request the coordinator's preflight made, whose ``check`` it already passed; what the class
-prints while it is created and called goes to ``measurement.log`` in its own directory. The worker
-ends when the coordinator closes its end.
+Each measurement task creates one instance of its class and calls its ``measure()`` with the
+request the coordinator's preflight made, whose ``check`` it already passed; what the class prints
+while it is created and called goes to ``measurement.log`` in its own directory. The worker ends
+when the coordinator closes its end.
 """
 
 from __future__ import annotations
@@ -248,9 +248,10 @@ class Session:
                 )
         if _variables() != variables:  # a measurement's module may set variables when imported
             raise ProvenanceError(
-                f"a worker process does not run as the session once it loaded the measurements: "
-                f"{_changed(spec) or 'its environment changed'}; a measurement's module that sets "
-                "environment variables when it is imported changes what every task runs on"
+                "a worker process's environment differs from the session's after it loaded the "
+                f"measurements: {_changed(spec) or 'its environment changed'}; a measurement's "
+                "module that sets environment variables when it is imported changes what every "
+                "task runs on"
             )
         context, bound = pickle.loads(spec.payload)
         assert isinstance(context, SessionContext)

@@ -55,13 +55,15 @@ Code = Literal[
 
 @dataclass(frozen=True, slots=True)
 class Place:
-    """Where something was written: the file as it is referenced, line and column from 1, and
-    where ``<<`` took it over into another mapping, if it did."""
+    """Where something was written: the file as it is referenced, line and column from 1, where
+    ``<<`` took it over into another mapping, if it did, and the alias that used it elsewhere
+    (``*name`` and its place), if one did."""
 
     file: str
     line: int
     column: int
     merged: Place | None = field(default=None, compare=False)
+    used: tuple[str, Place] | None = field(default=None, compare=False)
 
     def __str__(self) -> str:
         return f"{self.file}:{self.line}:{self.column}"
@@ -75,9 +77,9 @@ class StudyError(ConfigError):
     def __init__(
         self, code: Code, message: str, place: Place | None = None, hint: str | None = None
     ) -> None:
-        if place is not None and place.merged is not None:
-            merged = f"merged by << at {place.merged}"
-            hint = f"{hint}; {merged}" if hint else merged
+        if place is not None:
+            for said in _shared(place):
+                hint = f"{hint}; {said}" if hint else said
         self.code: Code = code
         self.message = message
         self.place = place
@@ -88,6 +90,15 @@ class StudyError(ConfigError):
     def without_place(self) -> str:
         """The message on one line, for a value that Python code gave."""
         return self.message + (f"; {self.hint}" if self.hint else "")
+
+
+def _shared(place: Place) -> list[str]:
+    """Where what is written at ``place`` was used elsewhere: by ``<<``, by an alias."""
+    said = [] if place.merged is None else [f"merged by << at {place.merged}"]
+    if place.used is not None:
+        alias, at = place.used
+        said.append(f"used by {alias} at {at}")
+    return said
 
 
 def short(text: str) -> str:

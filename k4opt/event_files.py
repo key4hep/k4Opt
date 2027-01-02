@@ -1,5 +1,5 @@
 """Events that exist already: the EDM4hep files a sample's simulation or reconstruction is read from
-(``simulation: {files: "/eos/.../zbb_*.root"}``) instead of being run.
+(``simulated: "/eos/.../zbb_*.root"``) instead of being run.
 
 The files are one sequence of events, in the order they are listed, those a pattern stands for in
 the order of their names. A study evaluates its ``events`` of them, from the first or from the one
@@ -105,7 +105,7 @@ def _wrong(text: object) -> str | None:
         return f"{text!r}: podio reads only .root files from a server; copy it here first"
     if not name.endswith(SUFFIXES):
         hint = (
-            "; a generator file is the generation's: generation: {file: ...}"
+            "; a generator file is a generated sample: generated: ..."
             if ".hepmc" in name
             else ""
             if PurePosixPath(name).suffix

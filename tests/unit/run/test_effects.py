@@ -285,17 +285,19 @@ def test_effects_made_from_the_same_are_kept(
     write_export(path.parent, status=status.append)
     code, _, err = command("publish", path.parent, "--to", root / "publication")
     assert code == 0, err
-    assert (made, status, path.read_bytes()) == ([], [], before)
-    # a candidate measured otherwise: they are made again
     data = json.loads(before)
+    making = f"making the commands to run the candidates of {data['study']['id']} again"
+    assert (made, status, path.read_bytes()) == ([], [making], before)
+    # a candidate measured otherwise: they are made again
     data["candidates"][0]["measured"][0]["value"] += 1
     assert reusable(data["effects"], data) is None
     data["candidates"][0]["measured"][0]["value"] -= 1
     assert reusable(data["effects"], data) == data["effects"]
     assert reusable(data["effects"], data, room=100) is None
     path.write_text(json.dumps(data | {"effects": data["effects"] | {"made_from": "other"}}))
+    status.clear()
     write_export(path.parent, status=status.append)
-    assert made and status == ["computing the parameter effects of " + data["study"]["id"]]
+    assert made and status == ["computing the parameter effects of " + data["study"]["id"], making]
 
 
 def test_the_commands_take_no_room_of_the_effects(

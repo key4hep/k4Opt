@@ -18,6 +18,7 @@ from k4opt.execution._process import ProcessBackend
 from k4opt.execution._tasks import Observations, TaskSpec
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
+from tests.support.alone import written
 from tests.support.common import tree_digest
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated, statistics
@@ -25,7 +26,6 @@ from tests.support.specs import open_spec
 from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
-    verified,
     write_problem,
 )
 
@@ -134,7 +134,7 @@ def test_a_second_coordinator_never_evaluates_into_a_run_directory_another_works
     assert isinstance(other, RunError)
     assert ("is in use" if resumed else "already exists") in str(other)
     assert isinstance(ran, RunOutcome) and ran.candidate.status == "valid"
-    summary = verified(ran)
+    summary = written(ran)
     assert summary["candidate"][RADIUS] == 450.0
     # every acceptance is the first coordinator's, and names what its record names
     assert acceptances(output) == attempts_of(summary)
@@ -199,7 +199,7 @@ def test_an_evaluation_again_names_none_of_what_an_interrupted_one_accepted(
     stack.install(monkeypatch, gamma={"exit": 1})
     ran = again(opened(problem, sessions), {RADIUS: 450.0}, output)
     assert isinstance(ran, RunOutcome) and ran.candidate.status == "failed"
-    summary = verified(ran)
+    summary = written(ran)
     assert summary["measurements"]["p"]["status"] == "blocked"
     named = attempts_of(summary)
     assert "measurements/p" not in named
@@ -258,7 +258,7 @@ def test_a_run_directory_below_a_symlinked_directory_is_evaluated(
     (tmp_path / "alias").symlink_to(tmp_path / "real")
     ran = evaluated(opened(problem, sessions), {RADIUS: 450.0}, tmp_path / "alias" / "run")
     assert isinstance(ran, RunOutcome) and ran.candidate.status == "valid", ran.candidate.message
-    summary = verified(ran)
+    summary = written(ran)
     assert acceptances(tmp_path / "real" / "run") == attempts_of(summary)
 
 

@@ -125,12 +125,13 @@ def test_the_files_a_study_names_are_among_its_sources(root: Path, run: Run) -> 
 STUDIO = Path(__file__).parents[3] / "studio" / "tests"
 RECORDS = {
     "results": ("", "study", "parameters[]", "objectives[]", "constraints[]", "candidates[]"),
-    "results ": ("candidates[].measured[]", "candidates[].tasks[]", "candidates[].objectives[]"),
     "software": ("", "k4opt", "key4hep", "system", "rerun", "packages[]"),
     "commands": ("", "commands[]"),
     "catalog": ("", "studies[]", "studies[].outcomes", "studies[].snapshot", "studies[].samples[]"),
 }
 """The records of each file Studio reads whose keys are compared, by where they are."""
+CANDIDATE_RECORDS = ("candidates[].measured[]", "candidates[].tasks[]", "candidates[].objectives[]")
+"""The records of each candidate of a results.json whose keys are compared too."""
 
 
 def records(data: Any, at: str) -> list[dict[str, Any]]:
@@ -199,7 +200,7 @@ def test_the_files_studio_is_tested_with_are_as_k4opt_writes_them(
 ) -> None:
     fixture = json.loads((STUDIO / name).read_text())
     problems = set()
-    for where in RECORDS[kind_of] + (RECORDS["results "] if kind_of == "results" else ()):
+    for where in RECORDS[kind_of] + (CANDIDATE_RECORDS if kind_of == "results" else ()):
         real = [each for data in written[kind_of] for each in records(data, where)]
         kinds: dict[str, set[str]] = {}
         for each in real:
@@ -213,7 +214,8 @@ def test_the_files_studio_is_tested_with_are_as_k4opt_writes_them(
                 f"{where}.{key}: a {kind(value)}"
                 for key, value in each.items()
                 if value is not None
-                and kinds.get(key, {kind(value)}) - {"NoneType"}
+                and key in kinds
+                and kinds[key] - {"NoneType"}
                 and kind(value) not in kinds[key]
             }
     assert not problems, "\n".join(sorted(problems))

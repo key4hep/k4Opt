@@ -20,7 +20,7 @@ examples. Paths start at the [workspace](../guides/study-file.md#paths), and can
 | `samples` | for events | The [events](#samples), by name. |
 | `parameters` | no | What can [change](#parameters), by name. |
 | `measurements` | yes | What is [measured](#measurements), by name. |
-| `seed` | for events made here | A whole number that decides all random numbers. |
+| `seed` | for events made here | A whole number that decides the random numbers of the events and measurements, and of the strategy unless it has a seed of its own. |
 | `events_per_point` | for events made here | The number of events at each point. |
 | `scan` | no | The values to try: `{PARAMETER: [VALUES]}` or `{PARAMETER: {min: A, max: B, step: C}}`. Every combination is measured. |
 | `optimize` | no | A [search](#optimize) for the best values, instead of `scan`. |

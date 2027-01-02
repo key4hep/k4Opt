@@ -32,6 +32,7 @@ from k4opt.execution.batch._job import (
 )
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
+from tests.support.alone import written
 from tests.support.common import accepted, scientific, tree_digest
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated
@@ -40,7 +41,6 @@ from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
     probe,
-    verified,
     write_problem,
 )
 
@@ -147,7 +147,7 @@ def test_a_candidate_whose_tasks_ran_as_jobs_has_the_record_of_one_a_worker_ran(
     there = evaluated(remote, {RADIUS: 450.0}, tmp_path / "there")
     assert isinstance(here, RunOutcome) and isinstance(there, RunOutcome)
     # the same configuration, results and statuses; only how and where it ran differ
-    assert scientific(verified(here)) == scientific(verified(there))
+    assert scientific(written(here)) == scientific(written(there))
     assert there.candidate.status == "valid"
     # every task that writes ran as a job, from a file only its owner can read
     ran = [task for task in there.candidate.plan.tasks if task.directory is not None]
@@ -199,13 +199,13 @@ def test_an_attempt_nobody_accepted_changes_no_record_and_is_never_reused(
     (stale / "events.edm4hep.root").write_bytes(b"not these events")
     stale.with_suffix(".outcome.json").write_text("{}")
     assert (tmp_path / "a" / SUMMARY_NAME).read_text() == recorded
-    verified(first)
+    written(first)
     # a later session (resuming the study it is part of) reuses the accepted output, never the
     # stale one
     later = opened(problem, sessions)
     assert later.reuse([tmp_path / "a"], resumed=True) > 0
     again = evaluated(later, {RADIUS: 450.0}, tmp_path / "b")
-    reused = verified(again)["samples"]["gamma"]["stages"]["simulation"]["reused"]
+    reused = written(again)["samples"]["gamma"]["stages"]["simulation"]["reused"]
     assert (
         reused["path"] == f"samples/gamma/simulation/attempts/{simulated.name}/events.edm4hep.root"
     )
@@ -282,7 +282,7 @@ def test_a_measurement_that_fails_where_a_job_ran_fails_in_the_record(
     failed = outcome.candidate.record("p").result
     assert failed.status == "failed" and "ValueError: no measurement here" in (failed.message or "")
     # with the traceback the job wrote, in the log of the measurement
-    log = tmp_path / "a" / verified(outcome)["measurements"]["p"]["log"]
+    log = tmp_path / "a" / written(outcome)["measurements"]["p"]["log"]
     assert "measured.py" in log.read_text()
 
 

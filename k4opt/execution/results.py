@@ -114,15 +114,13 @@ class MeasurementRequest:
     set in it: a measurement reads a candidate only through its settings, so what it measures
     depends on no parameter's name. ``inputs`` are prepared files, by the task that made each
     (``geometry``). ``workdir`` is where it may write. ``roles`` holds what each of its inputs
-    reads, by the input's name. ``data`` holds the files that ``settings`` names, by the setting, as
-    absolute paths: the session identified each by content when it opened and stops if one changes.
+    reads, by the input's name.
     """
 
     settings: Mapping[str, Json] = field(default_factory=lambda: FrozenMap({}))
     inputs: Mapping[str, Path] = field(default_factory=lambda: FrozenMap({}))
     workdir: Path | None = None
     roles: Mapping[str, tuple[RoleInput, ...]] = field(default_factory=lambda: FrozenMap({}))
-    data: Mapping[str, Path] = field(default_factory=lambda: FrozenMap({}))
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "settings", _json_mapping(self.settings, "settings"))
@@ -138,7 +136,6 @@ class MeasurementRequest:
                 raise ContractError(f"roles[{role!r}] must be a tuple of RoleInput")
             roles[role] = items
         object.__setattr__(self, "roles", FrozenMap(roles))
-        object.__setattr__(self, "data", _paths(self.data, "data"))
 
 
 @dataclass(frozen=True, slots=True)

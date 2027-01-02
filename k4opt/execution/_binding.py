@@ -8,11 +8,10 @@ session needs wherever it runs, and :func:`_implementations` what a record says 
 
 An entry of ``measurements`` is a binding of a class, identified by its binding name: tasks,
 records, run directories and references use it. One class may be bound several times, with other
-settings.
-A measurement reads what the problem names for its inputs: other measurements, or the stage files of
-samples; it runs only once all of them succeeded (``valid``). Each measurement of each candidate
-creates a new instance of its class where it runs, so no state of an instance reaches another
-binding or candidate.
+settings. A measurement reads what the problem names for its inputs: other measurements, or the
+stage files of samples; it runs only once all of them succeeded (``valid``). Each measurement of
+each candidate creates a new instance of its class where it runs, so no state of an instance
+reaches another binding or candidate.
 """
 
 from __future__ import annotations
@@ -97,7 +96,7 @@ def _bind(
     Nothing is created."""
     found = {cls: declaration_of(cls) for cls in dict.fromkeys(implementations.values())}
     declared = {binding: found[implementations[binding]] for binding in spec.bindings}
-    check_entries(spec, declared, ContractError)
+    check_entries(spec, declared)
     bound = []
     for entry in spec.measurements:
         _check_settings(spec, entry)
@@ -232,7 +231,7 @@ def _bind_problem(
     for sample, context in contexts.items():
         check_stages(context, *targets[sample])
     judged = list(dict.fromkeys(judgings or [Judging()]))
-    check_bindings(spec, {name: bound.declaration for name, bound in of.items()}, ContractError)
+    check_bindings(spec, {name: bound.declaration for name, bound in of.items()})
     warnings = _unused_constants(spec, catalog)
     planned = tuple(
         (task, of[entry.binding]) for task, entry in measurement_tasks(spec.measurements)

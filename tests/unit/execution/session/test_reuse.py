@@ -140,6 +140,7 @@ def test_a_session_does_not_reuse_a_record_whose_signature_is_not_its_stage(
         session.reuse([tmp_path / "a"])  # it says another seed than the stage it serves has
         evaluate_in(session, {RADIUS: 450.0}, tmp_path / "b", statistics(session.spec))
     assert len(fake.calls) == 2
+    assert "reused" not in simulated(summary(tmp_path / "b"))
 
 
 def _as_reused(stage: dict[str, Any], record: str) -> None:
@@ -438,7 +439,7 @@ def evaluated(
     return outcomes
 
 
-def verified(outcome: Any) -> dict[str, Any]:
+def valid(outcome: Any) -> dict[str, Any]:
     """The summary on disk of a valid candidate (:func:`~tests.support.alone.written`)."""
     assert outcome.candidate.status == "valid"
     return written(outcome)
@@ -458,7 +459,7 @@ def test_a_stage_waiting_for_its_twin_leaves_its_worker_to_another_stage(
         ],
     )
     assert sorted(stack.started(marks)) == ["a.gamma", "a.pion", "b.pion"]  # gamma once
-    made, reused = verified(outcomes["a"]), verified(outcomes["b"])
+    made, reused = valid(outcomes["a"]), valid(outcomes["b"])
     assert simulated(reused)["reused"]["record"] == made["id"]
     assert simulated(reused)["signature"] == simulated(made)["signature"]
     assert "reused" not in reused["samples"]["pion"]["stages"]["simulation"]
@@ -509,7 +510,7 @@ def test_candidates_whose_geometries_end_out_of_order_never_wait_for_each_other(
         ],
     )
     assert sorted(stack.started(marks)) == ["a.gamma", "a.pion", "b.gamma"]
-    made, reused = verified(outcomes["a"]), verified(outcomes["b"])
+    made, reused = valid(outcomes["a"]), valid(outcomes["b"])
     assert all("reused" not in stage for stage in _stages(made))
     assert "reused" not in simulated(reused)
     assert reused["samples"]["pion"]["stages"]["simulation"]["reused"]["record"] == made["id"]
@@ -537,9 +538,9 @@ def test_stages_waiting_for_one_that_failed_run_once_more_and_the_rest_reuse_tha
     assert started[0] == "a.gamma" and len(started) == 2  # one of b and c ran it again
     ran = started[1].partition(".")[0]
     other = ({"b", "c"} - {ran}).pop()
-    made = verified(outcomes[ran])
+    made = valid(outcomes[ran])
     assert "reused" not in simulated(made)
-    assert simulated(verified(outcomes[other]))["reused"]["record"] == made["id"]
+    assert simulated(valid(outcomes[other]))["reused"]["record"] == made["id"]
 
 
 def test_a_stage_waiting_for_one_whose_worker_keeps_being_killed_runs_itself(
@@ -559,7 +560,7 @@ def test_a_stage_waiting_for_one_whose_worker_keeps_being_killed_runs_itself(
     # verdict. What waited for it runs itself, and b is evaluated all the same
     assert isinstance(outcomes["a"], UnexplainedLossError)
     assert sorted(stack.started(marks)) == ["a.gamma", "b.gamma"]
-    assert "reused" not in simulated(verified(outcomes["b"]))
+    assert "reused" not in simulated(valid(outcomes["b"]))
 
 
 class _StoppedError(Exception):
@@ -597,7 +598,7 @@ def test_stopping_while_a_stage_waits_for_its_twin_leaves_nothing_running_nor_wa
         monkeypatch.setattr(Scheduler, "park", park)
         # what they ran or waited for is forgotten: c simulates, as a stage of its own
         outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "c", statistics(session.spec))
-    assert "reused" not in simulated(verified(outcome))
+    assert "reused" not in simulated(valid(outcome))
     assert "c.gamma" in stack.started(marks)
     assert stack.workers() == []
 
@@ -615,7 +616,7 @@ def test_two_samples_alike_in_one_candidate_are_simulated_once(
     )
     # the name plays no part in the seeds: alike, they are one simulation, of the same events
     assert len(stack.started(marks)) == 1
-    record = verified(outcomes["a"])
+    record = valid(outcomes["a"])
     stages = [record["samples"][name]["stages"]["simulation"] for name in ("gamma", "twin")]
     assert ["reused" in stage for stage in stages].count(True) == 1
     assert stages[0]["signature"]["sha256"] == stages[1]["signature"]["sha256"]
@@ -643,11 +644,11 @@ def test_a_failure_while_waiting_stages_are_settled_stops_only_its_own_candidate
         workers=3,
     )
     assert sorted(stack.started(marks)) == ["a.gamma"]
-    made = verified(outcomes["a"])
+    made = valid(outcomes["a"])
     failed = [name for name in ("b", "c") if isinstance(outcomes[name], _StoppedError)]
     (other,) = {"b", "c"} - set(failed)
     assert len(failed) == 1 and not (tmp_path / failed[0] / SUMMARY_NAME).exists()
-    assert simulated(verified(outcomes[other]))["reused"]["record"] == made["id"]
+    assert simulated(valid(outcomes[other]))["reused"]["record"] == made["id"]
 
 
 # --- recorded outputs: found at any depth, read once, hashed when reused --------------------------

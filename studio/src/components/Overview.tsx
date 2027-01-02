@@ -90,8 +90,8 @@ export function Overview(props: Props) {
       )}
       {results.isMeasuredAgain && (
         <p className="refused" role="note">
-          Some results are still of a class before its fix; the same k4opt run command measures them
-          again.
+          Some results are still of a class before its fix; its k4opt run command with
+          --repeat-failed measures them again.
         </p>
       )}
       {view === "results" && intro && <p className="intro">{intro}</p>}

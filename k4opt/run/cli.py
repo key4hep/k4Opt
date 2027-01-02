@@ -45,7 +45,7 @@ from k4opt.run.running import RUNS, Told
 from k4opt.run.search import best_of, strategy_of
 from k4opt.run.sheet import LARGEST
 from k4opt.run.show import candidate_shown, place_of, study_shown, told_candidate, told_study
-from k4opt.run.study import changed, is_study, recorded, refuse_changed, refuse_used, run
+from k4opt.run.study import is_study, recorded, refuse_changed, refuse_used, run, study_changed
 from k4opt.strategy import Strategy
 from k4opt.study import Document, StudyError, json_schema, load
 from k4opt.study.reading import Map
@@ -138,12 +138,13 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "publish",
         cmd_publish,
         "put studies where k4Opt Studio shows them",
-        "Put the results of studies into a publication, a directory that k4Opt Studio serves as it "
-        "is: each study as a snapshot named by its content, its software sheet, the files you "
-        "approve, and an entry in the catalog. A study published again adds a snapshot if its "
-        "results changed. Each study needs a title and a description. What looks like a secret "
-        "is withheld, and paths of this machine are cut to their last part, except in the files "
-        "you approve, which are published as they are.",
+        "Put the results of studies into a publication, a directory that k4Opt Studio serves as "
+        "it is: each study as a snapshot named by its content, beside it the commands to run "
+        "each candidate again and its software sheet, the files you approve, and an entry in the "
+        "catalog. A study published again adds a snapshot if its results changed. Each study "
+        "needs a title and a description. What looks like a secret is withheld, and paths of "
+        "this machine are cut to their last part, except in the files you approve, which are "
+        "published as they are.",
     )
     parser.add_argument("studies", nargs="+", metavar="DIR", help="the results of a study")
     parser.add_argument("--to", required=True, metavar="DIR", help="the publication")
@@ -151,7 +152,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "--files",
         action="store_true",
         help="publish the study's own files: the study file, the files it names, its measurement "
-        "classes and the files they import, and its detector files unless Key4hep holds them",
+        "classes and the files they import, its detector files unless Key4hep holds them, and the "
+        "files the detector reads outside public paths (a field map)",
     )
     parser.add_argument(
         "--artifact",
@@ -171,7 +173,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "--include-large",
         action="store_true",
         help=f"publish more than {LARGEST / 1e6:g} MB of files with a study; each file is read "
-        "whole to be checked, about 5 minutes and 1 GB of memory for a 1 GB file",
+        "whole to be checked, about 4 minutes and a little more than 1 GB of memory for a 1 GB "
+        "file",
     )
     parser.add_argument("--json", action="store_true", help="print it as JSON")
     parser = command(
@@ -273,9 +276,9 @@ def cmd_explain(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def cmd_check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     plan, cost = _planned(args)
+    for search in plan.searches:  # before the slow dry runs: says if what it needs is missing
+        strategy_of(search)
     checked = check(plan, trying=lambda text: print(f"k4opt: {text}", file=err))
-    for search in plan.searches:
-        strategy_of(search)  # says if what it needs is missing
     notes = [*plan.notes, *cost.notes, *checked.notes, *ignored(plan.document)]
     if args.json:
         files = {name: [str(each.path) for each in found] for name, found in checked.files.items()}
@@ -315,7 +318,7 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         if edited:  # a new copy of the workspace takes these, and the files the study names
             args.names = list(named(document).values())
             args.edited = [document.root / each for each in edited]
-            args.edited += [each for path in args.names for each in _imported_by(path)]
+            args.edited += [each for path in _classes(document) for each in _imported_by(path)]
         search = document.data.get("optimize")
         if isinstance(search, Map):
             if args.trials is None:  # else this is the copy, which holds the study as it was
@@ -400,12 +403,20 @@ def cmd_run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return 0 if any(line["outcome"] == "complete" for line in lines) else 1
 
 
+def _classes(document: Document) -> list[Path]:
+    """The files of the measurement classes of ``document`` that are files of its workspace."""
+    measurements = document.data.get("measurements")
+    found = []
+    for entry in measurements.values() if isinstance(measurements, Map) else ():
+        where = str(entry.get("use", "")).rpartition(":")[0] if isinstance(entry, Map) else ""
+        if where.endswith(".py"):
+            found.append(Path(os.path.normpath(document.root / where)))
+    return found
+
+
 def _imported_by(path: Path) -> list[Path]:
     """The files of the modules beside the file ``path`` of a class that it imports, as Python
-    finds them once it runs: none if it is no class, or if they cannot be found (the run says
-    why)."""
-    if path.suffix != ".py":
-        return []
+    finds them once it runs: none if they cannot be found (the run says why)."""
     sys.path.insert(0, str(path.parent))
     try:
         return list(local_modules(path, path.parent).values())
@@ -421,7 +432,7 @@ def _allowed(args: argparse.Namespace, output: Path, workers: Workers | None) ->
     if workers == "inline" and (limited := _limited(document)):
         raise ConfigError(
             f"measurements.{limited[0]}.timeout: a measurement is stopped in time only in a "
-            "worker process; leave out --workers inline"
+            "worker process; run with worker processes (--workers 1 or more)"
         )
     plan = plan_of(document, args.max_points)
     if plan.search is not None and args.trials is not None:
@@ -449,7 +460,7 @@ def _allowed(args: argparse.Namespace, output: Path, workers: Workers | None) ->
     except StudyError as exc:
         if exc.code != "file-changed":
             raise
-        raise changed([exc.message], document, output, args.argv) from None
+        raise study_changed([exc.message], document, output, args.argv) from None
 
 
 def _limited(document: Document) -> list[str]:
@@ -501,16 +512,19 @@ def _ended(
 
 def _reused(output: Path) -> str:
     """How many simulations and reconstructions the study in ``output`` took over from other
-    studies, whose run directories its records name by their absolute path."""
-    counts = {"simulation": 0, "reconstruction": 0}
+    studies, whose run directories its records name by their absolute path; one that several
+    candidates took over counts once."""
+    taken: dict[str, set[tuple[str, str]]] = {"simulation": set(), "reconstruction": set()}
     for where in (CANDIDATES, f"{INSIDE}/*/{CANDIDATES}", f"{CONFIRM}/{CANDIDATES}"):
         for path in output.glob(f"{where}/*/{SUMMARY_NAME}"):
             with contextlib.suppress(OSError, ValueError):
                 for sample in json.loads(path.read_bytes()).get("samples", {}).values():
                     for stage, part in sample.get("stages", {}).items():
                         reused = part.get("reused") or {}
-                        if stage in counts and os.path.isabs(str(reused.get("run_dir", ""))):
-                            counts[stage] += 1
+                        run_dir = str(reused.get("run_dir", ""))
+                        if stage in taken and os.path.isabs(run_dir):
+                            taken[stage].add((run_dir, str(reused.get("path"))))
+    counts = {stage: len(outputs) for stage, outputs in taken.items()}
     told = [f"{n} {stage}{'s' * (n != 1)}" for stage, n in counts.items() if n]
     return " and ".join(told) + " of the other studies" if told else "nothing of the other studies"
 

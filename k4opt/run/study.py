@@ -39,7 +39,7 @@ from k4opt.run.files import contents
 from k4opt.run.keys import digest
 from k4opt.run.lock import LOCK_NAME, Lock, now, terminate_as_interrupt
 from k4opt.run.results import Line
-from k4opt.run.running import Running, Told, again, elsewhere
+from k4opt.run.running import Running, Told, again, elsewhere, shown_path
 from k4opt.run.spec import NO_DETECTOR, Problem, problem_of
 from k4opt.run.studymap import study_map
 from k4opt.study import Document
@@ -51,6 +51,11 @@ from k4opt.workspace import as_given
 STUDY = "study.json"
 SCHEMA = "k4opt.study/1"
 """The first entry of ``study.json``, by which a copy of the workspace leaves the study out."""
+KEYS = (
+    *("schema", "id", "study", "started", "command", "document", "sources", "origin", "files"),
+    *("code", "strategies", "detector", "contents", "candidates", "search", "definition"),
+)
+"""The keys that every ``study.json`` has: those that :func:`_new` writes."""
 
 
 def is_study(directory: Path) -> bool:
@@ -59,27 +64,21 @@ def is_study(directory: Path) -> bool:
 
 
 def recorded(directory: Path) -> dict[str, Any]:
-    """What ``study.json`` says of the study in ``directory``."""
+    """What ``study.json`` says of the study in ``directory``. Raises :class:`RunError` for a file
+    that cannot be read, is damaged, or was written by another k4opt."""
     path = directory / STUDY
     try:
         found = json.loads(path.read_text(encoding="utf-8"))
-        if found["schema"] != SCHEMA:
-            raise ValueError(f"it is a {found['schema']}, and this k4opt reads {SCHEMA}")
-        needed = {
-            "id",
-            "document",
-            "files",
-            "code",
-            "strategies",
-            "contents",
-            "definition",
-            "search",
-        }
-        if lost := needed - found.keys():
-            raise ValueError(f"it is damaged, without {', '.join(sorted(lost))}")
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise RunError(f"{path} cannot be read: {exc}") from None
-    assert isinstance(found, dict)
+    except OSError as exc:
+        raise RunError(f"{path} cannot be read: {exc.strerror or exc}") from None
+    except ValueError as exc:  # no JSON, or no UTF-8: a write cut off
+        raise RunError(f"{path} is damaged: {exc}") from None
+    if not isinstance(found, dict):
+        raise RunError(f"{path} is damaged")
+    if found.get("schema") != SCHEMA or set(KEYS) - found.keys():
+        raise RunError(
+            f"{directory} was not run by this k4opt: start it again with another --output"
+        )
     return found
 
 
@@ -121,7 +120,7 @@ def run(
             if edited:  # its results are measured again: the study is of the edited classes
                 plan = checked.plan
                 study |= {"code": _code(plan), "contents": contents(plan.document), AGAIN: True}
-            # what may change is taken as the file says it now: titles, descriptions, authors
+            # what may change (see _differences) is taken as the file says it now
             study["document"] = _plain(checked.plan.document.data)
             study["sources"] = _sources(checked.plan)
             study["origin"] = _origin(checked.plan)  # the commit of the files as they are now
@@ -201,8 +200,8 @@ def run(
 
 def _export(output: Path, told: Told, full: bool) -> None:
     """Write ``results.json``; the results are kept whatever goes wrong with it. Not ``full``, it
-    is written at once: without the parameter effects and the commands to run a candidate again,
-    which take long, the commands on EOS above all."""
+    is written at once: without computing the parameter effects, and without the commands to run a
+    candidate again, which take long, the commands on EOS above all."""
     try:
         write_export(output, told.warn, full, told.status or (lambda message: None), commands=full)
     except Exception as exc:
@@ -266,11 +265,21 @@ def _new(
         },
         "code": _code(plan),
         "strategies": _strategies(plan),
+        "detector": _detector(checked),
         "contents": contents(plan.document),
         "candidates": len(rows) or None,  # of a search it is not known
         "search": explained_search(plan.search),
         "definition": _definition(problem, rows),
     }
+
+
+def _detector(checked: Checked) -> dict[str, str]:
+    """The SHA-256 of each local file of the unmodified detector, by its path from the geometry's
+    root; none without a detector."""
+    catalog = checked.catalog
+    if catalog is None:
+        return {}
+    return dict(sorted({**catalog.file_hashes, **catalog.resource_hashes}.items()))
 
 
 def _definition(problem: Problem, rows: Sequence[Row]) -> str:
@@ -327,8 +336,19 @@ def _same_study(
     that were edited, which ``repeat_failed`` measures again with."""
     document = checked.plan.document
     edited = refuse_changed(study, document, output, repeat_failed=repeat_failed, command=command)
+    then, now = study["detector"], _detector(checked)
+    if detector := [
+        f"{name}, a file of the detector, was edited"
+        if name in now
+        else f"{name}, a file of the detector, is no longer read"
+        for name in then
+        if then[name] != now.get(name)
+    ] + [f"the detector now reads {name}" for name in now if name not in then]:
+        raise study_changed(detector, document, output, command)
     if study["definition"] != _definition(problem, rows):
-        raise changed(["what its files or its detector make of it"], document, output, command)
+        raise study_changed(
+            ["what its files or its detector make of it"], document, output, command
+        )
     return edited
 
 
@@ -362,7 +382,12 @@ def refuse_changed(
     if not changes and _varied(study["document"]) != _varied(document.data):
         changes = ["the order of what is varied"]  # which that of its candidates follows
     if changes:
-        raise changed(list(dict.fromkeys(changes + edited)), document, output, command)
+        raise study_changed(list(dict.fromkeys(changes + edited)), document, output, command)
+    if study.get(AGAIN) and not repeat_failed:
+        raise RunError(
+            f"{shown_path(output)} is being measured again with a fixed class: finish it with "
+            f"{again(document, output, command)}"
+        )
     if edited and not repeat_failed:
         files = " and ".join(each.removesuffix(" was edited") for each in edited)
         raise RunError(
@@ -396,7 +421,7 @@ def _varied(document: Mapping[str, Any]) -> list[list[str]]:
     return [list(each or ()) for each in (*blocks, (search.get("inner") or {}).get("parameters"))]
 
 
-def changed(
+def study_changed(
     changes: Sequence[str], document: Document, output: Path, command: Sequence[str]
 ) -> RunError:
     """The error that the study of ``document`` in ``output`` does not go on: ``changes``, with
@@ -496,4 +521,11 @@ def _short(data: object) -> str:
     return text if len(text) <= 60 else f"{text[:57]}..."
 
 
-__all__: Sequence[str] = ("changed", "is_study", "recorded", "refuse_changed", "refuse_used", "run")
+__all__: Sequence[str] = (
+    "is_study",
+    "recorded",
+    "refuse_changed",
+    "refuse_used",
+    "run",
+    "study_changed",
+)

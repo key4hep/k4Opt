@@ -669,7 +669,8 @@ def _check_options(plan: Plan, candidates: Iterable[Candidate]) -> None:
 
 def _ask_ddsim(plan: Plan, candidates: Sequence[Candidate]) -> list[str]:
     """Raise if the study gives ddsim an option it does not have, as ``ddsim --dumpSteeringFile``
-    lists them, or a physics list that Geant4 does not have. Returns what could not be asked."""
+    lists them. Returns what could not be asked, and a note for each physics list k4opt does not
+    know."""
     names = [name for name, stages in _stages(plan).items() if "simulation" in stages]
     if not names:
         return []
@@ -679,20 +680,21 @@ def _ask_ddsim(plan: Plan, candidates: Sequence[Candidate]) -> list[str]:
     known, why = options_of(ddsim)
     if known is None:
         return [f"{why}, so the names of its options are not checked"]
-    given = [
-        (key, plan.samples[name].simulation.places[key])
-        for name in names
-        for key in plan.samples[name].simulation
-    ]
+    given = []  # each option: the path it is written at, its name and its place
+    for name in names:
+        own = _section(plan.document.data, "samples", name, "simulation", "with")
+        for key, place in plan.samples[name].simulation.places.items():
+            where = f"samples.{name}.simulation.with" if key in own else "simulation.with"
+            given.append((f"{where}.{key}", key, place))
     given += [
-        (target.option, target.place)
+        (f"parameters.{parameter.name}.sets", target.option, target.place)
         for parameter in plan.parameters.each.values()
         for target in parameter.targets
         if parameter.known and target.kind == "simulation" and target.of in (None, *names)
     ]
-    for key, place in given:
+    for where, key, place in given:
         if key not in known:
-            message = f"simulation.{key}: ddsim has no option {key}"
+            message = f"{where}: ddsim has no option {key}"
             raise _error("option-refused", message, place, near(key, sorted(known)))
     # the list of k4opt is not Geant4's: a name it does not know is said, and ddsim decides
     noted: dict[str, str] = {}
@@ -777,7 +779,7 @@ def _refused_job(
     """The error of the reconstruction job of ``sample`` that its dry run refused for ``reason``,
     at the option the job names most closely (the study's own ``with:`` first, unless a parameter
     was ``changed``), else at the parameter ``changed``, else at the job. It names the value of
-    ``changed``, or of the parameters that set the option or, if none is named, the job."""
+    ``changed``, or of the parameter that sets the option the reason names."""
     lines = [line.strip() for line in reason.splitlines() if line.strip()]
     said = next((line.split("k4opt: ", 1)[1] for line in lines if "k4opt: " in line), None)
     if said is None:  # the first line, without the logs of a dry run that is gone
@@ -807,7 +809,7 @@ def _refused_job(
     else:
         ones = [t.place for name, t in setting if name == changed]
         place = ones[0] if ones else how.places["use"]
-        named = tuple(dict.fromkeys(name for name, _ in setting if name in _varied(plan)))
+        named = ()  # the first candidate fails for no parameter the reason names
     if changed is not None:
         named = (changed,)
     message = f"the reconstruction of {sample} fails its dry run: {said}"
@@ -880,16 +882,23 @@ def _in_workspace(written: tuple[str, ...], root: Path) -> list[xrootd.Place]:
 
 
 def _unchanged(sample: Sample, files: Sequence[InputFile], root: Path) -> list[xrootd.Place]:
-    """The paths of ``files``, which are those that they were; those in the workspace ``root``
-    are named from it."""
+    """The paths of ``files``. Raises file-changed for a file whose size or modification time
+    changed, named from the workspace ``root`` if it is in it, as written or through links."""
     for file in files:
         there = None if xrootd.is_url(str(file.path)) else stat_of(file.path)
         if there is not None and file.stat is not None and there[:2] != tuple(file.stat[:2]):
-            inside = Path(file.path).is_relative_to(root)
-            shown = os.path.relpath(file.path, root) if inside else file.path
-            message = f"{shown}, a file of {sample.name}, was edited"
+            message = f"{_from(file.path, root)}, a file of {sample.name}, was edited"
             raise _error("file-changed", message, sample.place)
     return [file.path for file in files]
+
+
+def _from(path: xrootd.Place, root: Path) -> xrootd.Place:
+    """``path`` from the workspace ``root`` if it is in it: as written, else with links followed."""
+    for absolute in (os.path.abspath, os.path.realpath):
+        there, workspace = absolute(path), absolute(root)
+        if Path(there).is_relative_to(workspace):
+            return os.path.relpath(there, workspace)
+    return path
 
 
 def _real(path: xrootd.Place) -> str:

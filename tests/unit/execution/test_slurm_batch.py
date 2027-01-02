@@ -20,13 +20,14 @@ from k4opt.execution.errors import ResourceLossError
 from k4opt.record import SUMMARY_NAME
 from k4opt.software.recipe import Recipe
 from tests.support import stack
+from tests.support.alone import written
 from tests.support.batch import recipe_for_this_process
 from tests.support.common import scientific
 from tests.support.fake_slurm import FakeSlurm
 from tests.support.problems import evaluated, statistics
 from tests.support.specs import open_spec
 from tests.unit.execution.test_batch import OWNER, local, mini_k4geo, problem, sessions
-from tests.unit.execution.test_parallel import GAMMA_CELLS, RADIUS, probe, verified
+from tests.unit.execution.test_parallel import GAMMA_CELLS, RADIUS, probe
 
 __all__ = ["mini_k4geo", "problem", "sessions"]  # the fixtures of the batch backend's tests
 
@@ -83,7 +84,7 @@ def test_a_candidate_whose_tasks_ran_as_slurm_jobs_has_the_record_of_one_a_worke
         there = evaluated(session, {RADIUS: 450.0}, tmp_path / "there")
     assert isinstance(here, RunOutcome) and isinstance(there, RunOutcome)
     assert there.candidate.status == "valid", there.candidate.message
-    assert scientific(verified(here)) == scientific(verified(there))
+    assert scientific(written(here)) == scientific(written(there))
     summary = json.loads(there.summary_path.read_text())
     execution = summary["environment"]["observed"]["execution"]
     assert (execution["backend"], execution["jobs"]) == ("batch", "slurm")

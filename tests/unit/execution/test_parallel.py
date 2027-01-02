@@ -193,11 +193,6 @@ def session_of(problem: Path) -> Iterator[Opener]:
     assert stack.workers() == []
 
 
-def verified(outcome: RunOutcome) -> dict[str, Any]:
-    """The summary on disk (:func:`~tests.support.alone.written`)."""
-    return written(outcome)
-
-
 def files_of(summary: dict[str, Any]) -> list[str]:
     """Every path relative to the run directory that the summary names."""
     found = []
@@ -220,7 +215,7 @@ def test_the_simulations_of_two_samples_run_at_once(
     stack.install(monkeypatch, marks, **{"*": {"await": 2}})  # each waits for the other to start
     outcome = evaluated(session_of(2), {RADIUS: 450.0}, tmp_path / "a")
     assert outcome.candidate.status == "valid", outcome.candidate.message
-    summary = verified(outcome)
+    summary = written(outcome)
     assert summary["environment"]["observed"]["execution"] == {
         "backend": "process",
         "workers": 2,
@@ -245,7 +240,7 @@ def test_the_measurements_of_one_simulation_run_at_once_each_on_an_instance_it_c
     assert outcome.candidate.status == "valid", outcome.candidate.message
     for name in names:
         assert measured(outcome, name) == {"checked": 1}
-    verified(outcome)
+    written(outcome)
 
 
 def test_a_task_that_sets_a_variable_in_its_worker_fails_its_candidate_and_ends_the_worker(
@@ -270,7 +265,7 @@ def test_a_task_that_sets_a_variable_in_its_worker_fails_its_candidate_and_ends_
     outcome = evaluate_in(session, {RADIUS: 500.0}, tmp_path / "b", statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
     assert (marks / "a").read_text() != (marks / "b").read_text()  # another worker
-    software = verified(outcome)["environment"]["observed"]["software"]
+    software = written(outcome)["environment"]["observed"]["software"]
     assert software["id"] == session.identity()["software"]["id"]  # type: ignore[index]
 
 
@@ -284,12 +279,12 @@ def test_what_a_measurement_prints_in_a_worker_goes_to_its_log(
     stack.install(monkeypatch)
     probe(monkeypatch, p={"print": "measured in a worker"})
     outcome = evaluated(session_of(2, problem), {RADIUS: 450.0}, tmp_path / "a")
-    part = verified(outcome)["measurements"]["p"]
+    part = written(outcome)["measurements"]["p"]
     own = accepted(tmp_path / "a", "measurements/p")
     assert part["log"] == f"measurements/p/attempts/{own.name}/measurement.log"
     log = (tmp_path / "a" / part["log"]).read_text()
     assert log == "measured in a worker\n" * 2
-    cells = verified(outcome)["measurements"]["test.cell_count"]
+    cells = written(outcome)["measurements"]["test.cell_count"]
     own = accepted(tmp_path / "a", "measurements/test.cell_count")
     assert cells["log"] == (f"measurements/test.cell_count/attempts/{own.name}/measurement.log")
 
@@ -304,7 +299,7 @@ def test_a_candidate_gives_the_same_record_with_one_job_and_with_four(
     stack.install(monkeypatch, **{"gamma": {"hits": [[1, 2], [3], [4, 5, 6]]}})
     one = evaluated(session_of("inline", problem), {RADIUS: 450.0}, tmp_path / "one")
     four = evaluated(session_of(4, problem), {RADIUS: 450.0}, tmp_path / "four")
-    first, second = verified(one), verified(four)
+    first, second = written(one), written(four)
     assert scientific(first) == scientific(second)
     # each stage made with the same events and seed, whatever ran it: the same signature
     for sample in ("gamma", "pion"):
@@ -337,7 +332,7 @@ def test_concurrent_candidates_each_write_and_record_only_their_own_files(
     ids = set()
     for request, outcome in ended:
         assert isinstance(outcome, RunOutcome), outcome
-        summary = verified(outcome)
+        summary = written(outcome)
         assert outcome.run_dir == tmp_path / request.run["name"]  # type: ignore[index]
         assert summary["run"] == request.run and summary["candidate"] == request.candidate
         for name in files_of(summary):
@@ -405,7 +400,7 @@ def test_an_output_that_overlaps_a_candidate_under_way_is_refused(
     assert isinstance(refused, RunError), refused
     assert str(refused).startswith(f"output {second} {refusal}")
     assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "valid"
-    assert verified(outcome)["candidate"] == {RADIUS: 300.0}
+    assert written(outcome)["candidate"] == {RADIUS: 300.0}
     if relative.endswith("/c"):  # nothing was made inside the first one's directory
         assert not Path(os.path.realpath(second)).exists()
 
@@ -420,7 +415,7 @@ def test_an_output_inside_a_recorded_run_directory_is_refused(
         with pytest.raises(RunError, match=r"inside .*the run directory of a recorded candidate"):
             evaluate_in(session, {RADIUS: 400.0}, inside, statistics(session.spec))
         assert not inside.exists()
-    assert verified(recorded)["candidate"] == {RADIUS: 300.0}  # left as it was
+    assert written(recorded)["candidate"] == {RADIUS: 300.0}  # left as it was
 
 
 @pytest.mark.parametrize("held", ["{}", '{"schema": "another/1"}', "not json", None])
@@ -580,7 +575,7 @@ def test_a_simulation_on_several_threads_holds_as_many_workers(
     stack.install(monkeypatch, marks, **{"*": {"await": 2}})  # each waits for the other
     outcome = evaluated(session_of(3, problem), {RADIUS: 450.0}, tmp_path / "a")  # 2 + 1 slots
     assert outcome.candidate.status == "valid", outcome.candidate.message
-    simulated = verified(outcome)["samples"]["gamma"]["stages"]["simulation"]
+    simulated = written(outcome)["samples"]["gamma"]["stages"]["simulation"]
     assert "--numberOfThreads=2" in simulated["argv"]
 
     stack.install(monkeypatch, marks)
@@ -616,11 +611,9 @@ def test_each_task_records_its_own_peak_memory_in_reused_workers(
     stack.install(monkeypatch, marks, **{"a.gamma": {"allocate": 300}})
     probe(monkeypatch, **{"a.p": {"allocate": 200}})
     session = session_of(2, problem)
-    big = verified(evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)))
+    big = written(evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec)))
     # the same two workers, another geometry (the same one would reuse a's simulations)
-    small = verified(
-        evaluate_in(session, {RADIUS: 460.0}, tmp_path / "b", statistics(session.spec))
-    )
+    small = written(evaluate_in(session, {RADIUS: 460.0}, tmp_path / "b", statistics(session.spec)))
     for summary in (big, small):
         for sample in ("gamma", "pion"):
             simulated = summary["samples"][sample]["stages"]["simulation"]["peak_memory_bytes"]
@@ -651,7 +644,7 @@ def test_with_one_job_the_session_records_its_own_peak_memory(
     floor = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024  # Linux's are KiB
     told = floor // MIB + 200
     stack.install(monkeypatch, **{"gamma": {"allocate": told}})
-    summary = verified(evaluated(session_of("inline"), {RADIUS: 450.0}, tmp_path / "a"))
+    summary = written(evaluated(session_of("inline"), {RADIUS: 450.0}, tmp_path / "a"))
     memory = {
         sample: summary["samples"][sample]["stages"]["simulation"]["peak_memory_bytes"]
         for sample in ("gamma", "pion")
@@ -681,7 +674,7 @@ def test_an_exception_in_a_worker_fails_its_measurement_with_its_traceback(
     )
     assert said is not None, failed.message
     assert "raise " in (tmp_path / said[1]).read_text().splitlines()[int(said[2]) - 1]
-    log = tmp_path / "a" / verified(outcome)["measurements"]["p"]["log"]
+    log = tmp_path / "a" / written(outcome)["measurements"]["p"]["log"]
     assert (
         log.read_text().startswith("Traceback") and f"line {said[2]}, in measure" in log.read_text()
     )
@@ -822,7 +815,7 @@ def test_a_process_killed_from_outside_once_runs_again_as_a_new_attempt(
     session = session_of(workers, problem, observe)
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
-    summary = verified(outcome)
+    summary = written(outcome)
     task = (
         summary["measurements"]["p"]
         if "measurement" in killed
@@ -895,7 +888,7 @@ def test_a_candidate_that_reused_a_stage_of_one_whose_evaluation_was_lost_is_los
         for _, outcome in evaluations:
             assert isinstance(outcome, RunOutcome), outcome
             assert outcome.candidate.status == "valid", outcome.candidate.message
-            verified(outcome)
+            written(outcome)
 
 
 def test_a_worker_that_cannot_be_started_loses_its_attempt_and_fails_nothing(
@@ -920,7 +913,7 @@ def test_a_worker_that_cannot_be_started_loses_its_attempt_and_fails_nothing(
     monkeypatch.setattr(_process.ProcessBackend, "_spawn", spawning)
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "valid", outcome.candidate.message
-    (lost,) = _lost_in(verified(outcome))
+    (lost,) = _lost_in(written(outcome))
     assert lost["cause"] == "infrastructure"
     assert "could not be started" in lost["message"]
     assert "temporarily unavailable" in lost["message"]
@@ -986,7 +979,7 @@ def test_a_process_that_crashes_on_its_own_fails_its_task(
     session = session_of(2, problem)
     outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
     assert outcome.candidate.status == "failed"
-    summary = verified(outcome)
+    summary = written(outcome)
     task = (
         summary["samples"]["gamma"]["stages"]["simulation"]
         if crashed == "ddsim"
@@ -1073,7 +1066,7 @@ def test_a_worker_whose_measurement_sets_a_variable_when_imported_refuses_to_sta
     module.write_text(setting + source.read_text())
     monkeypatch.setenv("IMPORTED_IN", "")  # restored after the test, whatever the import sets
     implemented(problem, module)  # here, with this process's id
-    message = "once it loaded the measurements: its software differs: .* differs in IMPORTED_IN"
+    message = "after it loaded the measurements: its software differs: .* differs in IMPORTED_IN"
     with pytest.raises(RunError, match=message):
         open_spec(problem, workers=2)
     assert stack.workers() == []
@@ -1152,7 +1145,7 @@ def test_a_worker_that_crashes_while_it_sets_up_loses_its_attempt_and_fails_noth
         outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         assert outcome.candidate.status == "valid", outcome.candidate.message
         assert not marker.exists()  # a worker did crash as it was set up
-        (lost,) = _lost_in(verified(outcome))
+        (lost,) = _lost_in(written(outcome))
         assert lost["cause"] == "unexplained"
         assert "SIGSEGV" in lost["message"] and "while it was set up" in lost["message"]
     assert stack.workers() == []
@@ -1183,7 +1176,7 @@ def test_a_worker_that_hangs_while_it_sets_up_is_stopped(
         # attempt it was to run is lost, and its task runs again, on the worker that works
         outcome = evaluate_in(session, {RADIUS: 450.0}, tmp_path / "a", statistics(session.spec))
         assert outcome.candidate.status == "valid", outcome.candidate.message
-        lost = [each for each in _lost_in(verified(outcome)) if re.search(message, each["message"])]
+        lost = [each for each in _lost_in(written(outcome)) if re.search(message, each["message"])]
         assert lost and all(each["cause"] == "unexplained" for each in lost)
         assert len(stack.workers()) == 1  # the one that set up; the hung one was stopped
     assert stack.workers() == []
@@ -1404,7 +1397,7 @@ def test_concurrent_candidates_that_read_one_reference_alike_are_both_recorded_e
         return
     second = "b" if first == "a" else "a"
     assert isinstance(ended[first], RunOutcome)
-    assert verified(ended[first])["geometry"]["candidate_externals"]  # what it read
+    assert written(ended[first])["geometry"]["candidate_externals"]  # what it read
     refused = ended[second]
     assert isinstance(refused, RunError)
     assert "does not read the files it read for an earlier candidate" in str(refused)
@@ -1436,7 +1429,7 @@ def test_concurrent_candidates_each_run_with_their_own_stage_options(
     for request, outcome in ended:
         assert isinstance(outcome, RunOutcome), outcome
         radius = radii[request.run["name"]]  # type: ignore[index]
-        summary = verified(outcome)
+        summary = written(outcome)
         for sample in ("gamma", "pion"):
             stage = summary["samples"][sample]["stages"]["simulation"]
             assert stage["definition"]["physics.rangecut"] == radius
@@ -1560,6 +1553,6 @@ def test_a_candidate_held_for_the_record_of_another_still_counts_as_proposed(
             told.append(Path(request.output).name)
             outcomes[told[-1]] = outcome
     assert release.exists() and told[:2] == ["a", "b"]  # b handed on after a
-    summaries = {name: verified(outcome) for name, outcome in outcomes.items()}  # type: ignore[arg-type]
+    summaries = {name: written(outcome) for name, outcome in outcomes.items()}  # type: ignore[arg-type]
     simulated = summaries["b"]["samples"]["gamma"]["stages"]["simulation"]
     assert simulated["reused"]["record"] == summaries["a"]["id"]

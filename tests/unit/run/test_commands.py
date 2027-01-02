@@ -9,6 +9,7 @@ import pytest
 
 from k4opt.cli import build_parser
 from k4opt.execution.cli import argv_of
+from k4opt.run.study import KEYS
 from tests.unit.run.conftest import HEAD, RADIUS, SAMPLE, SCAN, command
 
 
@@ -115,18 +116,34 @@ def test_a_command_starts_again_as_it_was_given(given: list[str]) -> None:
     assert vars(again) == vars(args)
 
 
-@pytest.mark.parametrize("damage", ["{", '{"schema": 3}', "[]", "", "\xff"])
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["run", "a.yaml", "--workers", "inline"],
-        ["publish", "runs/a", "--to", "p"],
-    ],
-)
-def test_a_damaged_study_json_is_said_in_a_line(damage: str, argv: list[str]) -> None:
+NO_JSON = {
+    "{": "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+    "": "Expecting value: line 1 column 1 (char 0)",
+    "\xff": "'utf-8' codec can't decode byte 0xff in position 0: invalid start byte",
+}
+
+
+OTHER_K4OPT = ['{"schema": 3}', '{"schema": "k4opt.study/1"}']  # a wrong schema, keys missing
+OTHER_K4OPT += ["no study"]  # the file k4opt wrote, without its key "study"
+
+
+@pytest.mark.parametrize("damage", [*NO_JSON, "[]", *OTHER_K4OPT])
+@pytest.mark.parametrize("name", ["run", "publish"])
+def test_a_damaged_study_json_is_said_in_a_line(damage: str, name: str) -> None:
     assert command("run", "a.yaml", "--workers", "inline")[0] == 0
-    Path("runs/a/study.json").write_bytes(damage.encode("latin-1"))  # "\xff" is no UTF-8
-    code, out, err = command(*argv)
+    path = Path("runs/a/study.json")
+    study = json.loads(path.read_text())
+    assert set(study) - {"map", "ended"} == set(KEYS)  # every key _new writes is needed
+    del study["study"]
+    text = json.dumps(study) if damage == "no study" else damage
+    path.write_bytes(text.encode("latin-1"))  # "\xff" is no UTF-8
+    given = ["a.yaml", "--workers", "inline"] if name == "run" else ["runs/a", "--to", "p"]
+    code, out, err = command(name, *given)
     assert code == 1 and "Traceback" not in out + err, err
-    [line] = err.splitlines()
-    assert "runs/a/study.json" in line or "runs/a was not run by this k4opt" in line, line
+    # the run names the study by its whole path
+    where = Path("runs/a").absolute() if name == "run" else Path("runs/a")
+    said = {damage: f"{where}/study.json is damaged: {why}" for damage, why in NO_JSON.items()}
+    said["[]"] = f"{where}/study.json is damaged"
+    for other in OTHER_K4OPT:
+        said[other] = f"{where} was not run by this k4opt: start it again with another --output"
+    assert err == f"k4opt: error: {said[damage]}\n"

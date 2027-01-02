@@ -15,9 +15,8 @@ the stages it depends on, available.
 
 This module says what each stage type is: the stages it reads, its executors, whether it reads the
 candidate's geometry or writes files, the name of its main output and of its logs. The plan of a
-candidate's tasks (:mod:`k4opt.execution.tasks`) follows it, and a record is read back against it.
-How a stage runs is the execution's (:mod:`k4opt.execution._stages`): a new stage type is one entry
-here and one runner there.
+candidate's tasks (:mod:`k4opt.execution.tasks`) follows it. How a stage runs is the execution's
+(:mod:`k4opt.execution._stages`): a new stage type is one entry here and one runner there.
 """
 
 from __future__ import annotations

@@ -34,7 +34,7 @@ def test_a_value_a_setting_cannot_take_is_refused_before_anything_runs(
     problem_file.write_text(yaml.safe_dump(doc))
     with pytest.raises(ContractError) as info:
         run_candidate(problem_file, {RADIUS: 450.5}, tmp_path / "a")
-    assert str(info.value) == "measurement 'test.cell_count': settings.random must be a int"
+    assert str(info.value) == "measurement 'test.cell_count': settings.random must be an integer"
     assert fake.calls == []
 
 
@@ -75,8 +75,8 @@ def test_a_missing_generation_file_is_a_clean_error_before_any_side_effect(
 @pytest.mark.parametrize(
     ("settings", "message"),
     [
-        ({"given": 3}, "settings.given must be a str"),
-        ({"given": None}, "settings.given must be a str"),
+        ({"given": 3}, "settings.given must be a text"),
+        ({"given": None}, "settings.given must be a text"),
     ],
 )
 def test_the_settings_of_a_measurement_are_checked_before_materialization(

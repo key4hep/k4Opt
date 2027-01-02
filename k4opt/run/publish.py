@@ -39,6 +39,7 @@ from typing import Any
 import yaml
 
 from k4opt.errors import K4OptError
+from k4opt.execution import RunError
 from k4opt.jsonio import publish as create
 from k4opt.jsonio import replace
 from k4opt.run.export import AGAIN, exported
@@ -46,6 +47,7 @@ from k4opt.run.lock import LOCK_NAME, holder, now
 from k4opt.run.private import SecretError, cleaned
 from k4opt.run.results import OUTCOMES
 from k4opt.run.sheet import LARGEST, SHEET, FilesError, Offered, checked, key4hep, offered, software
+from k4opt.run.study import recorded
 from k4opt.study import file_name
 
 CATALOG = "catalog.json"
@@ -109,8 +111,8 @@ def publish(
     cannot be withheld, before anything is written; and for an approved file that changed since
     it was checked, before the catalog names it. The studies are only read; one publication is
     changed by one command at a time, and held from the first check to the end. ``warn`` is told
-    what the parameter effects of a study lack and what was left out, each thing once,
-    and ``status`` which effects are made: those of a ``results.json`` made from the same are
+    what the parameter effects and the commands of a study lack and what was left out, each thing
+    once, and ``status`` which effects are made: those of a ``results.json`` made from the same are
     kept. What was withheld each :class:`Published` says."""
     said: set[str] = set()
 
@@ -137,7 +139,8 @@ def publish(
         if not to.is_dir():
             raise PublicationError(f"cannot write to {to}: it is no directory") from None
         raise PublicationError(
-            f"another k4opt publish writes to {to}; once none does, remove {lock}"
+            f"another k4opt publish writes to {to}: {lock} names {holder(lock)}; once none "
+            f"does, remove {lock}"
         ) from None
     except OSError as exc:
         raise PublicationError(f"cannot write to {to}: {exc.strerror or exc}") from None
@@ -181,20 +184,18 @@ def _study(directory: Path) -> dict[str, Any]:
     lock = directory / LOCK_NAME
     if lock.exists():
         raise PublicationError(
-            f"k4opt run works on {directory}: {lock} names {holder(lock)}; publish it once "
+            f"{directory} is locked: {lock} names {holder(lock)}; publish it once "
             f"that ends, or remove {lock} if nothing runs"
         )
     try:
-        study: dict[str, Any] = json.loads((directory / "study.json").read_text(encoding="utf-8"))
-    except ValueError as exc:  # no JSON, or no UTF-8: a write cut off
-        raise PublicationError(f"{directory / 'study.json'} is damaged: {exc}") from None
-    except OSError as exc:
-        raise PublicationError(f"{directory} cannot be read: {exc.strerror or exc}") from None
+        study: dict[str, Any] = recorded(directory)
+    except RunError as exc:
+        raise PublicationError(str(exc)) from None
     try:
         if study.get(AGAIN):
             raise PublicationError(
-                f"{directory} is being measured again with a fixed class: finish it with the same "
-                "k4opt run command first"
+                f"{directory} is being measured again with a fixed class: finish it with its "
+                "k4opt run command and --repeat-failed first"
             )
         document = study["document"]
         if "ended" not in study:  # of a k4opt that did not say whether it ended
@@ -206,7 +207,9 @@ def _study(directory: Path) -> dict[str, Any]:
                 f"{directory}: give the study a title and a description to publish it"
             )
     except (KeyError, TypeError, ValueError, AttributeError):
-        raise PublicationError(f"{directory} was not run by this k4opt: run it again") from None
+        raise PublicationError(
+            f"{directory} was not run by this k4opt: start it again with another --output"
+        ) from None
     return study
 
 
@@ -241,7 +244,9 @@ def _export(
     except OSError as exc:
         raise PublicationError(f"{directory} cannot be read: {exc.strerror or exc}") from None
     except (KeyError, TypeError, ValueError):
-        raise PublicationError(f"{directory} was not run by this k4opt: run it again") from None
+        raise PublicationError(
+            f"{directory} was not run by this k4opt: start it again with another --output"
+        ) from None
     text = (json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
     entry = entry_of(data, study, directory, hashlib.sha256(text).hexdigest(), len(text))
     try:
@@ -253,7 +258,7 @@ def _export(
         None
         if study["ended"] is True
         else f"{directory} has not ended: {measured} candidate{'' if measured == 1 else 's'} "
-        "measured; k4opt run on it again finishes it"
+        "run; k4opt run on it again finishes it"
     )
     return _Made(directory, text, data, study, commands, approved, sheet, entry, why, warning)
 
@@ -551,7 +556,7 @@ MOST_DOTS = 250
 """How many candidates are drawn as dots that are stacked where they are equal."""
 MOST_CHOICES = 8
 """How many choices of a parameter have a column each: the names of more cannot be read."""
-LARGEST = 5000
+PLOT_LARGEST = 5000
 """How many characters the positions of its marks take at most."""
 _ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 _STEPS = 4095
@@ -729,9 +734,9 @@ def _parameter(parameter: Mapping[str, Any], shown: Sequence[_Candidate]) -> _Ax
 
 def _thinned(marks: _Marks, share: int) -> _Marks:
     """``marks`` with one for each place, and on so coarse a grid that they take at most their
-    share, one of ``share``, of :data:`LARGEST`. What is on the front keeps its places as long as it
-    takes half of that."""
-    room = LARGEST // share
+    share, one of ``share``, of :data:`PLOT_LARGEST`. What is on the front keeps its places as long
+    as it takes half of that."""
+    room = PLOT_LARGEST // share
     front, steps = marks["front"], _STEPS
     while _size(found := _kept(front, steps, {})) > room // 2:
         steps //= 2

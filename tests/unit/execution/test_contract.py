@@ -42,4 +42,4 @@ def test_inputs_the_problem_names_otherwise_than_the_class_reads_them(
     declared = {"it": declaration_of(cls)}
     spec = dataclasses.replace(spec_of(doc), measurements=(MeasurementSpec("it", **given),))
     with pytest.raises(ContractError, match=re.escape(message)):
-        check_entries(spec, declared, ContractError)
+        check_entries(spec, declared)

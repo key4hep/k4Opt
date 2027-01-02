@@ -1,4 +1,4 @@
-"""Internal: the work of one candidate as tasks, each run at most once and only after what it reads.
+"""The work of one candidate as tasks, each run at most once and only after what it reads.
 
 A task is the smallest step with a meaning of its own: the candidate's ``geometry`` (materialized
 once, read by every simulation and every measurement), one pipeline stage of one sample
@@ -83,6 +83,7 @@ class TaskId:
 GEOMETRY = TaskId(Kind.GEOMETRY, "geometry")
 
 RESERVED_NAMES = (GEOMETRY.name, *STAGE_TYPES)
+"""Names of tasks k4opt runs itself, which no binding of a measurement may take."""
 
 ATTEMPTS = "attempts"
 """The directory of a task's directory that holds its attempts: each time a task that writes
@@ -95,17 +96,14 @@ ATTEMPT_ID = re.compile(r"[0-9a-f]{16}")
 
 def attempt_directory(directory: str, attempt: str | None) -> str:
     """Where ``attempt`` of the task whose directory is ``directory`` writes, relative to the
-    candidate's run directory as ``directory`` is; ``directory`` itself for no attempt (a record
-    of a task that ran before tasks ran in attempts). Raises :class:`ValueError` for an attempt
-    that is no :data:`ATTEMPT_ID`."""
+    candidate's run directory as ``directory`` is; ``directory`` itself for no attempt, that of a
+    task that runs as none because it writes no file (a candidate without a run directory).
+    Raises :class:`ValueError` for an attempt that is no :data:`ATTEMPT_ID`."""
     if attempt is None:
         return directory
     if not ATTEMPT_ID.fullmatch(attempt):
         raise ValueError(f"{attempt!r} is no attempt id")
     return f"{directory}/{ATTEMPTS}/{attempt}"
-
-
-"""Names of tasks k4opt runs itself, which no binding of a measurement may take."""
 
 
 def stage_task(name: str, sample: str) -> TaskId:

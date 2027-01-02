@@ -19,16 +19,16 @@ READOUT, SEPARATION = measurement_task("readout"), measurement_task("separation"
 
 def two_samples() -> Plan:
     """Two samples simulated from one geometry, a measurement of each, one of the geometry alone
-    and a combined measurement that reads both measurements."""
+    and a measurement that reads both measurements, as :func:`plan_tasks` plans them."""
     return Plan(
         (
             Task(GEOMETRY),
             Task(GEN),
             Task(SIM, (GEOMETRY, GEN)),
-            Task(SHAPE, (GEOMETRY, GEN, SIM)),
+            Task(SHAPE, (GEOMETRY, SIM)),
             Task(PI_GEN),
             Task(PI_SIM, (GEOMETRY, PI_GEN)),
-            Task(PI_SHAPE, (GEOMETRY, PI_GEN, PI_SIM)),
+            Task(PI_SHAPE, (GEOMETRY, PI_SIM)),
             Task(READOUT, (GEOMETRY,)),
             Task(SEPARATION, (GEOMETRY, SHAPE, PI_SHAPE)),
         )
@@ -137,7 +137,7 @@ def test_a_task_whose_need_failed_is_blocked_at_once_takes_no_slot_and_never_sta
     assert scheduler.busy == 2  # the blocked task took no slot
     for task in (PI_SIM, READOUT):
         scheduler.finished("a", ok(task))
-    assert scheduler.next() == ("a", Task(PI_SHAPE, (GEOMETRY, PI_GEN, PI_SIM)))
+    assert scheduler.next() == ("a", Task(PI_SHAPE, (GEOMETRY, PI_SIM)))
     held = scheduler.finished("a", ok(PI_SHAPE))
     assert [(r.id, r.blocked_by) for r in held] == [(SEPARATION, (SIM,))]
     assert scheduler.next() is None and scheduler.done("a")

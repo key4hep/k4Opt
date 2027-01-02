@@ -207,8 +207,10 @@ def test_a_search_beyond_a_limit_does_not_start(root: Path) -> None:
 def test_what_a_person_sees_of_a_search(root: Path) -> None:
     code, out, _ = command_again(root, radius(trials=2))
     assert code == 0 and "search, at most 2 candidates" in out
-    assert "hits.count at energy: 1 GeV=" in out
-    assert "best:       candidate 1  r=" in out and "on the events that selected it" in out
+    best = next(each for each in out.splitlines() if each.startswith("best:"))
+    assert best.startswith("best:       candidate 1  r=")
+    assert best.endswith(" mm  hits.count[energy=1 GeV]=1")  # named as in the progress lines
+    assert "on the events that selected it" in out
     limits = "constraints: [{metric: hits.count, at: every, max: 0.5}]"
     (root / "b.yaml").write_text(radius(limits, trials=2))
     code, out, _ = command("run", root / "b.yaml", "--workers", "inline")
@@ -236,6 +238,18 @@ def test_a_strategy_that_is_not_installed(root: Path, monkeypatch: pytest.Monkey
     assert code == 1 and "strategy: optuna needs Optuna, which is not installed here" in err
     assert not (root / "runs").exists()
     assert command_again(root, threshold("hits"))[0] == 0
+
+
+def test_check_says_a_missing_strategy_before_the_dry_runs(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from k4opt.run import cli
+
+    monkeypatch.setitem(sys.modules, "optuna", None)
+    monkeypatch.delitem(sys.modules, "k4opt.strategy.tpe", raising=False)
+    monkeypatch.setattr(cli, "check", lambda *_, **__: pytest.fail("the dry runs ran first"))
+    code, _, err = command("check", _written(root, radius()))
+    assert code == 1 and "strategy: optuna needs Optuna, which is not installed here" in err
 
 
 def test_an_optuna_older_than_that_of_the_stack_is_refused(
@@ -323,7 +337,7 @@ def test_proposals_that_are_lost(root: Path, run: Run) -> None:
     ("minimize", "best", "confirmed"),
     [([True, False], [1, 2], [1, 2]), ([False, True], [1, 3], [1, 3]), ([False], [3], [3, 2, 1])],
 )
-def test_the_best_in_mixed_directions_are_of_feasible_candidates_alone(
+def test_the_best_of_one_objective_or_of_mixed_directions_are_feasible_candidates(
     minimize: list[bool], best: list[int], confirmed: list[int]
 ) -> None:
     from k4opt.run.search import best_of, to_confirm

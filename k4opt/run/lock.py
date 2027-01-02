@@ -105,11 +105,11 @@ def holder(path: Path) -> str:
         who, state = "an unknown process (the file cannot be read)", ""
     else:
         who, state = f"process {pid} on {host}, since {started}", ""
-        if host == socket.gethostname() and isinstance(pid, int) and not isinstance(pid, bool):
+        if (running := alive(host, pid)) is not None:
             if pid == os.getpid():  # opened twice here, or by one that is gone (a container's ids)
                 state = ", which is also the id of this process"
             else:
-                state = ", which is still running" if _running(pid) else ", which no longer runs"
+                state = ", which is still running" if running else ", which no longer runs"
     return who + state
 
 

@@ -129,6 +129,7 @@ from k4opt.execution.errors import (
 )
 from k4opt.execution.tasks import ATTEMPTS, TaskId
 from k4opt.software.recipe import LOG_UNWRITABLE, RECIPE_FAILED, launcher
+from k4opt.terminal import duration
 
 _PROBE_TIMEOUT = 600.0  # seconds the recipe and the session's setup may take, checked once
 
@@ -750,7 +751,7 @@ class BatchBackend:
                     attempt,
                     InfrastructureLossError(
                         f"{_job(attempt, info)} ran {timing.overrun:g} s longer than its task's "
-                        f"limit ({limit:g} s), and was removed (its log: {_log(attempt)})"
+                        f"limit ({duration(limit)}), and was removed (its log: {_log(attempt)})"
                     ),
                 )
             return None
@@ -826,7 +827,7 @@ class BatchBackend:
                 "(resources: disk) and run the same command again"
             )
         limit = batch.jobs.runtime
-        allowed = f" of {limit:g} s" if limit is not None else ""
+        allowed = f" of {duration(limit)}" if limit is not None else ""
         # how long a job may run is the person's to say, as its memory is: twice as long, say
         longer = f"{-(-2 * int(limit) // 3600)}h" if limit is not None else "1d"
         return ResourceLossError(

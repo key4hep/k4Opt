@@ -29,7 +29,7 @@ NEEDED: Any = object()
 
 MADE = "__k4opt_made__"
 """Where a class body keeps each part written in it, with its line: one that is no attribute of
-the class at its end was replaced by another of the same name."""
+the class at its end was replaced by another of the same name, or never bound to a name."""
 
 
 class _Made(list[tuple["Part", int]]):

@@ -123,13 +123,13 @@ k4opt run studies/cell_size.yaml --output runs/cell_size_new_class --reuse runs/
 ```
 
 A simulation or reconstruction of the other study is taken over where it was made from the same things: the same
-detector, options, files, seed and number of events, on the same Key4hep build with the same k4opt. Everything else
-runs. The measurements always run again, so their results come from the class as it is now. `--reuse` can be given
-several times. The events taken over stay in the other study: keep it as long as the new one, and do not run it with
-`--delete-events`, whose events cannot be taken over.
+detector, options, files, seed and number of events, on the same Key4hep build and with the same k4opt code that runs
+simulations and reconstructions. Everything else runs. The measurements always run again, so their results come from
+the class as it is now. `--reuse` can be given several times. The events taken over stay in the other study: keep it
+as long as the new one, and do not run it with `--delete-events`, whose events cannot be taken over.
 
-After an update of Key4hep or of k4opt nothing is taken over. To measure the events of an older study all the same,
-name its files as a sample:
+After an update of Key4hep, or of the k4opt code that runs simulations and reconstructions, nothing is taken over. To
+measure the events of an older study all the same, name its files as a sample:
 
 ```yaml
 samples:

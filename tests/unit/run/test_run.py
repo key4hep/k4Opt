@@ -256,10 +256,12 @@ def test_a_class_measures_again_what_was_left_with_the_old_one(
     assert json.loads((directory / "results.json").read_text())["study"]["measuring_again"]
     assert "results of a class before its fix" in command("show", directory)[1]
     code, _, err = command("publish", directory, "--to", root.parent / "publication")
-    assert code == 1 and "is being measured again with a fixed class: finish it" in err
+    assert code == 1 and "its k4opt run command and --repeat-failed first" in err
     message = refused(root, SCAN)
-    assert message.startswith("the class of hits changed since it was measured for candidate 6")
-    assert "k4opt run space/a.yaml --repeat-failed" in message and "--reuse space/runs/a" in message
+    assert message == (
+        "space/runs/a is being measured again with a fixed class: finish it with "
+        "k4opt run space/a.yaml --repeat-failed"
+    )
     totals: list[int] = []
     ends = Progress.__exit__
 
@@ -590,9 +592,11 @@ def test_a_detector_file_the_compact_includes_that_changed_is_named(
     run(ONE)
     edited = (geometry / MINI_COMPACT).parent / name
     edited.write_text(edited.read_text() + "<!-- edited -->\n")
+    named = os.path.normpath(Path(MINI_COMPACT).parent / name)  # from $K4GEO, as studies name it
     assert refused(root, ONE) == (
-        "the detector changed since hits was measured for candidate 1. Undo the change, or start "
-        "a new study that takes over what is still the same: "
+        f"the study changed since it was started: {named}, a file of the detector, was edited. A "
+        "study is one set of results: start the changed one as a new study, which takes over "
+        "what is still the same: "
         "k4opt run space/a.yaml --output space/runs/a-2 --reuse space/runs/a"
     )
 

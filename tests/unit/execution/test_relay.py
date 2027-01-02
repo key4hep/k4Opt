@@ -36,13 +36,14 @@ from k4opt.execution.errors import RunError
 from k4opt.execution.profiles import Profile
 from k4opt.software.identity import compared_variables
 from tests.support import stack
+from tests.support.alone import written
 from tests.support.batch import launch_of
 from tests.support.common import scientific
 from tests.support.fake_slurm import FakeSlurm
 from tests.support.problems import evaluated
 from tests.support.stack import eventually
 from tests.unit.execution.test_batch import OWNER, local, mini_k4geo, problem, sessions
-from tests.unit.execution.test_parallel import RADIUS, probe, verified
+from tests.unit.execution.test_parallel import RADIUS, probe
 from tests.unit.execution.test_slurm import OWNER as SLURM_OWNER
 from tests.unit.execution.test_slurm import ended, request
 from tests.unit.execution.test_slurm_batch import on_slurm
@@ -305,7 +306,7 @@ def test_each_job_runs_its_launcher_in_the_container_and_the_coordinator_none(
     with session.owned(None, OWNER, read=[problem.parent], write=tmp_path):
         there = evaluated(session, {RADIUS: 450.0}, tmp_path / "there")
     assert there.candidate.status == "valid", there.candidate.message
-    assert scientific(verified(here)) == scientific(verified(there))
+    assert scientific(written(here)) == scientific(written(there))
     submitted = [call for call in fake.calls("sbatch") if "--parsable" in call["args"]]
     launched = log.read_text().splitlines()
     assert len(launched) == len(submitted)  # the preflight and every task: each in it, once

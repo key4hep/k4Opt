@@ -22,7 +22,7 @@ a name it does not have. A physics list that is none of Geant4's reference lists
 Geant4 has it:
 
 ```text
-studies/cells.yaml:7:21: simulation.physics.rangcut: ddsim has no option physics.rangcut
+studies/cells.yaml:7:21: simulation.with.physics.rangcut: ddsim has no option physics.rangcut
     did you mean physics.rangecut?
 ```
 

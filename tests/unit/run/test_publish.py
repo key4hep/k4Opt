@@ -19,10 +19,18 @@ import k4opt
 import k4opt.run.publish
 from k4opt.revision import code_identity
 from k4opt.run.candidates import Confirmations
-from k4opt.run.private import KEYED, WITHHELD, SecretError, cleaned, without_paths
+from k4opt.run.private import (
+    KEYED,
+    PATHS_READ,
+    WITHHELD,
+    SecretError,
+    cleaned,
+    private_paths,
+    without_paths,
+)
 from k4opt.run.publish import (
-    LARGEST,
     MOST_DOTS,
+    PLOT_LARGEST,
     PublicationError,
     _apart,
     _commands,
@@ -146,7 +154,8 @@ def test_what_is_no_study_or_no_catalog_is_refused(root: Path, run: Run, tmp_pat
     (tmp_path / "other").mkdir()
     (tmp_path / "other/study.json").write_text('{"id": "x", "format": "k4opt.study/0"}')
     code, _, err = command("publish", tmp_path / "other", "--to", tmp_path / "p")
-    assert code == 1 and "was not run by this k4opt: run it again" in err and "Traceback" not in err
+    said = f"{tmp_path / 'other'} was not run by this k4opt: start it again with another --output"
+    assert code == 1 and err == f"k4opt: error: {said}\n"
     (tmp_path / "q").mkdir()
     for text, said in (
         ('{"format": "other"}', "is no catalog of k4opt"),
@@ -165,7 +174,8 @@ def test_what_is_no_study_or_no_catalog_is_refused(root: Path, run: Run, tmp_pat
     ):
         (tmp_path / "q" / "catalog.json").write_text(text)
         code, _, err = command("publish", root / "runs/scan", "--to", tmp_path / "q")
-        assert code == 1 and said in err and len(err.splitlines()) == 1, err
+        [error] = [line for line in err.splitlines() if line.startswith("k4opt: error: ")]
+        assert code == 1 and said in error and err.endswith(error + "\n"), err
 
 
 def test_every_study_is_checked_before_the_effects_of_one_are_made(
@@ -233,7 +243,9 @@ def test_a_publication_is_changed_by_one_publish_and_only_once_all_is_read(
     (to / ".lock").write_text("{}")
     code, _, err = command("publish", study, "--to", to)
     assert code == 1 and "study is in use" not in err
-    assert f"another k4opt publish writes to {to}; once none does, remove {to / '.lock'}" in err
+    lock = to / ".lock"
+    said = f"another k4opt publish writes to {to}: {lock} names an unknown process (the file"
+    assert said in err and f"; once none does, remove {lock}" in err
     assert [each.name for each in to.iterdir()] == [".lock"]
     (to / ".lock").unlink()
     damaged = root / "runs/damaged"
@@ -266,7 +278,7 @@ def test_a_study_whose_lock_is_there_is_refused_with_whose_it_is(
     held = {"host": socket.gethostname(), "pid": int(ended.stdout), "started": "2027-01-01"}
     lock.write_text(json.dumps(held))
     code, _, err = command("publish", study, "--to", tmp_path / "p")
-    assert code == 1 and f"k4opt run works on {study}: {lock} names process {held['pid']}" in err
+    assert code == 1 and f"{study} is locked: {lock} names process {held['pid']}" in err
     assert f", which no longer runs; publish it once that ends, or remove {lock} if" in err
     assert not (tmp_path / "p").exists()
 
@@ -300,7 +312,7 @@ def test_a_study_is_told_if_it_has_not_ended(root: Path, run: Run, tmp_path: Pat
     shutil.rmtree(root / "runs/s")
     measured = itertools.count(1)
     _stopped(root, study(xs="1, 2, 3, 4") + ABOUT, lambda asked: next(measured) > 2)
-    said = f"warning: {root / 'runs/s'} has not ended: 2 candidates measured; k4opt run on it"
+    said = f"warning: {root / 'runs/s'} has not ended: 2 candidates run; k4opt run on it"
     assert said in published()
     shutil.rmtree(root / "runs/s")
     confirming = study(xs="1, 2") + ABOUT
@@ -421,7 +433,7 @@ def test_a_plot_of_many_marks_is_thinned_to_its_size() -> None:
     )
     assert plot is not None and plot["front"] == 3000
     [points] = plot["points"]
-    assert 0 < sum(map(len, points.values())) <= LARGEST
+    assert 0 < sum(map(len, points.values())) <= PLOT_LARGEST
     front = marks(points["front"], 2)
     assert 100 < len(front) < 3000 and front[0] == (0, 4095) and len(set(front)) == len(front)
 
@@ -613,7 +625,8 @@ def test_files_beyond_the_limit_are_refused_unless_allowed(
     code, _, err = command(
         "publish", root / "runs/scan", "--to", to, "--file", large, "--include-large"
     )
-    assert code == 0, err and published(to)[1]["files"][0]["bytes"] == 10_000_001
+    assert code == 0, err
+    assert published(to)[1]["files"][0]["bytes"] == 10_000_001
 
 
 def test_a_secret_is_withheld_and_said(root: Path, run: Run, tmp_path: Path) -> None:
@@ -943,6 +956,12 @@ def test_paths_in_approved_files_are_named() -> None:
     assert said == [
         "a.yaml is published as it is, with paths of this machine: /eos/user/s/someone/x.root"
     ]
+
+
+def test_paths_are_looked_for_in_the_first_bytes_of_a_file() -> None:
+    path = b"/eos/user/s/someone/x.root"
+    cut = b"x" * (PATHS_READ - len(path) - 2) + "é".encode()  # its second byte is beyond
+    assert private_paths(path + b" " + cut + b" " + path.replace(b"x", b"y")) == [path.decode()]
 
 
 def test_a_title_edited_after_the_run_is_published(root: Path, run: Run, tmp_path: Path) -> None:

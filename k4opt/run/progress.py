@@ -72,10 +72,22 @@ def line_of(line: Line, *, color: bool = False) -> str:
     return "  ".join(parts)
 
 
+_AXIS = re.compile(r"(^|, )([\w.-]+): ")
+
+
+def _bracketed(name: str) -> str:
+    """The ``name`` of an objective or a constraint, ``m.a at energy: 1 GeV``, as a line names a
+    value at a point: ``m.a[energy=1 GeV]``."""
+    metric, at, place = name.partition(" at ")
+    return f"{metric}[{_AXIS.sub(r'\1\2=', place)}]" if at else name
+
+
 def told_of(line: Line) -> str:
     """The values and the objectives of a candidate of a search."""
     values = [f"{printable(name)}={printable(value)}" for name, value in line["values"].items()]
-    goals = [f"{each['name']}={with_unit(each, each['unit'])}" for each in line["objectives"]]
+    goals = [
+        f"{_bracketed(each['name'])}={with_unit(each, each['unit'])}" for each in line["objectives"]
+    ]
     return "  ".join((f"candidate {line['candidate']}", *values, *goals))
 
 
@@ -92,25 +104,37 @@ def confirmed_of(line: Line) -> str:
             side = "beyond" if sigmas > 0 else "within"
             text += f", {abs(sigmas):.1f} σ {side} {each['goal']}"
         said[each["name"]] = text
-    return "  ".join((head, *(f"{name}={text}" for name, text in said.items())))
+    return "  ".join((head, *(f"{_bracketed(name)}={text}" for name, text in said.items())))
 
 
 def _numbers(line: Line) -> list[tuple[str, str]]:
     """The objectives of ``line``, then its other metrics that have one value, then the values of
-    those with several."""
+    those with several; a value at a point is named as in the table, ``m.a[energy=1 GeV]``."""
+    cells = _cells(line)
+    differ = {name: _differing(at for at, _ in entries) for name, entries in cells.items()}
+
+    def shown(name: str, at: Mapping[str, Any]) -> str:
+        place = _place(at, differ[name])
+        return f"{name}[{place}]" if place else name
+
     objectives = line.get("objectives", ())
-    numbers = [(each["name"], with_unit(each, each["unit"])) for each in objectives]
+    numbers = [
+        (
+            shown(each["metric"], each.get("at", {}))
+            if each.get("metric") in cells
+            else _bracketed(each["name"]),
+            with_unit(each, each["unit"]),
+        )
+        for each in objectives
+    ]
     decided = [(each.get("metric"), each.get("at", {})) for each in objectives]
     single: list[tuple[str, str]] = []
     several: list[tuple[str, str]] = []
-    for name, entries in _cells(line).items():
-        differ = _differing(at for at, _ in entries)
+    for name, entries in cells.items():
         for at, cell in entries:
             if "value" in cell and (name, at) not in decided:
-                place = _place(at, differ)
-                shown = f"{name}[{place}]" if place else name
                 (several if len(entries) > 1 else single).append(
-                    (shown, with_unit(cell, cell["unit"]))
+                    (shown(name, at), with_unit(cell, cell["unit"]))
                 )
     return numbers + single + several
 

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from k4opt.errors import ConfigError
+from k4opt.run.cli import _classes
 from k4opt.run.files import MOST, contents, ignored, named
 from k4opt.study import load
 from tests.support.geometry import MINI_COMPACT, MINI_GEO
@@ -59,7 +60,7 @@ def test_a_detector_of_ones_own_is_the_one_that_is_simulated(
     compact.write_text(text)
     (root / "a.yaml").write_text(study)
     code, _, err = command("run", root / "a.yaml", "--workers", "inline")
-    assert code == 1 and "the detector changed since hits was measured" in err
+    assert code == 1 and f"{MINI_COMPACT}, a file of the detector, was edited" in err
 
 
 def test_no_detector_is_needed_in_a_git_checkout(root: Path, run: Run) -> None:
@@ -252,3 +253,12 @@ def test_who_refuses_a_candidate_is_told_as_in_the_study(root: Path, run: Run) -
     assert [line["outcome"] for line in lines] == ["complete", "invalid"]
     assert lines[1]["why"] == "picky at energy 1 GeV: too large for me"
     assert simulated(root) == 2
+
+
+def test_only_the_files_of_measurement_classes_are_looked_into_for_imports(root: Path) -> None:
+    (root / "reco").mkdir()
+    (root / "reco" / "reco.py").touch()
+    (root / "cuts.txt").write_text("1")
+    text = f"{CUTS}reconstruction: {{directory: reco, use: reco.py, geometry_option: g}}\n"
+    (root / "a.yaml").write_text(text)
+    assert _classes(load(root / "a.yaml")) == [root / "m.py"]

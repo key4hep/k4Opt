@@ -193,7 +193,6 @@ def test_what_compare_says(root: Path, run: Run) -> None:
     assert "  hits at energy 2 GeV  differs in the class or its settings\n    count  1 | 1\n" in out
     assert "  channels              the same\n    channels  80 | 80\n" in out
     assert f"{one}:1 and {two}\n" in out
-    assert "  hits at energy 2 GeV  differs in the class or its settings\n" in out
     assert "  largest" in out and "differs in a result that is read" in out
     assert "  yield" in out and "the same" in out
     _, out, _ = command("compare", one, two, "--json")
@@ -343,6 +342,14 @@ def test_a_run_says_how_much_it_took_over(root: Path, run: Run) -> None:
     (root / "b.yaml").write_text(STUDY.replace("threshold: 70 keV", "threshold: 80 keV"))
     code, out, err = command(
         "run", root / "b.yaml", "--workers", "inline", "--reuse", root / "runs/first"
+    )
+    assert code == 0, err
+    assert "reused:     6 simulations of the other studies" in out
+    # candidates that take over the same simulations count them once
+    scan = "parameters: {t: {sets: measurements.hits.threshold}}\nscan: {t: [80 keV, 90 keV]}\n"
+    (root / "c.yaml").write_text(STUDY + scan)
+    code, out, err = command(
+        "run", root / "c.yaml", "--workers", "inline", "--reuse", root / "runs/first"
     )
     assert code == 0, err
     assert "reused:     6 simulations of the other studies" in out

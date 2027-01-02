@@ -109,50 +109,15 @@ def _stage(task: Task, result: TaskResult, stage: Stage, run_dir: Path) -> dict[
     )
 
 
-def _identity(identity: Mapping[str, Json] | None) -> dict[str, object]:
-    """``{bytes, sha256}`` of a file the session identified; both ``null`` for one it could not
-    read."""
-    return {key: None if identity is None else identity.get(key) for key in ("bytes", "sha256")}
-
-
-def _data(
-    binding: str, data: Mapping[str, Path], identified: Mapping[str, Mapping[str, Json] | None]
-) -> dict[str, object]:
-    """What the measurement of ``binding`` read beyond the stages (``data``, its request's), by
-    name, as the session identified it when it opened (``identified``, by where each file is
-    named: ``measurements.<binding>.settings.<name>``, each file of a directory as
-    ``.../<name>/<file>``) and found it unchanged when the candidate was recorded: a file by its
-    path, size and SHA-256; a directory by its path and the size and SHA-256 of each file in it, by
-    its path in it."""
-    found: dict[str, object] = {}
-    for name, path in data.items():
-        label = f"measurements.{binding}.settings.{name}"
-        if label in identified:
-            found[name] = {"path": str(path)} | _identity(identified[label])
-            continue
-        prefix = f"{label}/"
-        found[name] = {
-            "path": str(path),
-            "files": {
-                inner.removeprefix(prefix): _identity(identity)
-                for inner, identity in identified.items()
-                if inner.startswith(prefix)
-            },
-        }
-    return found
-
-
 def _measurement(
     task: Task,
     result: TaskResult,
     entry: MeasurementSpec,
     run_dir: Path,
-    identified: Mapping[str, Mapping[str, Json] | None],
 ) -> dict[str, object]:
     """One measurement's own part of the summary: nothing of the stages it shares, nor of its
     implementation, which ``implementations`` records by binding, nor of what its roles read,
-    which is recorded by the tasks that made it; what it read beyond them (its ``data``,
-    identified as :func:`_data` says) if it was called, nothing if it was not."""
+    which is recorded by the tasks that made it."""
     record = result.record
     assert record is not None  # every binding has one, a blocked one too
     request = record.request
@@ -164,13 +129,11 @@ def _measurement(
     return {
         **_fragment(result),
         # as the problem writes them for this candidate (with what its parameters set), and as
-        # the measurement received them (defaults filled in, quantities in the declared unit)
+        # the measurement received them
         "settings": {"declared": thaw(entry.settings), "used": thaw(request.settings)},
         "roles": roles,
         **_reads(task, result),
         "artifacts": {name: _artifact(made, run_dir) for name, made in result.made.items()},
-        # the files it read beyond the stages, as the session identified them; none unless called
-        "data": {} if request.workdir is None else _data(entry.binding, request.data, identified),
         # those it read without the problem naming them, as its measurement's Python opened them
         "observed": thaw(result.provenance.get("observed")) or {"undeclared": {}},
         # the attempt it ran as, and its own directory there, made just before it was called;
@@ -199,8 +162,6 @@ def assemble(
     execution: Mapping[str, Json],
     statistics: Statistics,
     judging: Judging | None = None,
-    *,
-    identified: Mapping[str, Mapping[str, Json] | None],
 ) -> dict[str, object]:
     """The summary of a candidate, made from its task results and nothing else that ran.
 
@@ -218,10 +179,6 @@ def assemble(
     made for its criteria, and whether the problem's other measurements ran as diagnostics
     (:func:`~k4opt.execution.tasks.judged_plan`). The record holds both (``criteria``,
     ``diagnosed``), so that it is read back without knowing what it was evaluated for.
-    ``identified`` holds the identity of each file the measurements read beyond the stages, by where
-    it is named (``measurements.<binding>.settings.<name>``), as the session identified it; each
-    measurement that was called records those of its binding. It is required: a record without
-    them, of a binding with data, does not hold up.
     """
     judged, diagnosed = judging or Judging()
     plan, results = candidate.plan, candidate.results
@@ -279,9 +236,7 @@ def assemble(
         },
         # the measurements of the candidate
         "measurements": {
-            task.id.name: _measurement(
-                task, results[task.id], entries[task.id], run_dir, identified
-            )
+            task.id.name: _measurement(task, results[task.id], entries[task.id], run_dir)
             for task in plan.of(Kind.MEASUREMENT)
         },
         "elapsed_seconds": candidate.elapsed_seconds,

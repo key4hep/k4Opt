@@ -602,9 +602,11 @@ def test_the_job_is_tried(  # type: ignore[no-untyped-def]
     def tried(text: str) -> Checked:
         return check(plan_of(load(workspace(study=text))), trying=told.append)
 
-    assert (
-        tried(_job("'MyDDMarlinPandora_10ns.Parameters[ECalMip]': 1")).notes[1:] == ()
-    )  # only that its collections are not checked
+    [note] = tried(_job("'MyDDMarlinPandora_10ns.Parameters[ECalMip]': 1")).notes
+    assert note == (
+        "m: whether the reconstruction of g writes Tracks is not checked: only its first event "
+        "shows it"
+    )
     assert told == ["trying the reconstruction job (k4run --dry-run)"]
     with pytest.raises(StudyError) as caught:
         tried(_job("cms: 91, 'MyDDMarlinPandora_10s.Parameters[ECalMip]': 1"))
@@ -647,6 +649,11 @@ def test_the_job_is_tried(  # type: ignore[no-untyped-def]
         tried(_job("", more.replace("[91, 250]", "[250, 91]")))
     assert caught.value.message.endswith("invalid choice (with c = 250)")
     assert told[-1] == "trying 2 reconstruction jobs (k4run --dry-run)"
+    # a first candidate that fails for a reason no option is named in blames no parameter
+    stack.install_k4run(monkeypatch, refuse_args={"--cms=250": "the beam is gone"})
+    with pytest.raises(StudyError) as caught:
+        tried(_job("", more.replace("[91, 250]", "[250, 91]")))
+    assert caught.value.message.endswith("k4run: error: the beam is gone")
 
     # a dry run the machine fails: the others are not tried, and it says so
     def failed(**_: object) -> None:
@@ -682,13 +689,18 @@ def test_the_options_of_ddsim_are_asked_once_for_each_build(  # type: ignore[no-
         return caught.value
 
     tried(study("simulation: {with: {physics.list: QGSP_BERT_EMZ, part.keepAllParticles: true}}"))
+    assert not tried(study("simulation: {with: {physics.list: FTFP_BERT__LE}}")).notes
     error = refused(study("simulation: {with: {physics.rangcut: 0.7}}"))
-    assert error.message == "simulation.physics.rangcut: ddsim has no option physics.rangcut"
+    assert error.message == "simulation.with.physics.rangcut: ddsim has no option physics.rangcut"
     assert (error.hint, str(error.place)) == ("did you mean physics.rangecut?", "study.yaml:7:21")
+    own = GUN.replace("}}", ", simulation: {with: {physics.rangcut: 1}}}}")
+    error = refused(study(samples=own))
+    said = "samples.g.simulation.with.physics.rangcut: ddsim has no option physics.rangcut"
+    assert error.message == said
     error = refused(
         study("parameters: {c: {sets: simulation.part.minimalKinetic}}\nscan: {c: [1]}")
     )
-    assert error.message.endswith("ddsim has no option part.minimalKinetic")
+    assert error.message == "parameters.c.sets: ddsim has no option part.minimalKinetic"
     assert error.hint == "did you mean part.minimalKineticEnergy?"
     # a physics list k4opt does not know is said: Geant4's own list decides when ddsim starts
     notes = " ".join(tried(study("simulation: {with: {physics.list: FTFP_BRT}}")).notes)
@@ -891,3 +903,36 @@ def test_files_of_a_generator(checked: Make, refused, tmp_path: Path) -> None:  
     error = refused(of("c.stdhep"))
     assert error.message == "nothing says how many events of g are simulated"
     assert error.hint is not None and "events_per_point" in error.hint
+
+
+def test_an_edited_file_of_events_is_named_from_the_workspace_reached_by_a_link(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from k4opt.plan.check import InputFile, _unchanged
+
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "a.root").write_text("1")
+    (tmp_path / "space").symlink_to(tmp_path / "real")
+    was = (0, 0, 0, 0)  # another size and time than it has now
+    file = InputFile(str(tmp_path / "real" / "a.root"), 1, was)
+    sample = SimpleNamespace(name="g", place=None)
+    with pytest.raises(StudyError) as caught:
+        _unchanged(sample, [file], tmp_path / "space")  # type: ignore[arg-type]
+    assert caught.value.message == "a.root, a file of g, was edited"
+    (tmp_path / "space2").mkdir()  # a directory of events in the workspace links elsewhere
+    (tmp_path / "space2" / "events").symlink_to(tmp_path / "real")
+    file = InputFile(str(tmp_path / "space2" / "events" / "a.root"), 1, was)
+    with pytest.raises(StudyError) as caught:
+        _unchanged(sample, [file], tmp_path / "space2")  # type: ignore[arg-type]
+    assert caught.value.message == "events/a.root, a file of g, was edited"
+
+
+def test_an_unset_variable_in_a_path_of_events_is_said(  # type: ignore[no-untyped-def]
+    refused, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("MY_EVENTS", raising=False)
+    monkeypatch.setenv("MY_DATA", str(tmp_path))
+    error = refused(study(samples="samples: {g: {simulated: $MY_DATA/$MY_EVENTS/a.root}}\n"))
+    assert error.message == "$MY_EVENTS is not set here, in $MY_DATA/$MY_EVENTS/a.root"

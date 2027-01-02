@@ -224,10 +224,11 @@ def test_a_fixed_class_runs_from_a_new_copy(tmp_path: Path, slurm: FakeSlurm) ->
     scan.shell.at = scan.workspace / "measurements"
     said, _ = (first := scan.start("local")).communicate(timeout=120)
     assert first.returncode == 0, said
-    write(scan.workspace / "measurements" / "helper.py", "WHERE = 'fixed'\n")
-    classes.write_text(
-        classes.read_text().replace('"RAN", helper.WHERE', '"RAN", helper.WHERE + "!"')
-    )
+    write(
+        scan.workspace / "measurements" / "added.py", "WHERE = 'fixed'\n"
+    )  # no file of the commit
+    fixed = classes.read_text().replace('"RAN", helper.WHERE', '"RAN", helper.WHERE + "!"')
+    classes.write_text(fixed.replace("import helper,", "import added as helper,"))
     said, _ = (refused := scan.start("local")).communicate(timeout=120)
     assert refused.returncode == 1 and "--repeat-failed" in said, said
     said, _ = (again := scan.start("local", "--repeat-failed")).communicate(timeout=120)
@@ -238,7 +239,8 @@ def test_a_fixed_class_runs_from_a_new_copy(tmp_path: Path, slurm: FakeSlurm) ->
         line.endswith(f"{copy['workspace']}/measurements") for line in fixed
     )
     said_of = copy["checkouts"][copy["workspace"]]  # the copy is not the commit
-    assert said_of["dirty"] and "measurements/helper.py" in said_of["origin"]["changed"]
+    assert said_of["dirty"] and "measurements/added.py" in said_of["origin"]["changed"]
+    assert said_of["new"] == ["measurements/added.py", "measurements/versions.py"]  # git ignores
     said, _ = (then := scan.start("local")).communicate(timeout=120)  # from the new copy
     assert then.returncode == 0 and "changed" not in said, said
 

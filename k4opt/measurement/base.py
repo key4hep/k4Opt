@@ -73,7 +73,7 @@ class Configured:
             _KINDS[cls] = _Kind(frozenset(reserved), frozenset(own))
         else:
             cls.k4opt = _declared(cls)
-            _check_replaced(cls, made)
+            _check_unbound(cls, made)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,15 +91,15 @@ class _Kind:
 _KINDS: dict[type, _Kind] = {}
 
 
-def _check_replaced(cls: type, made: Sequence[tuple[Part, int]]) -> None:
+def _check_unbound(cls: type, made: Sequence[tuple[Part, int]]) -> None:
     """Raise if a part ``made`` in the body of ``cls`` is no attribute of it: a later attribute of
-    the same name took its place."""
+    the same name took its place, or it was never bound to a name (in a list, or deleted)."""
     kept = {id(value) for value in vars(cls).values()}
     for part, line in made:
         if id(part) not in kept:
             raise TypeError(
-                f"{cls.__name__}: {_kind_text(part)} of line {line} is replaced by a later "
-                "attribute of the same name: give one of them another name"
+                f"{cls.__name__}: {_kind_text(part)} made at line {line} is no attribute of the "
+                "class: give each part its own name in the class"
             )
 
 

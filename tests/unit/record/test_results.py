@@ -62,7 +62,7 @@ def test_a_task_runs_only_when_everything_it_reads_succeeded() -> None:
     assert held == TaskResult(
         calo.id, Status.BLOCKED, "not run: gamma/simulation failed", blocked_by=(SIMULATION,)
     )
-    # a measurement is read as succeeded only when it is valid (combined measurements, later)
+    # a measurement is read as succeeded only when it is valid, by a measurement that reads it
     rival = measurement_task("rival")
     reader = Task(measurement_task("combined"), (rival,))
     assert blocked(reader, {rival: done(rival, "valid")}) is None

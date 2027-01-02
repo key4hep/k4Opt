@@ -256,7 +256,7 @@ describe("a trial run again", () => {
       Object.assign(entry.files[BARREL], { text: null, check: "left_out" }),
     );
     expect(tooLarge).toMatchObject({ whole: null, check: null });
-    expect(tooLarge?.files.find((file) => file.path === BARREL)?.said).toContain("by hand");
+    expect(tooLarge?.files.find((file) => file.path === BARREL)?.said).toBe("too large to add");
     const bad = whole((entry) => {
       for (const key of Object.keys(entry)) delete entry[key];
       entry.none = "record";

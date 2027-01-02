@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from k4opt.errors import ConfigError
-from k4opt.run.candidates import CONFIRM, INSIDE, SELECTED
+from k4opt.run.candidates import CANDIDATES, CONFIRM, INSIDE, SELECTED
 from k4opt.run.compare import named_line
-from k4opt.run.export import AGAIN
+from k4opt.run.export import AGAIN, EXPORT
 from k4opt.run.lock import LOCK_NAME, alive
 from k4opt.run.progress import (
     confirmed_of,
@@ -29,7 +29,7 @@ from k4opt.run.progress import (
     with_unit,
 )
 from k4opt.run.results import OUTCOMES, RESULTS, TABLE, Line, ResultsError, read_results
-from k4opt.run.search import PROPOSALS, best_of, to_confirm
+from k4opt.run.search import PROPOSALS, best_of, proposals_in, to_confirm
 from k4opt.run.study import STUDY
 from k4opt.terminal import Style, printable
 from k4opt.workspace import as_given
@@ -85,7 +85,7 @@ def study_shown(directory: Path) -> dict[str, Any]:
         "running": _running(directory),
         "files": [
             name
-            for name in (TABLE, "results.json", "candidates", INSIDE, f"{CONFIRM}/{TABLE}")
+            for name in (TABLE, EXPORT, CANDIDATES, INSIDE, f"{CONFIRM}/{TABLE}")
             if (directory / name).exists()
         ],
     }
@@ -198,14 +198,18 @@ def _selected(directory: Path) -> list[int]:
 
 def _proposed(directory: Path) -> tuple[int, bool]:
     """How many candidates the strategy proposed, and whether it has nothing more."""
+    path = directory / PROPOSALS
     try:
-        *lines, _ = (directory / PROPOSALS).read_text(encoding="utf-8").split("\n")  # whole lines
-        stopped = bool(lines) and json.loads(lines[-1]).get("stopped") is True
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return 0, False
-    except (OSError, ValueError, AttributeError) as exc:
-        raise ConfigError(f"{directory / PROPOSALS} cannot be read: {exc}") from None
-    return len(lines) - stopped, stopped
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"{path} cannot be read: {exc}") from None
+    try:
+        lines, stopped = proposals_in(text, path)
+    except ResultsError as exc:
+        raise ConfigError(str(exc)) from None
+    return len(lines), stopped
 
 
 def _running(directory: Path) -> dict[str, Any] | None:

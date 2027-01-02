@@ -96,10 +96,12 @@ differs:
 | Line | What differs |
 | --- | --- |
 | `values:` | A parameter, with both values. |
-| `study:` | A place in the study file, with both values, for candidates of two studies. |
+| `study:` | A place in the study file, with both values. |
 | `class:` | The file of a class, or a file it imports. |
 | `file:` | A file that the study names. |
 | `software:` | The Key4hep build, k4opt, a package with both versions, local code, or an environment variable. |
+
+All but `values:` appear only for candidates of two studies.
 
 A part is there only if the result depends on it. Titles, the order of the candidates and the machine are in none. Names
 are in none either, except where a class is given them, to tell its samples or its values apart.
@@ -131,8 +133,8 @@ k4opt show runs/fewest_channels:N shows one of the candidates
 search without `trials` ends when its strategy has nothing more to propose; until then how many are left is not known.
 Failed candidates are listed with their numbers, and `running` says which process works on the study now.
 
-For a scan, `values` lists the candidates with their values and what was measured, as `k4opt run` does at the end.
-A metric with up to three values has a column for each, named by where it was measured; one with more says how many it
+For a scan, `values` lists the candidates with their values and what was measured, as `k4opt run` does at the end. A
+metric with up to three values has a column for each, named by where it was measured; one with more says how many it
 has. The first 20 candidates are listed; `results.csv` has all.
 
 `k4opt show runs/fewest_channels:17` shows one candidate:
@@ -140,16 +142,18 @@ has. The first 20 candidates are listed; `results.csv` has all.
 | Line | Holds |
 | --- | --- |
 | `values`, `outcome` | Its values, how it ended and why. |
+| `same as` | In a search: the earlier candidate with the same values, whose results it has. |
 | `objectives`, `limits` | In a search: what decides. |
 | `measured` | Every value with its uncertainty, unit and where it was measured, and each measurement that gave none, with why. |
 | `tasks` | Each simulation, reconstruction and measurement: how it ended, how long it took, or which candidate's it took over. |
 | `inside` | With a search inside each candidate: which of its candidates was the best. |
 | `again` | Its confirmation on new events. |
+| `time` | How long it took to run, in seconds. |
 | `files` | Its directory, its record `summary.json`, the changed detector and the event files. |
 
 A candidate of a search inside one is named by its directory, `runs/tuned_cells/inner/000002:3`, and a confirmation by
-`runs/fewest_channels/confirm:17`. With `--json`, both print data for your own scripts; paths in it start at the directory
-of the study.
+`runs/fewest_channels/confirm:17`. With `--json`, both print data for your own scripts; paths start at the directory of
+the study, which `directory` gives; a stage taken over from another study has an absolute path.
 
 ## Look at it in k4Opt Studio
 
@@ -171,17 +175,18 @@ It says what it published of each study:
 
 ```text
 published runs/cell_size: cell_size
-  candidates: 2 complete, 2 inconclusive, 2 invalid, 2 failed
-  snapshot:   studies/7665665c3ce07eaa16d39417d2260ede/snapshots/e71cbf49d7cc161f.json
-  sheet:      studies/7665665c3ce07eaa16d39417d2260ede/software/9d889f8eb96a1ded.json
+  candidates: N complete, N failed, ...
+  snapshot:   studies/STUDY/snapshots/SHA256.json
+  sheet:      studies/STUDY/software/SHA256.json
   files:      none; --files, --artifact or --file publish some
   commands:   to run each candidate again
   rerun:      needs the study file, the measurement classes of the study
-  Studio:     in the catalog of /path/served/by/studio, as ?study=7665665c3ce07eaa16d39417d2260ede
+  Studio:     in the catalog of /path/served/by/studio, as ?study=STUDY
 ```
 
-`unchanged` after the snapshot means that the results were published before. `withheld:` lines name what was not
-published, and why. The study's link in Studio is the address of Studio followed by what `as` says.
+`STUDY` is the id of the study and `SHA256` the start of the SHA-256 of the file. `unchanged` after the snapshot
+means that the results were published before. `withheld:` lines name what was not published, and why. The study's
+link in Studio is the address of Studio followed by what `as` says.
 
 Each study becomes a snapshot named by its content, and an entry of the catalog that the list of studies shows. Beside
 the snapshot is a file with the commands to run each candidate again and the detector and job files k4opt changed. A
@@ -197,10 +202,10 @@ Nothing but the results is published unless you ask for it:
 
 | Option | Publishes |
 | --- | --- |
-| `--files` | The study's own files: the study file, the files it names, its measurement classes and the files they import, its detector files unless Key4hep holds them, and files outside `/cvmfs` the detector reads, such as a field map. |
+| `--files` | The study's own files: the study file, the files it names, its measurement classes and the files they import, its detector files unless Key4hep holds them, and the files the detector reads outside `/cvmfs` and the public EOS, such as a field map. |
 | `--artifact NAME` | The files that measurement `NAME` writes (`Artifact`), in every candidate; `NAME.FILE` for one of them. |
 | `--file PATH` | This file with each study, also one outside it. |
-| `--include-large` | More than 10 MB of files with a study. Each file is read whole to be checked: a 1 GB file takes about 5 minutes and 1 GB of memory. |
+| `--include-large` | More than 10 MB of files with a study. Each file is read whole to be checked: a 1 GB file takes about 4 minutes and a little more than 1 GB of memory. |
 
 ```bash
 k4opt publish runs/cell_size --to /path/served/by/studio --files --artifact resolution.histogram
@@ -227,7 +232,7 @@ measurement's file that leads outside the study, such as a link to your home dir
   `root://eospublic.cern.ch//eos/experiment/...`, unless `..` leads out of them. If cutting makes two
   values of a parameter the same (`…/v1/map.txt` and `…/v2/map.txt` both become `…/map.txt`),
   `k4opt publish` stops: give the files different names. Files you approve are published as they are;
-  `k4opt publish` names the paths of your machine it finds in them, and the
+  `k4opt publish` names the paths of your machine it finds in their first 4 MB, and the
   detector and job files k4opt changed that it leaves out of the commands for such paths. A step whose
   command names such a path has no command.
 
@@ -242,21 +247,21 @@ measured. Then publish again.
 Under **Run this trial yourself** in a candidate's details, Studio shows the `ddsim` and `k4run` commands of each
 sample point, with the same seeds and settings, to run without k4opt in a new folder. For a published study it is one
 command to paste: it sets up the Key4hep build of the run, copies the detector from that build, downloads the files
-k4opt changed and checks their SHA-256, then simulates and reconstructs. In a file of your own the changed files are
-downloads, and a `sha256sum --check` command checks them.
+k4opt changed and checks their SHA-256, then simulates and reconstructs. In a `results.json` opened from disk the
+changed files are downloads, and a `sha256sum --check` command checks them.
 
-A file of your own that the reconstruction read, such as its options file, keeps the name you gave it in the study:
-copy it into the folder. The steps are then shown one by one, and its SHA-256 is checked.
+A file of your own that the reconstruction read, such as the job's steering file `reco.py`, keeps the name you gave it
+in the study: copy it into the folder. The steps are then shown one by one, and its SHA-256 is checked.
 
-A command is left out, with the reason, if a file k4opt wrote or changed for it differs from the run's or is gone, if a
-file of your own changed since the run, if it names a path of your machine outside the study, or if the detector or
+A command is left out, with the reason, if a file k4opt wrote or changed for it differs from the run's or is gone, if
+a file of your own changed since the run, if it names a path of your machine outside the study, or if the detector or
 the job's directory is not of the Key4hep build. A file of your own that is not there, as when you publish on another
 machine, is checked when the command is run.
 
 The commands take at most 16 MiB of `results.json`. Beyond that the texts of the files k4opt changed are left out
 first, and the values it changed in each are named, to set by hand; if that is still too large, the commands are left
-out. `k4opt run` and `k4opt publish` say which. The results depend
-also on the software: a nightly build may have been replaced since.
+out. `k4opt run` and `k4opt publish` say which. The results depend also on the software: a nightly build may have been
+replaced since.
 
 ## Parameter effects
 

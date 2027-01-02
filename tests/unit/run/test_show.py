@@ -206,8 +206,13 @@ def test_a_search_inside_each_candidate(root: Path, run: Run, bare: Callable[[],
     out = show(root / "runs/a")
     assert "2 of 2 ended" in out and "to finish:  nothing" in out
     (root / "runs/a/study.json").write_text(kept)
-    (root / "runs/a/proposals.jsonl").write_text('{"candidate":1,"values":{"r":"390 mm"}}\n')
+    proposals = root / "runs/a/proposals.jsonl"
+    proposals.write_text('{"candidate":1,"values":{"r":"390 mm"}}\n')
     assert "unknown, as the strategy decides" in show(root / "runs/a")
+    for damaged in ("[1]", "null", "nonsense", '{"stopped": false}'):
+        proposals.write_text(f'{{"candidate":1,"values":{{"r":"390 mm"}}}}\n{damaged}\n')
+        code, _, err = command("show", root / "runs/a")
+        assert code == 1 and err.strip().endswith(f"{proposals}:2 is damaged"), err
 
 
 def test_what_is_left_and_who_runs_it(root: Path, run: Run, bare: Callable[[], None]) -> None:

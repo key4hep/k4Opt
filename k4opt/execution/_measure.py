@@ -47,6 +47,7 @@ READS = (RESULT,)
 
 SETTINGS: Mapping[str, type] = {"points": str, "given": str, "random": int}
 """The settings of a measurement, each with the type of its value."""
+_KINDS: Mapping[type, str] = {str: "a text", int: "an integer"}
 
 
 def load_measurement(reference: str) -> type[Measurement]:
@@ -88,7 +89,7 @@ def check_settings(settings: Mapping[str, Json]) -> None:
     for name, kind in SETTINGS.items():
         value = settings[name]
         if isinstance(value, bool) or not isinstance(value, kind):
-            raise ContractError(f"settings.{name} must be a {kind.__name__}")
+            raise ContractError(f"settings.{name} must be {_KINDS[kind]}")
 
 
 def check_setting(name: str) -> None:
@@ -140,7 +141,7 @@ def measure(
     :class:`OSError` of a machine that failed it (:data:`~k4opt.errors.MACHINE`). An ``invalid``
     or inconclusive measurement raised from or while handling an error of k4opt's reader is asked
     of the filesystem first (:func:`~k4opt.execution._files.unless_read_lost`, ``where`` names the
-    evaluation, ``made_as`` the files it was given); a :data:`RESULT` that cannot be written for
+    measurement, ``made_as`` the files it was given); a :data:`RESULT` that cannot be written for
     the filesystem raises :class:`~k4opt.execution.errors.InfrastructureLossError`, one the class
     took (it made a ``result.json``, or removed its ``workdir``) :class:`ContractError`.
     Whatever its verdict, raises :class:`ContractError` if a list, dict or set of the

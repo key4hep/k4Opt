@@ -617,6 +617,18 @@ def test_explain_says_what_a_parameter_replaces(make: Make) -> None:
     assert "threshold  from cut\n" in text
 
 
+def test_what_changes_the_simulation_is_said_only_for_several_candidates(make: Make) -> None:
+    study = BASE + measures(a="Hits events: g, threshold: 5 GeV")
+    one = make(study)
+    assert "  simulation  " not in explain(one, cost_of(one))
+    assert explained(one, cost_of(one))["samples"]["g"]["changes_with"] == {}  # type: ignore[index]
+    cut = "parameters: {cut: {sets: measurements.a.threshold}}\nscan: {cut: [1 GeV, 2 GeV]}\n"
+    scan = make(study + cut)
+    assert "    simulation  the same in all\n" in explain(scan, cost_of(scan))
+    data = explained(scan, cost_of(scan))
+    assert data["samples"]["g"]["changes_with"] == {"simulation": ()}  # type: ignore[index]
+
+
 def test_explained_is_plain_data(make: Make) -> None:
     plan = plan_of(load(WORKSPACE / "studies/18_vertex_tracking.yaml"))
     data = explained(plan, cost_of(plan))

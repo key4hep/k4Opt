@@ -123,7 +123,7 @@ them once, with the same reader, and finds them by their ids (`src/results/level
 
 ## Commands to run a trial again
 
-A publication brings them, and Studio only shows them:
+`k4opt run` writes them (`k4opt/run/commands.py`, at most 16 MiB), and Studio only shows them:
 
 - An export holds them as `commands`. A publication holds them in a file of its own, `commands/`, which is read
   when someone opens **Run this trial yourself**.
@@ -131,7 +131,9 @@ A publication brings them, and Studio only shows them:
   `src/results/commands.ts`.
 - `src/results/commands.ts` makes the text for the shell. A file may come from anyone, so it quotes every value and
   refuses what could run or write anything else. Studio runs nothing.
-- `tests/commands.json` holds the commands of the study in `tests/fixtures/grid.json`.
+- `tests/commands.json` holds the commands of the study in `tests/fixtures/grid.json`, and
+  `tests/fixtures/run-again.json` those of a study with a reconstruction, written by
+  `tests/unit/run/test_run_again.py` with `K4OPT_STUDIO_FIXTURES=1`.
 
 ## Software sheet
 

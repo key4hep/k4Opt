@@ -46,7 +46,7 @@ Inside, a class has:
 | `self.NAME` | What the study gives for each declared attribute. |
 | `self.inconclusive(why)` | This measurement cannot tell. It raises `InconclusiveError`. |
 | `self.invalid(why)` | This detector is wrong. It raises `InvalidError`. Nothing is kept of the measurement: for a detector that can be measured but is not good enough, give its metric a constraint, which keeps the value and tells the strategy how far off it is. |
-| `raise ValueError(why)` | This measurement failed: any exception says so, with its message. There is no `self.fail`. |
+| `raise ValueError(why)` | This measurement failed: any exception says so, with its message. |
 | `self.rng` | Random numbers of numpy, the same each time the measurement is repeated. |
 | `self.workdir` | An empty directory for the files it writes. |
 

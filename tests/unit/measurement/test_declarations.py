@@ -575,20 +575,32 @@ def test_a_type_alone_over_an_inherited_part_keeps_it() -> None:
     assert declared.settings == {}
 
 
-def test_a_metric_that_a_later_attribute_of_its_name_replaces_is_refused() -> None:
-    with pytest.raises(TypeError, match=r"Cut: a metric of line \d+ is replaced by a later"):
+def test_a_metric_that_is_no_attribute_of_its_class_is_refused() -> None:
+    said = r"Cut: a metric made at line \d+ is no attribute of the class: give each part its own"
+    with pytest.raises(TypeError, match=said):
 
         class Cut(Measurement):
             signal_efficiency = Metric("1")
             signal_efficiency: float = Setting(default=0.9)  # type: ignore[no-redef]
 
-    with pytest.raises(TypeError, match="Count: a metric of line"):
+    with pytest.raises(TypeError, match="Count: a metric made at line"):
 
         class Count(Measurement):
             count = Metric("1")
 
             def count(self) -> int:  # type: ignore[no-redef]  # noqa: F811
                 return 1
+
+    with pytest.raises(TypeError, match="Listed: a metric made at line"):
+
+        class Listed(Measurement):
+            parts = [Metric("1"), Metric("2")]
+
+    with pytest.raises(TypeError, match="Deleted: a metric made at line"):
+
+        class Deleted(Measurement):
+            x = Metric("1")
+            del x
 
     class Shared(Measurement):  # a part made elsewhere, and one used again, are no mistake
         hits = H

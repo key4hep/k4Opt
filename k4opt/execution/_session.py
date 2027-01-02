@@ -9,7 +9,7 @@ validates the candidate, makes the request of each measurement and asks each mea
 nothing is created before this succeeds. It then admits the candidate into a new run directory of
 its own and runs its tasks there (:mod:`k4opt.execution._drive`): the geometry task materializes
 the candidate's geometry into it, each pipeline stage of each sample runs once and each
-measurement measures its sample, or the candidate, with a new instance of its measurement created
+measurement measures its sample, or the candidate, with a new instance of its class created
 where it runs. Its record is then checked and published (:mod:`k4opt.execution._publish`).
 """
 
@@ -442,7 +442,7 @@ class EvaluationSession:
     where it runs, so no state of one reaches another.
     Each candidate is then checked afresh by :meth:`evaluate_each`: its values against the
     parameters (each one given, a text, a boolean or a finite number), the ``check()`` of each
-    measurement class with a request made for this candidate, and that none of those files, the
+    measurement class with the settings of this candidate, and that none of those files, the
     environment or k4opt's code changed, which it checks again before it writes the record. A
     candidate whose values change a ``ref`` can name an external file of its own; what it reads is
     recorded, and must not change while the candidate runs nor between the candidates that name
@@ -679,10 +679,11 @@ class EvaluationSession:
         ``inputs``: the path, size and SHA-256 of each file the stages read, by where it is named
         (``samples.gamma.generation.file``), a file that could not be read with its path only; a
         file that several samples read is named for each, and hashed once;
-        ``implementations``: the class, stage, source identity and declared metrics, artifacts and
-        roles of the implementation of each binding, by binding, in problem order; ``geometry``: the
-        compact file, the source root, the fingerprint of the unmodified geometry and what its
-        external references read (:meth:`~k4opt.geometry.GeometrySource.external_files`);
+        ``implementations``: the class, the identity of its source and the artifacts, roles and
+        files it declares of the implementation of each binding, by binding, in problem order;
+        ``geometry``: the compact file, the source root, the fingerprint of the unmodified
+        geometry and what its external references read
+        (:meth:`~k4opt.geometry.GeometrySource.external_files`);
         ``environment``: ``KEY4HEP_STACK`` and ``K4GEO``; ``programs``: each program of the stack
         the stages run, by name, as the executable the session runs (its path, size and SHA-256,
         ``None`` if it cannot be read); ``software``: what it runs on, the build of the stack, the
@@ -869,7 +870,7 @@ class EvaluationSession:
         did (nothing else is then written for it).
 
         A candidate maps the name of each parameter to its value; its ``statistics`` say how many
-        events of each sample it is evaluated on and the seed every stage's derives from
+        events of each sample it is evaluated on and the seed each stage's seed derives from
         (:class:`~k4opt.execution.statistics.Statistics`, a study's: they must fit the problem). Its
         ``run``
         is recorded as the summary's ``run``, and its ``judging`` is what it is evaluated for

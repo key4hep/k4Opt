@@ -17,7 +17,7 @@ from k4opt.execution._tasks import TaskSpec
 from k4opt.execution._work import asked, reads
 from k4opt.hashing import stat_of
 from k4opt.record import SUMMARY_NAME
-from tests.support import simulation, specs
+from tests.support import simulation
 from tests.support.alone import evaluate_in
 from tests.support.common import accepted
 from tests.support.geometry import MINI_COMPACT
@@ -30,9 +30,6 @@ from tests.unit.execution.session.conftest import (
 )
 
 # --- the work of a task is described by plain data, apart from where it runs ---
-
-SPECS = Path(specs.__file__)
-"""The helper a process that reads a record builds its problem with, loaded by its path."""
 
 
 def described(monkeypatch: pytest.MonkeyPatch) -> list[tuple[TaskSpec, Any, Any]]:

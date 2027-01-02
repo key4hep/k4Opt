@@ -282,11 +282,6 @@ def publish(run: _Run, baseline: Baseline, execution: Mapping[str, Json]) -> Run
         execution,
         run.statistics,
         run.judging,
-        identified={
-            label: identity
-            for label, (_, identity) in baseline.files.items()
-            if label.startswith("measurements.")
-        },
     )
     try:
         make_dirs(run_dir)  # a geometry that was not made made none

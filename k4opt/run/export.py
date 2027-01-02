@@ -61,8 +61,8 @@ def exported(
     """What ``results.json`` of the study in ``output`` holds. Its parameter effects are those of
     the ``results.json`` there if they are made from the same; otherwise they are made, and
     ``status`` told so, or left out (``null``) without ``effects``. The commands to run a candidate
-    again are made, or left out without ``commands``. ``warn`` is told what they and the effects
-    lack.
+    again are made, and ``status`` told so, or left out without ``commands``. ``warn`` is told what
+    they and the effects lack.
 
     Both stay within :data:`LARGEST`, the effects first: ``k4opt publish`` moves the commands out
     of the snapshot into a file of their own, so neither the snapshot nor ``results.json`` is
@@ -104,6 +104,7 @@ def exported(
     found["effects"] = _effects(output, found, effects, warn, status)
     if commands:
         name = study["id"]
+        status(f"making the commands to run the candidates of {name} again")
         try:
             made = commands_of(output)
         except Exception as exc:  # the results are written without them
@@ -121,7 +122,7 @@ def _effects(
     warn: Callable[[str], None],
     status: Callable[[str], None],
 ) -> dict[str, Any] | None:
-    """The parameter effects of ``found``, which holds no commands nor effects yet."""
+    """The parameter effects of ``found``, whose commands are not made yet."""
     room = min(MOST_BYTES, LARGEST - size_of(found) - 2**10)
     held = reusable(_effects_in(output / EXPORT), found, room)
     if held is not None or not effects:

@@ -15,6 +15,7 @@ from k4opt.run.progress import (
     confirmed_of,
     gist,
     line_of,
+    told_of,
     told_table,
     values_table,
 )
@@ -129,16 +130,16 @@ def test_objectives_come_first_and_a_value_that_is_missing_is_left_out() -> None
     line = ended(1, objectives=[objective])
     found = line["measured"]["m"]["metrics"]
     found["c"] = {"unit": "1", "values": [{"why": "too few"}]}
-    assert line_of(line).endswith("x=5 mm  n.b at energy: 1 GeV=7  m.a=0.333 ± 0.012 mm")
+    assert line_of(line).endswith("x=5 mm  n.b[energy=1 GeV]=7  m.a=0.333 ± 0.012 mm")
 
 
-def test_an_objective_at_one_point_of_a_metric_is_shown_once() -> None:
+def test_an_objective_at_one_point_of_a_metric_is_shown_once_and_named_as_the_others() -> None:
     at = {"energy": "1 GeV"}
     objective = {"name": "m.a at energy: 1 GeV", "unit": "1", "value": 1.0, "metric": "m.a"}
     line = ended(1, objectives=[objective | {"at": at}])
     found = line["measured"]["m"]["metrics"]["a"]
     found["values"] = [{"value": 1.0, "at": {"energy": f"{e} GeV"}} for e in (1, 2)]
-    assert line_of(line).endswith("m.a at energy: 1 GeV=1  m.a[energy=2 GeV]=1 mm")
+    assert line_of(line).endswith("m.a[energy=1 GeV]=1  m.a[energy=2 GeV]=1 mm")
     found["values"] = [{"value": 1.0, "at": {"energy": f"{e} GeV"}} for e in range(1, 6)]
     assert line_of(line).endswith("m.a[energy=4 GeV]=1 mm  1 more value")
 
@@ -154,18 +155,22 @@ def test_a_candidate_is_one_line() -> None:
         assert colored != line_of(line) and ANSI.sub("", colored) == line_of(line)
 
 
-def test_a_metric_that_is_objective_and_constraint_is_said_once_again() -> None:
-    value = {"name": "hits.count", "unit": "1", "value": 1.0, "uncertainty": 0.0}
+def test_a_metric_that_is_objective_and_constraint_is_said_once_again_at_its_point() -> None:
+    value = {"name": "hits.count at energy: 1 GeV, theta: 90 deg", "unit": "1", "value": 1.0}
     limit = value | {"sigmas": -0.5, "goal": "max 2"}
     line = {
         "candidate": 3,
+        "values": {},
         "outcome": "complete",
         "objectives": [value],
         "limits": [limit, value | {"name": "hits.mean", "sigmas": None, "goal": "min 0"}],
     }
+    # named as a progress line names a value at a point
+    count = "hits.count[energy=1 GeV, theta=90 deg]=1"
     assert confirmed_of(cast(Line, line)) == (
-        "candidate 3  hits.count=1, 0.5 σ within max 2  hits.mean=1"
+        f"candidate 3  {count}, 0.5 σ within max 2  hits.mean=1"
     )
+    assert told_of(cast(Line, line)) == f"candidate 3  {count}"
 
 
 @pytest.mark.parametrize(

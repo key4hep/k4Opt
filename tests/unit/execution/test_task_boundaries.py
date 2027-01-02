@@ -27,6 +27,7 @@ from k4opt.execution.errors import (
 from k4opt.geometry import materialize
 from k4opt.record import SUMMARY_NAME
 from tests.support import stack
+from tests.support.alone import written
 from tests.support.geometry import MINI_GEO
 from tests.support.problems import evaluated
 from tests.support.specs import open_spec
@@ -35,7 +36,6 @@ from tests.unit.execution.test_parallel import (
     GAMMA_CELLS,
     RADIUS,
     probe,
-    verified,
     write_problem,
 )
 
@@ -147,7 +147,7 @@ def test_an_output_a_stage_said_it_made_and_did_not_fails_the_stage(
     assert outcome.candidate.status == "failed"
     failed = [
         stage
-        for sample in verified(outcome)["samples"].values()
+        for sample in written(outcome)["samples"].values()
         for stage in sample["stages"].values()
         if stage["status"] == "failed"
     ]
@@ -434,7 +434,7 @@ def test_an_edm4hep_file_no_reader_reads_though_its_bytes_are_there_fails_its_ta
     assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "failed"
     failed = [
         stage
-        for sample in verified(outcome)["samples"].values()
+        for sample in written(outcome)["samples"].values()
         for stage in sample["stages"].values()
         if stage["status"] == "failed"
     ]
@@ -721,7 +721,7 @@ def test_a_measurement_whose_reader_failed_on_the_bytes_its_task_made_fails(
     failing(_CppException("cannot read basket"))
     outcome = evaluated(opened, {RADIUS: 450.0}, tmp_path / "a")
     assert isinstance(outcome, RunOutcome) and outcome.candidate.status == "failed"
-    assert "cannot read basket" in json.dumps(verified(outcome))
+    assert "cannot read basket" in json.dumps(written(outcome))
 
 
 def test_a_measurement_that_made_its_own_verdict_of_a_reader_the_filesystem_failed_is_lost(

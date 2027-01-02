@@ -453,11 +453,11 @@ def code_fingerprint() -> str:
 
 
 NO_STAGE_CODE = ("hub", "init", "measurement", "plan", "run", "strategy", "study")
-"""The components that nothing which runs a stage imports (measurement only the modules that bind
-and call its classes for measurements): they read a study, say which candidates are evaluated,
-measure them and say what is made of the results, and reach a stage only through what the problem
-says of it, which its signature holds. A new component counts as code of the stages until
-it is here."""
+"""The components that nothing which runs a stage imports (measurement is imported only by the
+execution modules that bind and call its classes): they read a study, say which candidates are
+evaluated, measure them and say what is made of the results, and reach a stage only through what
+the problem says of it, which its signature holds. A new component counts as code of the stages
+until it is here."""
 
 
 def stage_fingerprint() -> str:

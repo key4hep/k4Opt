@@ -24,7 +24,7 @@ const CHECKS = {
   verified: null,
   withheld: "holds a private path or what looks like a secret",
   own: "a file of the study, not published",
-  left_out: "left out: the files are too large to add; set its values by hand",
+  left_out: "too large to add",
 };
 
 /** The commands of the trials of a file, of any of its studies. */

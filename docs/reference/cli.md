@@ -124,7 +124,7 @@ k4opt describe [-h] [--json] CLASS|FILE
 
 ## `k4opt publish`
 
-Put the results of studies into a publication, a directory that k4Opt Studio serves as it is: each study as a snapshot named by its content, its software sheet, the files you approve, and an entry in the catalog. A study published again adds a snapshot if its results changed. Each study needs a title and a description. What looks like a secret is withheld, and paths of this machine are cut to their last part, except in the files you approve, which are published as they are.
+Put the results of studies into a publication, a directory that k4Opt Studio serves as it is: each study as a snapshot named by its content, beside it the commands to run each candidate again and its software sheet, the files you approve, and an entry in the catalog. A study published again adds a snapshot if its results changed. Each study needs a title and a description. What looks like a secret is withheld, and paths of this machine are cut to their last part, except in the files you approve, which are published as they are.
 
 ```text
 k4opt publish [-h] --to DIR [--files] [--artifact NAME[.FILE]] [--file PATH] [--include-large] [--json] DIR [DIR ...]
@@ -134,10 +134,10 @@ k4opt publish [-h] --to DIR [--files] [--artifact NAME[.FILE]] [--file PATH] [--
 | --- | --- |
 | `DIR` | the results of a study |
 | `--to DIR` | the publication (required) |
-| `--files` | publish the study's own files: the study file, the files it names, its measurement classes and the files they import, and its detector files unless Key4hep holds them |
+| `--files` | publish the study's own files: the study file, the files it names, its measurement classes and the files they import, its detector files unless Key4hep holds them, and the files the detector reads outside public paths (a field map) |
 | `--artifact NAME[.FILE]` | publish the files this measurement writes, in every candidate (repeatable) |
 | `--file PATH` | publish this file too with each study, also one outside it (repeatable) |
-| `--include-large` | publish more than 10 MB of files with a study; each file is read whole to be checked, about 5 minutes and 1 GB of memory for a 1 GB file |
+| `--include-large` | publish more than 10 MB of files with a study; each file is read whole to be checked, about 4 minutes and a little more than 1 GB of memory for a 1 GB file |
 | `--json` | print it as JSON |
 
 ## `k4opt compare`
